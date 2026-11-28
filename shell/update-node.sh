@@ -132,6 +132,10 @@ if [ "$OLD_MAJOR" != "$NEW_MAJOR" ]; then
     PATH="$NEW_BIN:$PATH" npm rebuild
 fi
 
+# the babel cache depends on the node major version: prepare it with the new version before the restart
+echo "=== babel cache"
+(cd "$ROOT_DIR" && BABEL_ENV=api PATH="$NEW_BIN:$PATH" node api/util/babelRegister.cjs warm) || echo "babel cache could not be prepared"
+
 echo "=== update service files"
 SERVICES_CHANGED=true
 for f in $SERVICE_FILES; do

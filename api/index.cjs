@@ -14,12 +14,9 @@ process.on('unhandledRejection', (reason, p) => {
 
 // Use ES6 module syntax with node.js
 console.time('api-boot')
-// Babel 8 packages are ES modules: require() returns the namespace object
-const babelRegister = require('@babel/register')
-;(babelRegister.default || babelRegister)({
-    envName: 'api',
-    ignore: [/node_modules/]
-})
+// babel require hook with a persistent cache (replaces @babel/register, see util/babelRegister.cjs)
+const babelRegister = require('./util/babelRegister.cjs')
+babelRegister.register()
 console.timeEnd('api-boot')
 
 // diagnostic only, opt-in via LUNUC_JSON_MONITOR=true

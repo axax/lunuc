@@ -62,9 +62,28 @@ const createServer = (tlsOpts, handler) => {
         handler
     )
 
+    // open HTTP/2 sessions and HTTP/1.1 sockets, for closeConnections (graceful shutdown).
+    // httpServer never listens itself (connections are handed over below), so its own
+    // closeIdleConnections() does nothing - the sockets are tracked here.
+    const sessions = new Set()
+    const http1Sockets = new Set()
+    let closing = false
+    // during the shutdown every HTTP/1.1 response ends its keep-alive connection
+    // (prepend: runs before the request handler writes the head)
+    httpServer.prependListener('request', (req, res) => {
+        if (closing) res.setHeader('Connection', 'close')
+    })
+    // HTTP/1.1 over TLS (allowHTTP1) - HTTP/2 must not get a Connection header, it gets a GOAWAY
+    http2Server.prependListener('request', (req, res) => {
+        if (closing && req.httpVersionMajor === 1) res.setHeader('Connection', 'close')
+    })
+
     // Raise the connection-level flow control window as well
     // (separate from the per-stream window configured above).
     http2Server.on('session', session => {
+        sessions.add(session)
+        session.once('close', () => sessions.delete(session))
+
         try {
             session.setLocalWindowSize(H2_SESSION_WINDOW_SIZE)
         } catch (e) {
@@ -196,6 +215,10 @@ const createServer = (tlsOpts, handler) => {
             //         socket in a TLSSocket and runs ALPN/handshake).
             // otherwise -> cleartext HTTP/1.1 server.
             const target = isTlsHandshake ? http2Server : httpServer
+            if (!isTlsHandshake) {
+                http1Sockets.add(socket)
+                socket.once('close', () => http1Sockets.delete(socket))
+            }
             target.emit('connection', socket)
 
             // Resume on the next tick, once the receiving server has attached
@@ -207,6 +230,33 @@ const createServer = (tlsOpts, handler) => {
     // 3. Attach the dedicated servers for external access
     unifiedServer.http = httpServer
     unifiedServer.https = http2Server
+
+    /**
+     * Graceful shutdown (after unifiedServer.close()): idle HTTP/1.1 connections are closed, HTTP/2
+     * sessions get a GOAWAY - running requests / streams finish, the browser opens a new connection
+     * for the next request (to the new worker after a reload).
+     */
+    unifiedServer.closeConnections = () => {
+        closing = true
+        for (const socket of http1Sockets) {
+            const res = socket._httpMessage
+            if (!res) {
+                // no response in progress -> idle keep-alive connection
+                socket.destroy()
+            } else if (res.shouldKeepAlive) {
+                // running request: end the connection after its response
+                if (!res.headersSent) res.setHeader('Connection', 'close')
+                res.shouldKeepAlive = false
+            }
+        }
+        for (const session of sessions) {
+            try {
+                session.close()
+            } catch (e) {
+                // already closing
+            }
+        }
+    }
 
     return unifiedServer
 }

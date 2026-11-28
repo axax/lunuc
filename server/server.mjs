@@ -58,7 +58,7 @@ import {
     UPLOAD_CACHE_CONTROL
 } from './util/file.mjs'
 import {actAsReverseProxy, isUrlValidForPorxing} from './util/reverseProxy.mjs'
-import {doTrackingEvent} from './util/tracking.mjs'
+import {doTrackingEvent, flushTracking} from './util/tracking.mjs'
 
 // prerendered html (and its cache file) always contains https urls of the own host - for
 // browsers that are served over http (no tls 1.2) they are rewritten
@@ -1438,7 +1438,44 @@ app.on('error', (err) => {
     }
 })
 
+/*
+ Graceful shutdown: on a reload the cluster primary sends {lunuc: 'shutdown'} to the old worker
+ (server/clusterPrimary.mjs), systemd sends SIGTERM on stop / restart.
+ No new connections, running requests finish, then exit (at the latest after SHUTDOWN_GRACE_MS,
+ e.g. for websockets proxied to the api - the browsers reconnect).
+ */
+// reload: the new worker already serves, the old one can finish long requests (uploads, streams)
+// stop / restart: nobody serves in the meantime, so don't wait long (open websockets would keep it alive)
+const SHUTDOWN_GRACE_RELOAD_MS = 60 * 1000
+const SHUTDOWN_GRACE_STOP_MS = 5 * 1000
+let shuttingDown = false
+const closeConnections = () => {
+    if (app.closeConnections) {
+        app.closeConnections()
+    } else if (app.closeIdleConnections) {
+        app.closeIdleConnections()
+    }
+}
+const gracefulShutdown = (reason, graceMs) => {
+    if (shuttingDown) return
+    shuttingDown = true
+    console.log(`client server ${process.pid}: graceful shutdown (${reason}), at most ${graceMs / 1000}s`)
+    // queued tracking events of the html cache are sent before the process ends
+    const trackingDone = flushTracking()
+    app.close(() => trackingDone.finally(() => process.exit(0)))
+    closeConnections()
+    // keep-alive connections that become idle after their last response
+    setInterval(closeConnections, 1000).unref()
+    setTimeout(() => process.exit(0), graceMs).unref()
+}
+process.on('message', msg => {
+    if (msg && msg.lunuc === 'shutdown') {
+        gracefulShutdown(msg.mode || 'reload', msg.mode === 'stop' ? SHUTDOWN_GRACE_STOP_MS : SHUTDOWN_GRACE_RELOAD_MS)
+    }
+})
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM', SHUTDOWN_GRACE_STOP_MS))
+
 // Start server
 app.listen(PORT, () => console.log(
-    `Listening at localhost:${PORT}`
+    `Listening at localhost:${PORT} (pid ${process.pid})`
 ))

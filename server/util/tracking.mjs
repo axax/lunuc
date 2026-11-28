@@ -62,6 +62,25 @@ const schedule = () => {
     }
 }
 
+/*
+ Graceful shutdown of the server (reload / stop, server/server.mjs): sends what is still queued.
+ Resolves when done or after TIMEOUT_MS at the latest, never rejects.
+ */
+export const flushTracking = async () => {
+    pausedUntil = 0
+    if (timer) {
+        clearTimeout(timer)
+        timer = null
+    }
+    // a running batch first, then the rest of the queue
+    for (let i = 0; i < 20 && sending; i++) await new Promise(r => setTimeout(r, 100))
+    while (QUEUE.length && !sending) {
+        await flush()
+        // flush paused (api not reachable): give up, the server ends anyway
+        if (pausedUntil) break
+    }
+}
+
 /* synchronous, never throws - the returned value is undefined (await is not needed) */
 export const doTrackingEvent = (req, {event, host, isBot, slug, data, path}) => {
     try {

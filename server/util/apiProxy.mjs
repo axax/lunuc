@@ -12,6 +12,28 @@ const API_PORT = (process.env.API_PORT || process.env.LUNUC_API_PORT || 3000)
 const API_HOST = API_CONNECT_HOST // see util/apiHost.mjs (was 'localhost')
 const LUNUC_SERVER_NODES = process.env.LUNUC_SERVER_NODES || ''
 
+// While the local api restarts (e.g. system update) its port is closed for a few seconds.
+// Instead of answering 502 right away the request waits and is sent again (only ECONNREFUSED before a
+// single body byte was sent, so it is lossless - see executeProxyRequest).
+const API_RESTART_WAIT_MS = (parseInt(process.env.LUNUC_API_RESTART_WAIT_SEC) || 60) * 1000
+const API_RESTART_RETRY_INTERVAL_MS = 300
+
+// one log line per interval instead of one per request (a restart can hold hundreds of requests)
+const LOG_INTERVAL_MS = 5000
+const createThrottledLog = (message) => {
+    let last = 0, count = 0
+    return () => {
+        count++
+        if (Date.now() - last >= LOG_INTERVAL_MS) {
+            console.log(message(count))
+            last = Date.now()
+            count = 0
+        }
+    }
+}
+const logWaiting = createThrottledLog(count => `Proxy: api not reachable, ${count} request(s) wait up to ${API_RESTART_WAIT_MS / 1000}s`)
+const logFailover = createThrottledLog(count => `Proxy ECONNREFUSED -> retry with alternative server (${count}x)`)
+
 // Connect timeout for the websocket proxy target. Without it a hanging
 // API server (port open but not accepting) would stall the client forever.
 const WS_CONNECT_TIMEOUT_MS = 5000
@@ -126,7 +148,7 @@ export const proxyToApiServer = (req, res, options) => {
     })
 
     // Initial call starts with tries=0
-    executeProxyRequest(req, res, {...options, tries: 0}, state)
+    executeProxyRequest(req, res, {...options, tries: 0, waitUntil: Date.now() + API_RESTART_WAIT_MS}, state)
 }
 
 
@@ -237,7 +259,7 @@ export const proxyWsToApiServer = (req, socket, head) => {
  * data started flowing is never retried and results in a 502/destroy instead.
  */
 const executeProxyRequest = (originalReq, originalRes, options, state) => {
-    const {host, path, server, port, secure, tries} = options
+    const {host, path, server, port, secure, tries, waitUntil} = options
 
     // Strip any client-supplied values for internal-trust headers BEFORE we
     // (re)assign the values this proxy actually trusts. Previously
@@ -360,10 +382,12 @@ const executeProxyRequest = (originalReq, originalRes, options, state) => {
             //   request can be replayed losslessly to another node
             // - !state.clientGone: the client is still there
             // - response still usable: nothing has been written to the client
-            if (err.code === 'ECONNREFUSED' && !bodyStarted && !state.clientGone &&
-                !isResponseUnusable(originalRes) && LUNUC_SERVER_NODES) {
+            const retryable = err.code === 'ECONNREFUSED' && !bodyStarted && !state.clientGone && !isResponseUnusable(originalRes)
 
-                console.log('Proxy ECONNREFUSED -> attempting retry with alternative server.')
+            // 1. failover: the next server of LUNUC_SERVER_NODES
+            if (retryable && LUNUC_SERVER_NODES) {
+
+                logFailover()
 
                 // defensive: make sure nothing is piped into the dead request
                 originalReq.unpipe(proxyReq)
@@ -385,10 +409,10 @@ const executeProxyRequest = (originalReq, originalRes, options, state) => {
                         }
 
                         const urlObj = new URL(s)
-                        console.log(`Retrying on server: ${urlObj.hostname} (attempt=${tries} server=${urlObj.hostname} port=${urlObj.port} protocol=${urlObj.protocol} path=${path})`)
 
                         // Recursively call the function for the retry
                         executeProxyRequest(originalReq, originalRes, {
+                            ...options,
                             host,
                             path,
                             server: urlObj.hostname,
@@ -399,6 +423,24 @@ const executeProxyRequest = (originalReq, originalRes, options, state) => {
                         return
                     }
                 }
+            }
+
+            // 2. no (more) server available: the local api probably restarts (system update) -
+            //    wait and start again with the local api (and the failover nodes after it)
+            if (retryable && Date.now() < waitUntil) {
+                originalReq.unpipe(proxyReq)
+                if (!state.waitLogged) {
+                    state.waitLogged = true
+                    logWaiting()
+                }
+                setTimeout(() => {
+                    if (!state.clientGone && !isResponseUnusable(originalRes)) {
+                        executeProxyRequest(originalReq, originalRes, {
+                            ...options, server: undefined, port: undefined, secure: false, tries: 0
+                        }, state)
+                    }
+                }, API_RESTART_RETRY_INTERVAL_MS)
+                return
             }
 
             // Final error handling if no more retries or a different error

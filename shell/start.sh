@@ -77,18 +77,75 @@ npm run postinstall
 echo "=== npm run build"
 npm run build
 
+# compile the api code into the babel cache now, while the old api is still running
+# -> the restart doesn't have to (api/util/babelRegister.cjs)
+echo "=== babel cache"
+BABEL_ENV=api node api/util/babelRegister.cjs warm || echo "babel cache could not be prepared - the api compiles on start"
+
 # status before the restart: if this script runs inside lunuc-api it gets killed by the restart
 write_status restarting 0 "$(now_utc)"
 
 echo "=== restart $RESTART"
 
+# The client runs as cluster primary + worker (server/clusterPrimary.mjs). A reload (SIGHUP) replaces the
+# worker without downtime. Only possible if the running primary knows the reload protocol and its own code
+# did not change with this update - otherwise a normal restart.
+CLIENT_PRIMARY_FILE="$ROOT_DIR/local_tmp/client-primary.json"
+CLIENT_RELOAD_FILE="$ROOT_DIR/local_tmp/client-reload.json"
+CLIENT_RELOAD_TIMEOUT=150
+
+# pid of the running cluster primary. Not the MainPID of the unit: that is shell/start-client.sh
+# (-> npm -> node). Only valid if the process belongs to lunuc-client.service.
+CLIENT_PRIMARY_PID=""
+client_can_reload() {
+    systemctl is-active --quiet lunuc-client || return 1
+    [ -f "$CLIENT_PRIMARY_FILE" ] || return 1
+    CLIENT_PRIMARY_PID=$(node -e '
+        const p = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))
+        if (p.protocol === 1 && Number.isInteger(p.pid)) console.log(p.pid)
+    ' "$CLIENT_PRIMARY_FILE" 2>/dev/null)
+    [ -n "$CLIENT_PRIMARY_PID" ] || return 1
+    grep -q "lunuc-client.service" "/proc/$CLIENT_PRIMARY_PID/cgroup" 2>/dev/null || return 1
+    [ -n "$FROM" ] || return 1
+    $GIT diff --quiet "$FROM" HEAD -- server/index.mjs server/clusterPrimary.mjs || return 1
+}
+
+reload_client() {
+    rm -f "$CLIENT_RELOAD_FILE"
+    $SUDO kill -HUP "$CLIENT_PRIMARY_PID"
+    i=0
+    while [ $i -lt $CLIENT_RELOAD_TIMEOUT ]; do
+        if [ -f "$CLIENT_RELOAD_FILE" ]; then
+            state=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).state)' "$CLIENT_RELOAD_FILE" 2>/dev/null)
+            node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).message)' "$CLIENT_RELOAD_FILE" 2>/dev/null
+            if [ "$state" = "done" ]; then
+                return 0
+            fi
+            FAIL_MESSAGE="new client did not start, the old client keeps running, the api was not restarted"
+            return 1
+        fi
+        sleep 1
+        i=$((i + 1))
+    done
+    echo "no answer of the client primary after ${CLIENT_RELOAD_TIMEOUT}s"
+    FAIL_MESSAGE="client reload timed out, the api was not restarted"
+    return 1
+}
+
 if [ "$RESTART" = "all" ] || [ "$RESTART" = "client" ]
 then
-    $SUDO systemctl restart lunuc-client
+    if client_can_reload; then
+        echo "reload lunuc-client (without downtime)"
+        reload_client
+    else
+        echo "restart lunuc-client"
+        $SUDO systemctl restart lunuc-client
+    fi
 fi
 
 if [ "$RESTART" = "all" ] || [ "$RESTART" = "api" ]
 then
+    # the client waits for the api during its restart (server/util/apiProxy.mjs), no 502 for visitors
     $SUDO systemctl restart lunuc-api
 fi
 

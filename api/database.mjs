@@ -32,7 +32,7 @@ export const dbPreparation = async (db, cb) => {
 
         ensureIndexesOnStartup(db)
 
-        console.log('load global translations from key/value store')
+        console.log(`load global translations from key/value store ${new Date() - _app_.start}ms`)
         const globalTranslations = (await Util.getKeyValueGlobal(db, null, "GlobalTranslations", true)) || {}
 
         registerTrs(globalTranslations)

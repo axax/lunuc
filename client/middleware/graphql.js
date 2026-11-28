@@ -122,6 +122,10 @@ const removeWsSubscription = (id, subId) => {
 }
 
 let setUpWsWasCalled = false
+// reconnect after a closed connection (e.g. api restart during a system update): first after 1s,
+// then with growing delay up to 30s. wsWasOpen: the next open is a reconnect (-> hook below)
+const WS_RECONNECT_MIN_MS = 1000, WS_RECONNECT_MAX_MS = 30000
+let wsReconnectDelay = WS_RECONNECT_MIN_MS, wsWasOpen = false, wsManualReconnect = false
 const setUpWs = () => {
     if (!setUpWsWasCalled && !_app_.ssr && !window._disableWsConnection) {
         setUpWsWasCalled = true
@@ -136,6 +140,15 @@ const setUpWs = () => {
                     wsCurrentConnection.send(JSON.stringify({type: 'start', id: sub.id, clientId: _app_.clientId, payload: sub.payload}))
                 }
 
+                wsReconnectDelay = WS_RECONNECT_MIN_MS
+                // events sent while the connection was down are lost - apps load what they show again.
+                // Not for reconnectWs(): the caller loads again itself
+                if (wsWasOpen && !wsManualReconnect) {
+                    Hook.call('ApiClientWsReconnected', {})
+                }
+                wsWasOpen = true
+                wsManualReconnect = false
+
                 return false
             }
             wsCurrentConnection.onerror = error => {
@@ -143,9 +156,12 @@ const setUpWs = () => {
             }
 
             wsCurrentConnection.onclose = () => {
-                console.log(`WebSocket closed. Try to reconnect in 5 seconds`)
+                console.log(`WebSocket closed. Try to reconnect in ${wsReconnectDelay / 1000} seconds`)
                 setUpWsWasCalled = false
-                setTimeout(setUpWs, 5000)
+                // a failed manual reconnect: the next (automatic) one has to report the gap again
+                wsManualReconnect = false
+                setTimeout(setUpWs, wsReconnectDelay)
+                wsReconnectDelay = Math.min(wsReconnectDelay * 2, WS_RECONNECT_MAX_MS)
             }
 
             wsCurrentConnection.addEventListener('message', (e) => {
@@ -775,6 +791,7 @@ export const client = {
             }
         }
         setUpWsWasCalled = false
+        wsManualReconnect = true
         setUpWs()
         return true
     },

@@ -5,6 +5,7 @@
  */
 import {useEffect, useState} from 'react'
 import {client} from '../../../client/middleware/graphql'
+import Hook from '../../../util/hook.cjs'
 import {_t} from '../../../util/i18n.mjs'
 import {CHAT_BASE_URL} from '../constants'
 
@@ -68,7 +69,7 @@ let state = {
 }
 
 const listeners = new Set()
-let started = false, subscription = null, lastRoomsLoad = 0, originalTitle = null
+let started = false, subscription = null, lastRoomsLoad = 0, originalTitle = null, wsReconnectHooked = false
 const typingTimers = {}, readTimers = {}
 let lastTypingSent = 0
 
@@ -378,6 +379,13 @@ export const actions = {
         window.addEventListener('focus', resync)
         window.addEventListener('pageshow', resync)
         window.addEventListener('online', () => actions.resync(true))
+        // the websocket reconnected by itself (e.g. after a restart of the api): messages of the gap are missing
+        if (!wsReconnectHooked) {
+            wsReconnectHooked = true
+            Hook.on('ApiClientWsReconnected', () => {
+                if (started) actions.resync(false)
+            })
+        }
         document.addEventListener('visibilitychange', resync)
         // a suspended page gets no events at all: timers just stop, so a gap between two ticks
         // means the page was frozen

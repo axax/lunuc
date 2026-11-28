@@ -74,9 +74,32 @@ const COMPRESSION_LEVEL = 4
 const JSON_BODY_LIMIT_ANONYMOUS = (parseInt(process.env.LUNUC_ANONYMOUS_JSON_MAX_MB) || 30) * 1024 * 1024 // 5 MB
 const JSON_BODY_LIMIT_LOGGED_IN = 200 * 1024 * 1024 // 200 MB
 
-process.on('SIGINT', () => {
-    console.log('Caught interrupt signal. Exit process')
+// Graceful shutdown (systemd sends SIGTERM on stop / restart, Ctrl+C sends SIGINT):
+// 1. stop accepting connections - the client server holds new requests until the new api listens
+//    (server/util/apiProxy.mjs)
+// 2. running requests may finish (at most SHUTDOWN_REQUESTS_MS), websockets are closed (the browsers reconnect)
+// 3. appexit hooks (flush buffered tracking data etc.), then exit
+const SHUTDOWN_REQUESTS_MS = 20000
+let shuttingDown = false
+const upgradedSockets = new Set()
 
+const waitForRequests = () => new Promise(resolve => {
+    if (!server || !server.listening) return resolve()
+    const timeout = setTimeout(() => {
+        console.warn(`requests still running after ${SHUTDOWN_REQUESTS_MS}ms - continue shutdown`)
+        resolve()
+    }, SHUTDOWN_REQUESTS_MS)
+    server.close(() => {
+        clearTimeout(timeout)
+        resolve()
+    })
+    // keep-alive connections of the client server that are idle now or after their last response
+    server.closeIdleConnections()
+    setInterval(() => server.closeIdleConnections(), 500).unref()
+    for (const socket of upgradedSockets) socket.destroy()
+})
+
+const runAppExitHooks = () => {
     const hooks = Hook.hooks['appexit']
     if (hooks && hooks.length) {
 
@@ -98,11 +121,25 @@ process.on('SIGINT', () => {
             resolve()
         }, SHUTDOWN_TIMEOUT_MS))
 
-        Promise.race([allHooks, timeout]).then(() => process.exit())
-    } else {
-        process.exit()
+        return Promise.race([allHooks, timeout])
     }
-})
+}
+
+const shutdown = (signal) => {
+    if (shuttingDown) return
+    shuttingDown = true
+    console.log(`Caught ${signal} - graceful shutdown`)
+    const start = Date.now()
+    waitForRequests()
+        .then(runAppExitHooks)
+        .catch(e => console.error('shutdown failed', e))
+        .then(() => {
+            console.log(`shutdown done after ${Date.now() - start}ms`)
+            process.exit()
+        })
+}
+process.on('SIGINT', () => shutdown('SIGINT'))
+process.on('SIGTERM', () => shutdown('SIGTERM'))
 
 /*process.on('exit', async () => {
     console.log('Goodbye')
@@ -355,6 +392,11 @@ export const start = (done) => {
 
             // Create WebSocket listener server
             server = createServer(app)
+            // websockets (subscriptions) are closed on shutdown, they would keep server.close() waiting
+            server.on('upgrade', (req, socket) => {
+                upgradedSockets.add(socket)
+                socket.once('close', () => upgradedSockets.delete(socket))
+            })
 
 
             // Bind it to port and start listening. Explicit host argument
@@ -364,7 +406,9 @@ export const start = (done) => {
             // server/index.mjs (rate limiting, ASN/country blocking, bot
             // challenges).
             server.listen(PORT, API_BIND_HOST, () => {
-                console.log(`Server/Websocket is now running on http://${API_BIND_HOST}:${PORT}`)
+                const babel = globalThis.__babelRegisterStats
+                console.log(`Server/Websocket is now running on http://${API_BIND_HOST}:${PORT} ${new Date() - _app_.start}ms` +
+                    (babel ? ` (babel cache: ${babel.hits} hits, ${babel.compiled} compiled in ${babel.compileMs}ms)` : ''))
                 if (typeof done === 'function') {
                     done(server)
                 }
