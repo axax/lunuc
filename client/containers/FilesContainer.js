@@ -29,6 +29,10 @@ import MoreVertIcon from '@mui/icons-material/MoreVert'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import CreateNewFolderIcon from '@mui/icons-material/CreateNewFolder'
 import NoteAddIcon from '@mui/icons-material/NoteAdd'
+import DeleteIcon from '@mui/icons-material/Delete'
+import CheckBoxIcon from '@mui/icons-material/CheckBox'
+import CheckBoxOutlineBlankIcon from '@mui/icons-material/CheckBoxOutlineBlank'
+import SelectAllIcon from '@mui/icons-material/SelectAll'
 import Util from 'client/util/index.mjs'
 import {formatBytes} from 'client/util/format.mjs'
 import {COMMAND_QUERY} from '../constants/admin.mjs'
@@ -52,6 +56,7 @@ const READ_QUERY = 'query readFile($space:String!,$path:String!,$backup:Boolean)
 const SEARCH_QUERY = 'query searchFiles($space:String!,$dir:String,$text:String!){searchFiles(space:$space,dir:$dir,text:$text){truncated hits{path line text}}}'
 const WRITE_MUTATION = 'mutation writeFile($space:String!,$path:String!,$content:String!,$expectedMtime:Float,$backup:Boolean,$force:Boolean){writeFile(space:$space,path:$path,content:$content,expectedMtime:$expectedMtime,backup:$backup,force:$force){path mtime size backup}}'
 const OPERATION_MUTATION = 'mutation fileOperation($space:String!,$path:String!,$operation:String!,$newName:String){fileOperation(space:$space,path:$path,operation:$operation,newName:$newName){status path}}'
+const DELETE_MUTATION = 'mutation deleteFiles($space:String!,$paths:[String]!){deleteFiles(space:$space,paths:$paths){status path}}'
 const TOKEN_QUERY = 'query getTokenLink($filePath:String){getTokenLink(filePath:$filePath){token}}'
 
 const SYSTEMD_SPACE = '/etc/systemd/system'
@@ -59,6 +64,7 @@ const SERVICE_NAME_REGEX = /^[a-zA-Z0-9@._-]+\.service$/
 const AUTOSAVE_DELAY = 1500
 const RECENT_KEY = 'lunucFilesRecent'
 const MAX_RECENT = 12
+const MAX_DELETE_NAMES = 10
 
 const tr = (key, replacements) => _t('FilesContainer.' + key, replacements)
 const notify = (message) => _app_.dispatcher.addNotification({key: 'fileChange', message})
@@ -243,9 +249,16 @@ const StyledRow = styled('div')(({theme}) => ({
     userSelect: 'none',
     '&:hover': {background: theme.palette.action.hover},
     '&[data-selected="true"]': {background: theme.palette.action.selected},
+    '&[data-checked="true"]': {background: theme.palette.action.selected, boxShadow: `inset 3px 0 0 ${theme.palette.primary.main}`},
     '& > [data-name]': {display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0},
     '& > [data-name] svg': {fontSize: '1.125rem', flexShrink: 0, color: theme.palette.text.secondary},
     '& > [data-name] svg[data-dir]': {color: theme.palette.primary.main},
+    // the icon becomes a checkbox on hover / while selecting
+    '& [data-check]': {display: 'flex', flexShrink: 0, borderRadius: '4px'},
+    '& [data-check] > svg:last-of-type': {display: 'none'},
+    '&:hover [data-check] > svg:first-of-type, [data-selecting="true"] > & [data-check] > svg:first-of-type': {display: 'none'},
+    '&:hover [data-check] > svg:last-of-type, [data-selecting="true"] > & [data-check] > svg:last-of-type': {display: 'block'},
+    '& [data-check] > svg[data-on]': {color: theme.palette.primary.main},
     '& [data-text]': {minWidth: 0, lineHeight: 1.2},
     '& [data-text] > div': {overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: '0.875rem'},
     '& [data-text] > small': {
@@ -259,6 +272,25 @@ const StyledRow = styled('div')(({theme}) => ({
     },
     '& > [data-more]': {opacity: 0.4},
     '&:hover > [data-more], & > [data-more]:focus-visible': {opacity: 1}
+}))
+
+const StyledSelectionBar = styled('div')(({theme}) => ({
+    display: 'flex',
+    alignItems: 'center',
+    gap: '0.25rem',
+    padding: '0.25rem 0.5rem 0.25rem 0.75rem',
+    borderBottom: `1px solid ${theme.palette.divider}`,
+    background: theme.palette.action.selected,
+    fontSize: '0.875rem',
+    '& > span': {flex: 1, fontWeight: 600}
+}))
+
+const StyledDeleteList = styled('ul')(({theme}) => ({
+    margin: '0.75rem 0 0',
+    paddingLeft: '1.25rem',
+    fontSize: '0.875rem',
+    color: theme.palette.text.secondary,
+    wordBreak: 'break-all'
 }))
 
 const StyledSearchRow = styled(StyledRow)(() => ({
@@ -344,7 +376,7 @@ const SortButton = ({sortKey, sort, onSort, children}) => <button type="button" 
     {sort.key === sortKey && (sort.desc ? <ArrowDownwardIcon/> : <ArrowUpwardIcon/>)}
 </button>
 
-const EntryRow = ({entry, selected, onOpen, onMenu}) => {
+const EntryRow = ({entry, selected, checked, onOpen, onCheck, onMenu}) => {
     const dir = isDir(entry)
     const Icon = entry.type === 'link' && !dir ? LinkIcon : dir ? FolderIcon : InsertDriveFileIcon
     const openMenu = (e) => {
@@ -352,10 +384,26 @@ const EntryRow = ({entry, selected, onOpen, onMenu}) => {
         e.stopPropagation()
         onMenu(entry, {left: e.clientX + 2, top: e.clientY - 6})
     }
-    return <StyledRow data-selected={selected} onClick={() => onOpen(entry)} onContextMenu={openMenu}
+    const CheckIcon = checked ? CheckBoxIcon : CheckBoxOutlineBlankIcon
+    return <StyledRow data-selected={selected} data-checked={checked}
+                      onClick={(e) => {
+                          // cmd/ctrl: toggle, shift: range (like the Finder)
+                          if (e.metaKey || e.ctrlKey || e.shiftKey) {
+                              onCheck(entry, e.shiftKey)
+                          } else {
+                              onOpen(entry)
+                          }
+                      }}
+                      onContextMenu={openMenu}
                       title={entry.mode ? `${entry.name} (${entry.mode})` : entry.name}>
         <div data-name>
-            <Icon data-dir={dir ? 'true' : undefined}/>
+            <span data-check role="checkbox" aria-checked={checked} aria-label={tr('select')} onClick={(e) => {
+                e.stopPropagation()
+                onCheck(entry, e.shiftKey)
+            }}>
+                <Icon data-dir={dir ? 'true' : undefined}/>
+                <CheckIcon data-on={checked ? 'true' : undefined}/>
+            </span>
             <div data-text>
                 <div>{entry.name}</div>
                 {entry.target && <small data-broken={entry.targetType === 'broken' ? 'true' : undefined}>
@@ -679,6 +727,9 @@ const FilesContainer = (props) => {
     const [search, setSearch] = useState(null)
     const [sort, setSort] = useState({key: 'name', desc: false})
     const [menu, setMenu] = useState(null)
+    // multi selection: names of the entries in the current dir
+    const [checked, setChecked] = useState(() => new Set())
+    const anchorRef = useRef(null)
     const nameValueRef = useRef('')
     const [dialog, setDialogState] = useState(null)
     const setDialog = (d) => {
@@ -706,7 +757,14 @@ const FilesContainer = (props) => {
         setLoading(true)
         setListError(null)
         client.query({query: LIST_QUERY, fetchPolicy: 'no-cache', variables: {space, dir}}).then(response => {
-            setList(response.data.listFiles)
+            const newList = response.data.listFiles
+            setList(newList)
+            setChecked(c => {
+                if (!c.size) return c
+                const names = new Set(newList.entries.map(e => e.name))
+                const next = new Set([...c].filter(n => names.has(n)))
+                return next.size === c.size ? c : next
+            })
             setLoading(false)
         }).catch(e => {
             setListError(errorMessage(e))
@@ -734,6 +792,8 @@ const FilesContainer = (props) => {
         setFilter('')
         if (newSpace !== space || newDir !== dir) {
             setSearch(null)
+            setChecked(new Set())
+            anchorRef.current = null
         }
         if (newFile) {
             addRecent(newSpace, newFile)
@@ -775,6 +835,44 @@ const FilesContainer = (props) => {
         return sortEntries(filtered, sort)
     }, [list, filter, sort])
 
+    const checkEntry = (entry, range) => {
+        const anchor = anchorRef.current
+        const from = range && anchor ? entries.findIndex(e => e.name === anchor) : -1
+        setChecked(c => {
+            const next = new Set(c)
+            if (from >= 0) {
+                const to = entries.indexOf(entry)
+                for (let i = Math.min(from, to); i <= Math.max(from, to); i++) {
+                    next.add(entries[i].name)
+                }
+            } else if (next.has(entry.name)) {
+                next.delete(entry.name)
+            } else {
+                next.add(entry.name)
+            }
+            return next
+        })
+        if (from < 0) {
+            anchorRef.current = entry.name
+        }
+    }
+    const clearChecked = () => {
+        setChecked(new Set())
+        anchorRef.current = null
+    }
+    const checkedEntries = checked.size ? entries.filter(e => checked.has(e.name)) : []
+
+    const deleteEntries = (toDelete) => {
+        const paths = toDelete.map(e => joinPath(dir, e.name))
+        return client.mutate({mutation: DELETE_MUTATION, variables: {space, paths}}).then(() => {
+            loadList()
+            notify(toDelete.length === 1 ? tr('done.delete', {name: toDelete[0].name}) : tr('done.deleteMulti', {count: toDelete.length}))
+            if (file && paths.some(p => file === p || file.indexOf(p + '/') === 0)) {
+                navigate(space, dir, null)
+            }
+        }).catch(() => {})
+    }
+
     const onSort = (key) => setSort(s => ({key, desc: s.key === key ? !s.desc : key !== 'name'}))
 
     const menuItems = menu ? [
@@ -785,7 +883,10 @@ const FilesContainer = (props) => {
             setDialog({key: 'name', operation: 'copy', entry: menu.entry, value: pos > 0 ? n.substring(0, pos) + '_copy' + n.substring(pos) : n + '_copy'})
         }},
         !isDir(menu.entry) && {name: tr('download'), icon: 'download', onClick: () => download(spaceRoot + joinPath(dir, menu.entry.name), menu.entry.name)},
-        {name: tr('deleteFile'), icon: 'delete', danger: true, divider: true, onClick: () => setDialog({key: 'delete', entry: menu.entry})}
+        {name: tr(checked.has(menu.entry.name) ? 'deselect' : 'select'), icon: 'done', onClick: () => checkEntry(menu.entry)},
+        checked.has(menu.entry.name) && checked.size > 1 ?
+            {name: tr('deleteSelected', {count: checkedEntries.length}), icon: 'delete', danger: true, divider: true, onClick: () => setDialog({key: 'delete', entries: checkedEntries})} :
+            {name: tr('deleteFile'), icon: 'delete', danger: true, divider: true, onClick: () => setDialog({key: 'delete', entries: [menu.entry]})}
     ] : []
 
     const closeNameDialog = (e) => {
@@ -848,7 +949,9 @@ const FilesContainer = (props) => {
         listContent = [
             entries.map(entry => <EntryRow key={entry.name} entry={entry}
                                            selected={file === joinPath(dir, entry.name)}
+                                           checked={checked.has(entry.name)}
                                            onOpen={openEntry}
+                                           onCheck={checkEntry}
                                            onMenu={(e, position) => setMenu({entry: e, position})}/>),
             list.truncated && <StyledEmpty key="more">{tr('listTruncated')}</StyledEmpty>
         ]
@@ -864,7 +967,15 @@ const FilesContainer = (props) => {
                                    onClick={() => navigate(s.value, '', null)}/>)}
         </StyledSpaces>
         <StyledLayout data-has-file={file ? 'true' : 'false'}>
-            <StyledPanel data-panel="list"
+            <StyledPanel data-panel="list" tabIndex={-1} style={{outline: 'none'}}
+                         onKeyDown={(e) => {
+                             if (e.key === 'Escape' && checked.size) {
+                                 clearChecked()
+                             } else if ((e.key === 'Delete' || e.key === 'Backspace') && checkedEntries.length && e.target.tagName !== 'INPUT') {
+                                 e.preventDefault()
+                                 setDialog({key: 'delete', entries: checkedEntries})
+                             }
+                         }}
                          onDragEnter={(e) => {
                              if (e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') >= 0) {
                                  showUpload()
@@ -908,12 +1019,26 @@ const FilesContainer = (props) => {
                                    helperText={tr('filterHelp')}/>
                     }
                 </div>
+                {!search && checkedEntries.length > 0 && <StyledSelectionBar>
+                    <span>{tr('selected', {count: checkedEntries.length})}</span>
+                    <Tooltip title={tr('selectAll')}>
+                        <IconButton size="small" aria-label={tr('selectAll')}
+                                    onClick={() => setChecked(new Set(entries.map(e => e.name)))}><SelectAllIcon fontSize="small"/></IconButton>
+                    </Tooltip>
+                    <Tooltip title={tr('deleteSelected', {count: checkedEntries.length})}>
+                        <IconButton size="small" color="error" aria-label={tr('deleteSelected', {count: checkedEntries.length})}
+                                    onClick={() => setDialog({key: 'delete', entries: checkedEntries})}><DeleteIcon fontSize="small"/></IconButton>
+                    </Tooltip>
+                    <Tooltip title={tr('clearSelection') + ' (Esc)'}>
+                        <IconButton size="small" aria-label={tr('clearSelection')} onClick={clearChecked}><CloseIcon fontSize="small"/></IconButton>
+                    </Tooltip>
+                </StyledSelectionBar>}
                 {!search && <StyledHeader>
                     <SortButton sortKey="name" sort={sort} onSort={onSort}>{tr('name')}</SortButton>
                     <SortButton sortKey="size" sort={sort} onSort={onSort}>{tr('size')}</SortButton>
                     <SortButton sortKey="mtime" sort={sort} onSort={onSort}>{tr('modified')}</SortButton>
                 </StyledHeader>}
-                <StyledRows>{listContent}</StyledRows>
+                <StyledRows data-selecting={checkedEntries.length > 0}>{listContent}</StyledRows>
 
                 {showDrop && <StyledDropOverlay onDragLeave={(e) => {
                     // only when the pointer leaves the overlay itself (not one of its children)
@@ -961,20 +1086,24 @@ const FilesContainer = (props) => {
 
         {dialog && dialog.key === 'delete' && <SimpleDialog open title={tr('confirmDeletionTitle')}
                                                            onClose={(e) => {
-                                                               const entry = dialog.entry
+                                                               const toDelete = dialog.entries
                                                                setDialog(null)
                                                                if (e.key === 'yes') {
-                                                                   const path = joinPath(dir, entry.name)
-                                                                   runOperation('delete', path).then(() => {
-                                                                       notify(tr('done.delete', {name: entry.name}))
-                                                                       if (file && (file === path || file.indexOf(path + '/') === 0)) {
-                                                                           navigate(space, dir, null)
-                                                                       }
-                                                                   }).catch(() => {})
+                                                                   deleteEntries(toDelete).then(() => {
+                                                                       if (toDelete.length > 1) clearChecked()
+                                                                   })
                                                                }
                                                            }}
                                                            actions={[{key: 'no', label: _t('core.cancel'), type: 'primary'}, {key: 'yes', label: tr('deleteFile')}]}>
-            {tr(isDir(dialog.entry) ? 'confirmFolderDeletion' : 'confirmDeletion', {fileName: dialog.entry.name})}
+            {dialog.entries.length === 1 ?
+                tr(isDir(dialog.entries[0]) ? 'confirmFolderDeletion' : 'confirmDeletion', {fileName: dialog.entries[0].name}) :
+                <>
+                    {tr(dialog.entries.some(isDir) ? 'confirmMultiDeletionFolders' : 'confirmMultiDeletion', {count: dialog.entries.length})}
+                    <StyledDeleteList>
+                        {dialog.entries.slice(0, MAX_DELETE_NAMES).map(e => <li key={e.name}>{e.name}{isDir(e) ? '/' : ''}</li>)}
+                        {dialog.entries.length > MAX_DELETE_NAMES && <li>{tr('andMore', {count: dialog.entries.length - MAX_DELETE_NAMES})}</li>}
+                    </StyledDeleteList>
+                </>}
         </SimpleDialog>}
 
         {dialog && dialog.key === 'name' && <SimpleDialog open onClose={closeNameDialog}

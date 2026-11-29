@@ -31,6 +31,9 @@ const isInside = (root, target) => target === root || target.startsWith(root + p
 
 const exists = (p) => fs.access(p).then(() => true, () => false)
 
+// a symlink is removed itself, not its target
+const removePaths = (targets) => Promise.all(targets.map(abs => fs.rm(abs, {recursive: true})))
+
 // spaces that exist on this host (e.g. no systemd on macOS)
 let availableSpaces
 const getSpaces = async () => {
@@ -352,11 +355,28 @@ export const filesResolver = (db) => ({
                 await fs.cp(abs, target, {recursive: true, errorOnExist: true, force: false, verbatimSymlinks: true, preserveTimestamps: true})
                 return {status: 'ok', path: path.relative(base, target)}
             } else if (operation === 'delete') {
-                // a symlink is removed itself, not its target
-                await fs.rm(abs, {recursive: true})
+                await removePaths([abs])
                 return {status: 'ok', path: rel}
             }
             throw new Error('Unknown operation')
+        },
+        // several entries in one request (multi selection of the list)
+        deleteFiles: async ({space, paths}, {context}) => {
+            await checkCapability(db, context)
+            if (!paths || !paths.length) {
+                throw new Error('No paths')
+            }
+            // all paths are checked before anything is deleted
+            const targets = paths.map(rel => {
+                const {abs, base} = resolvePath(space, rel)
+                if (abs === base) {
+                    throw new Error('Not allowed on the space itself')
+                }
+                return abs
+            })
+            const unique = [...new Set(targets)]
+            await removePaths(unique)
+            return {status: 'ok', path: String(unique.length)}
         }
     }
 })

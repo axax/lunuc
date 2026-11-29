@@ -70,5 +70,6 @@ export const filesSchemaRaw = `
     type Mutation {
         writeFile(space: String!, path: String!, content: String!, expectedMtime: Float, backup: Boolean, force: Boolean): FileWriteResult
         fileOperation(space: String!, path: String!, operation: String!, newName: String): FileOperationResult
+        deleteFiles(space: String!, paths: [String]!): FileOperationResult
     }
 `
