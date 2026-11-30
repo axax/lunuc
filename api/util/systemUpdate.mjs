@@ -22,6 +22,7 @@ import path from 'path'
 import fs from 'fs'
 import {execFile, spawn} from 'child_process'
 import config from '../../gensrc/config.mjs'
+import {git as runGitText, COMMIT_FORMAT, parseCommits} from './git.mjs'
 
 // same as everywhere else (api/util/index.mjs, server/server.mjs): the services run in the project root
 const ROOT_DIR = path.resolve()
@@ -56,8 +57,7 @@ export const exec = (cmd, args, {timeout = 30000, cwd = ROOT_DIR} = {}) => new P
 
 const succeeds = (cmd, args, options) => exec(cmd, args, options).then(() => true, () => false)
 
-// safe.directory: git refuses to work in a repo owned by another user ("dubious ownership"), e.g. api runs as root
-const git = (...args) => exec('git', ['-c', `safe.directory=${ROOT_DIR}`, ...args], {timeout: 60000})
+const git = (...args) => runGitText(ROOT_DIR, args)
 
 export const isRoot = () => typeof process.getuid === 'function' && process.getuid() === 0
 
@@ -91,11 +91,6 @@ export const getLauncher = async (script = TASK_SCRIPTS.update) => {
     return {method, reason, root, sudo, systemd}
 }
 
-const COMMIT_FORMAT = '%H%x1f%h%x1f%cI%x1f%an%x1f%s'
-const parseCommits = out => out ? out.split('\n').map(line => {
-    const [hash, shortHash, date, author, subject] = line.split('\x1f')
-    return {hash, shortHash, date, author, subject}
-}) : []
 
 const readRemoteVersion = async () => {
     try {

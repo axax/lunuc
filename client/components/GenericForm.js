@@ -898,18 +898,41 @@ class GenericForm extends React.Component {
         return JSON.stringify(values)
     }
 
+    // editors that keep their content in their own state (CodeEditor, TinyEditor, CmsEditor...) are remounted
+    // when the revision of their field changes
+    getFieldRevision(fieldKey) {
+        return (this.state.fieldRevision && this.state.fieldRevision[fieldKey]) || 0
+    }
+
+    remountField(fieldKey) {
+        this.setState(state => ({
+            fieldRevision: {...state.fieldRevision, [fieldKey]: ((state.fieldRevision && state.fieldRevision[fieldKey]) || 0) + 1}
+        }))
+    }
+
+    /** sets the values of fields from outside (e.g. restore from the history): the values are already in the
+     *  stored format (no type conversion) and the editors of the fields are remounted */
+    setFieldValues = (changes) => this.handleInputChanges(changes, {raw: true, remount: true})
+
     /** sets several fields at once with a single state update ({name: value}) */
-    handleInputChanges = (changes) => {
+    handleInputChanges = (changes, {raw, remount} = {}) => {
         const {fields, onChange} = this.props
         let newState = this.state
+        const fieldRevision = remount ? Object.assign({}, this.state.fieldRevision) : null
         Object.keys(changes).forEach(name => {
             const originalValue = changes[name]
-            const value = fields[name] ? checkFieldType(originalValue, fields[name]) : originalValue
+            const value = !raw && fields[name] ? checkFieldType(originalValue, fields[name]) : originalValue
             newState = this.newStateForField(newState, {name, value, originalValue})
+            if (fieldRevision) {
+                fieldRevision[name] = (fieldRevision[name] || 0) + 1
+            }
             if (onChange) {
                 onChange({name, value, target: {name, value}})
             }
         })
+        if (fieldRevision) {
+            newState.fieldRevision = fieldRevision
+        }
         this.setState(Object.assign(newState, this.validate(newState, false)))
     }
 
@@ -1597,7 +1620,7 @@ class GenericForm extends React.Component {
 
         const deps = [field, value, params.uitype, params.fieldIndex, languageCode, theme,
             state.fieldErrors[fieldKey],
-            state.cmsEditorRevision && state.cmsEditorRevision[fieldKey],
+            state.fieldRevision && state.fieldRevision[fieldKey],
             state.cmsElementsCollapsed && state.cmsElementsCollapsed[fieldKey],
             // width of the element palette (dragged by its right edge)
             state.cmsElementsWidth,
@@ -1731,7 +1754,7 @@ class GenericForm extends React.Component {
                                 hideTooltip()
                             }}
                             shrink>{field.label + (languageCode ? ' [' + languageCode + ']' : '')}</InputLabel>
-                {uitype == 'jsonEditor' ? <JsonEditor onChange={(newValue) => this.handleInputChange({
+                {uitype == 'jsonEditor' ? <JsonEditor key={fieldKey + '-' + this.getFieldRevision(fieldKey)} onChange={(newValue) => this.handleInputChange({
                         target: {
                             dataset: {
                                 language: languageCode
@@ -1748,7 +1771,7 @@ class GenericForm extends React.Component {
                         height={field.height}
                         readOnly={field.readOnly || field.uiReadOnly}
                         identifier={(this.props.id || '') + '-' + fieldKey}
-                        key={fieldKey}
+                        key={fieldKey + '-' + this.getFieldRevision(fieldKey)}
                         controlled={field.controlled}
                         fileSplit={true}
                         forceJson={field.type === 'Object'}
@@ -1774,7 +1797,7 @@ class GenericForm extends React.Component {
            // other entries of the same generic type as template (templateSource is set by the GenericData extension),
            // set showTemplates: false to hide it
            const showCmsTemplates = !!field.templateSource && field.showTemplates !== false && !field.readOnly && !field.uiReadOnly
-           const cmsEditorRevision = (this.state.cmsEditorRevision && this.state.cmsEditorRevision[fieldKey]) || 0
+           const cmsEditorRevision = this.getFieldRevision(fieldKey)
            const cmsHasContent = typeof value === 'string' && !!value.trim() && value.trim() !== DEFAULT_TEMPLATE_MINIMAL.trim()
            const cmsTemplatePicker = showCmsTemplates && <CmsTemplatePicker
                dense
@@ -1791,12 +1814,7 @@ class GenericForm extends React.Component {
                        }
                    })
                    // remount the editor, it keeps the template in its own state
-                   this.setState({
-                       cmsEditorRevision: {
-                           ...this.state.cmsEditorRevision,
-                           [fieldKey]: cmsEditorRevision + 1
-                       }
-                   })
+                   this.remountField(fieldKey)
                }}/>
            // import of documents / web pages / text as elements (set showImport: false to hide it)
            const cmsContentImport = field.showImport !== false && !field.readOnly && !field.uiReadOnly && <CmsContentImport
@@ -1812,12 +1830,7 @@ class GenericForm extends React.Component {
                        }
                    })
                    // remount the editor, it keeps the template in its own state
-                   this.setState({
-                       cmsEditorRevision: {
-                           ...this.state.cmsEditorRevision,
-                           [fieldKey]: cmsEditorRevision + 1
-                       }
-                   })
+                   this.remountField(fieldKey)
                }}/>
            currentFormFields.push(<FormControl key={'control' + fieldKey}
                                                className={field.className}
@@ -1946,7 +1959,7 @@ class GenericForm extends React.Component {
                             // static instead of floating: the floating label sits far above the editor
                             sx={{position: 'relative', transform: 'none', fontSize: '0.75rem', lineHeight: 1.4, mb: 0.5}}
                             shrink>{field.label + (languageCode ? ' [' + languageCode + ']' : '')}</InputLabel>
-                <TinyEditor key={fieldKey} id={fieldKey} error={hasError}
+                <TinyEditor key={fieldKey + '-' + this.getFieldRevision(fieldKey)} id={fieldKey} error={hasError}
 
                             onChange={(newValue) => this.handleInputChange({
                                 target: {

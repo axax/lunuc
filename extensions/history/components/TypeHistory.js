@@ -1,7 +1,7 @@
 import React from 'react'
 import {client} from '../../../client/middleware/graphql'
 import Util from '../../../client/util/index.mjs'
-import {Box, Typography, Chip, Button, SimpleSelect, LinearProgress} from 'ui/admin'
+import {Box, Typography, Button, SimpleSelect, LinearProgress} from 'ui/admin'
 import Async from '../../../client/components/Async'
 import {_t} from '../../../util/i18n.mjs'
 
@@ -11,22 +11,29 @@ const CodeEditor = (props) => <Async {...props}
 /*
  * Tab "Änderungen" in the edit dialog of a type.
  *
- * A History entry only holds the fields that were sent with a save (meta.keys) with their NEW value.
- * The value before a save is the value of the same field in the next older entry that contains it.
- * Creating an entry is not recorded, so the oldest recorded value of a field has no "before".
+ * A History entry holds the fields that really changed (meta.keys) with the value BEFORE the save.
+ * The value after the save is the value before the next newer entry with the field, or the saved value of the document.
+ *
+ * A change can be undone: the value is set in the form (not saved), the user saves it like any other change.
  */
 
 // entries (only meta data) loaded per page, the content is loaded on demand
 const PAGE_SIZE = 50
 // keys of an update that are no real fields
 const IGNORE_KEYS = ['_id', '_meta', '_version', 'modifiedAt']
-// short single line values are shown inline instead of in a merge view
+// short single line values are shown inline instead of in a diff
 const INLINE_MAX_LENGTH = 160
+// up to this number of changed fields they are opened right away
+const AUTO_OPEN_MAX = 3
+// value the server stores instead of a password
+const HIDDEN_VALUE = '********'
+const LAYOUT_KEY = 'TypeHistory.layout'
 
+// _id -> data
 const dataCache = new Map()
 
 const loadEntryData = async (ids) => {
-    const missing = ids.filter(id => id && !dataCache.has(id))
+    const missing = [...new Set(ids.filter(id => id && !dataCache.has(id)))]
     if (missing.length === 0) {
         return
     }
@@ -51,16 +58,39 @@ const loadEntryData = async (ids) => {
 }
 
 const parseEntry = (entry) => {
-    let keys = []
+    let meta = {}
     try {
-        keys = (entry.meta ? JSON.parse(entry.meta).keys : []) || []
+        meta = (entry.meta ? JSON.parse(entry.meta) : {}) || {}
     } catch (e) {
     }
     return {
         _id: entry._id,
         action: entry.action,
         username: entry.createdBy ? entry.createdBy.username : '?',
-        fields: keys.filter(k => IGNORE_KEYS.indexOf(k) < 0)
+        fields: (meta.keys || []).filter(k => IGNORE_KEYS.indexOf(k) < 0)
+    }
+}
+
+const cachedValue = (id, field) => (dataCache.get(id) || {})[field]
+
+/*
+ * where the values of a field before and after the save entries[index] come from (entries are sorted newest first):
+ * {ids: entries to load, before(), value() -> after the save}
+ * getSaved: the saved values of the document (for the value after the newest change)
+ */
+const fieldSource = (entries, index, field, getSaved) => {
+    const entry = entries[index]
+    let newerId = null
+    for (let i = index - 1; i >= 0; i--) {
+        if (entries[i].fields.indexOf(field) >= 0) {
+            newerId = entries[i]._id
+            break
+        }
+    }
+    return {
+        ids: [entry._id, newerId],
+        before: () => cachedValue(entry._id, field),
+        value: () => newerId ? cachedValue(newerId, field) : (getSaved() || {})[field]
     }
 }
 
@@ -105,64 +135,152 @@ const valueToText = (value, fieldDef) => {
     return {text: String(value), json: false}
 }
 
+/* value from the history as value for the form (references are objects with an _id in the form) */
+const toFormValue = (value, fieldDef) => {
+    if (value === undefined) {
+        return null
+    }
+    if (fieldDef && fieldDef.reference && value) {
+        return (Array.isArray(value) ? value : [value]).map(v => v && v.constructor === Object ? v : {_id: v})
+    }
+    return value
+}
+
+const canRestoreField = (fieldDef, value) => value !== HIDDEN_VALUE && !(fieldDef && (fieldDef.readOnly || fieldDef.hash))
+
 const formatEntryTime = (id) => Util.formattedDateFromObjectId(id)
+
+const entryDate = (id) => new Date(Util.dateFromObjectId(id, new Date()))
+const dayKey = (date) => date.getFullYear() + '-' + date.getMonth() + '-' + date.getDate()
+const timeFormat = new Intl.DateTimeFormat(undefined, {hour: '2-digit', minute: '2-digit'})
+const dayFormat = new Intl.DateTimeFormat(undefined, {weekday: 'short', day: 'numeric', month: 'numeric', year: 'numeric'})
+
+const dayLabel = (date) => {
+    const today = new Date()
+    if (dayKey(date) === dayKey(today)) {
+        return _t('TypeHistory.today')
+    }
+    const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1)
+    if (dayKey(date) === dayKey(yesterday)) {
+        return _t('TypeHistory.yesterday')
+    }
+    return dayFormat.format(date)
+}
+
+// up to this number of field names are listed in an entry of the list
+const LIST_MAX_FIELDS = 3
+
+/*
+ * list of the saves, grouped by day. memo: only rendered again when the entries or the selection change
+ * (not when a field is opened or a diff is loaded). Arrow up/down select the next/previous save.
+ */
+const EntryList = React.memo(({entries, total, selected, onSelect, fieldLabel, loadingMore, onLoadMore}) => {
+    const listRef = React.useRef()
+
+    // date, day group and field names are computed once per list
+    const rows = React.useMemo(() => {
+        let lastDay = null
+        return entries.map((e, i) => {
+            const date = entryDate(e._id)
+            const key = dayKey(date)
+            const day = key !== lastDay ? dayLabel(date) : null
+            lastDay = key
+            const names = e.fields.slice(0, LIST_MAX_FIELDS).map(fieldLabel).join(', ')
+            return {
+                e, i, day, time: timeFormat.format(date),
+                fields: names + (e.fields.length > LIST_MAX_FIELDS ? ' +' + (e.fields.length - LIST_MAX_FIELDS) : '')
+            }
+        })
+    }, [entries, fieldLabel])
+
+    const onKeyDown = (event) => {
+        const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
+        const next = selected + step
+        if (step && next >= 0 && next < entries.length) {
+            event.preventDefault()
+            onSelect(next)
+            const el = listRef.current && listRef.current.querySelector('[data-index="' + next + '"]')
+            if (el) {
+                el.scrollIntoView({block: 'nearest'})
+            }
+        }
+    }
+
+    return <Box ref={listRef} tabIndex={0} onKeyDown={onKeyDown} className="type-history-list" sx={{
+        width: '15rem', flexShrink: 0, maxHeight: '65vh', overflow: 'auto', outline: 'none',
+        borderRight: '1px solid', borderColor: 'divider', pr: 1
+    }}>
+        <Typography variant="caption" sx={{display: 'block', opacity: 0.6}}>
+            {_t('TypeHistory.count', {count: total})}
+        </Typography>
+        {rows.map(({e, i, day, time, fields}) => <React.Fragment key={e._id}>
+            {day && <Typography variant="overline" sx={{
+                display: 'block', position: 'sticky', top: 0, zIndex: 1, bgcolor: 'background.paper',
+                lineHeight: 1.6, pt: 1, pb: 0.25, opacity: 0.75
+            }}>{day}</Typography>}
+            <Box data-index={i} onClick={() => onSelect(i)} title={formatEntryTime(e._id)} sx={{
+                py: 0.75, pl: 1.25, pr: 1, mb: 0.25, borderRadius: 1, cursor: 'pointer',
+                borderLeft: '3px solid', borderLeftColor: i === selected ? 'primary.main' : 'transparent',
+                bgcolor: i === selected ? 'action.selected' : 'transparent',
+                '&:hover': {bgcolor: i === selected ? 'action.selected' : 'action.hover'}
+            }}>
+                <Box sx={{display: 'flex', alignItems: 'baseline', gap: 0.75, minWidth: 0}}>
+                    <Typography variant="body2" sx={{fontWeight: 600, fontVariantNumeric: 'tabular-nums'}}>{time}</Typography>
+                    <Typography variant="caption" noWrap sx={{opacity: 0.65}}>{e.username}</Typography>
+                </Box>
+                {fields && <Typography variant="caption" noWrap component="div" sx={{opacity: 0.85}}>{fields}</Typography>}
+            </Box>
+        </React.Fragment>)}
+        {entries.length < total &&
+        <Button size="small" disabled={loadingMore} onClick={onLoadMore} sx={{mt: 1}}>
+            {_t('TypeHistory.loadMore')}
+        </Button>}
+    </Box>
+})
 
 const isShort = (text) => text.length <= INLINE_MAX_LENGTH && text.indexOf('\n') < 0
 
-const DiffContent = ({entryId, field, before, after, beforeUnknown, compareLabel}) => {
-    if (!beforeUnknown && before.text === after.text) {
+const editorStyle = {border: '1px solid', borderColor: 'divider', maxHeight: '55vh', overflow: 'auto'}
+
+const DiffContent = ({id, before, after, labels, layout}) => {
+    if (before.text === after.text) {
         return <Typography variant="body2" sx={{opacity: 0.6}}>{_t('TypeHistory.unchanged')}</Typography>
-    }
-    if (beforeUnknown) {
-        return <>
-            <Typography variant="body2" sx={{opacity: 0.6, mb: 0.5}}>{_t('TypeHistory.firstRecorded')}</Typography>
-            {isShort(after.text) ?
-                <Box sx={{fontFamily: 'monospace', fontSize: '0.85rem'}}>{after.text || <i>{_t('TypeHistory.empty')}</i>}</Box> :
-                <CodeEditor key={entryId + field + 'single'} readOnly lineNumbers
-                            type={after.json ? 'json' : undefined}
-                            style={{border: '1px solid rgba(0,0,0,0.12)', maxHeight: '40vh', overflow: 'auto'}}>
-                    {after.text}</CodeEditor>}
-        </>
     }
     if (isShort(before.text) && isShort(after.text)) {
         return <Box sx={{fontFamily: 'monospace', fontSize: '0.85rem', wordBreak: 'break-word'}}>
-            <Box component="span" sx={{bgcolor: 'rgba(220,0,0,0.12)', textDecoration: 'line-through', px: 0.5}}>
+            <Box component="span" sx={{bgcolor: 'rgba(220,0,0,0.15)', textDecoration: 'line-through', px: 0.5}}>
                 {before.text || <i>{_t('TypeHistory.empty')}</i>}</Box>
             {' → '}
-            <Box component="span" sx={{bgcolor: 'rgba(0,160,0,0.15)', px: 0.5}}>
+            <Box component="span" sx={{bgcolor: 'rgba(0,160,0,0.18)', px: 0.5}}>
                 {after.text || <i>{_t('TypeHistory.empty')}</i>}</Box>
         </Box>
     }
-    return <CodeEditor key={entryId + field + compareLabel.join('|')}
-                       mergeView={true}
-                       mergeLabels={compareLabel}
-                       readOnly={true}
-                       lineNumbers
-                       type={before.json || after.json ? 'json' : undefined}
-                       style={{border: '1px solid rgba(0,0,0,0.12)', maxHeight: '50vh', overflow: 'auto'}}
-                       mergeValue={after.text}>{before.text}</CodeEditor>
+    const editorId = id + '|' + layout + '|' + labels.join('|')
+    return <Box sx={editorStyle}>
+        <CodeEditor key={editorId}
+                    identifier={editorId}
+                    mergeView={true}
+                    mergeUnified={layout === 'unified'}
+                    mergeLabels={labels}
+                    readOnly={true}
+                    lineNumbers
+                    lineWrapping
+                    height="auto"
+                    type={before.json || after.json ? 'json' : undefined}
+                    mergeValue={after.text}>{before.text}</CodeEditor>
+    </Box>
 }
 
 /*
  * one changed field of an entry. Collapsed nothing is loaded or rendered,
  * the data of the entry (and of the entry with the value before) is only loaded when it is opened
  */
-const FieldRow = ({entries, index, field, label, fieldDef, compareMode, getCurrent, open, onToggle}) => {
+const FieldRow = ({entries, index, field, label, fieldDef, compareMode, getCurrent, getSaved, open, onToggle, onRestore, layout, revision}) => {
     const entry = entries[index]
+    const source = fieldSource(entries, index, field, getSaved)
+    const loadKey = source.ids.join('|')
     const [loaded, setLoaded] = React.useState(null)
     const [error, setError] = React.useState(null)
-
-    // the entry that holds the value of the field before this save
-    let prevId = null
-    if (compareMode === 'previous') {
-        for (let i = index + 1; i < entries.length; i++) {
-            if (entries[i].fields.indexOf(field) >= 0) {
-                prevId = entries[i]._id
-                break
-            }
-        }
-    }
-    const loadKey = entry._id + '|' + prevId + '|' + compareMode
 
     React.useEffect(() => {
         if (!open) {
@@ -170,7 +288,7 @@ const FieldRow = ({entries, index, field, label, fieldDef, compareMode, getCurre
         }
         let cancelled = false
         setError(null)
-        loadEntryData([entry._id, prevId]).then(() => {
+        loadEntryData(source.ids).then(() => {
             if (!cancelled) {
                 setLoaded(loadKey)
             }
@@ -180,61 +298,87 @@ const FieldRow = ({entries, index, field, label, fieldDef, compareMode, getCurre
         }
     }, [open, loadKey])
 
-    let content = null
+    let content = null, restore = null
     if (open) {
         if (error) {
             content = <Typography color="error" variant="body2">{_t('TypeHistory.error')}: {error}</Typography>
         } else if (loaded !== loadKey) {
             content = <LinearProgress/>
         } else {
-            const value = valueToText((dataCache.get(entry._id) || {})[field], fieldDef)
-            let before, after, beforeUnknown = false, labels
+            const rawValue = source.value()
+            const value = valueToText(rawValue, fieldDef)
+            let before, after, labels
             if (compareMode === 'current') {
                 before = value
                 after = valueToText((getCurrent() || {})[field], fieldDef)
                 labels = [_t('TypeHistory.thisVersion'), _t('TypeHistory.currentVersion')]
+                if (before.text !== after.text && canRestoreField(fieldDef, rawValue)) {
+                    restore = {label: 'TypeHistory.restoreVersion', value: rawValue}
+                }
             } else {
                 after = value
                 labels = [_t('TypeHistory.before'), _t('TypeHistory.after')]
-                if (prevId) {
-                    before = valueToText((dataCache.get(prevId) || {})[field], fieldDef)
-                } else {
-                    before = {text: '', json: false}
-                    beforeUnknown = true
+                const rawBefore = source.before()
+                before = valueToText(rawBefore, fieldDef)
+                if (before.text !== after.text && canRestoreField(fieldDef, rawBefore)) {
+                    restore = {label: 'TypeHistory.undo', value: rawBefore}
                 }
             }
-            content = <DiffContent entryId={entry._id} field={field} before={before} after={after}
-                                   beforeUnknown={beforeUnknown} compareLabel={labels}/>
+            content = <DiffContent id={entry._id + field + revision} before={before} after={after}
+                                   labels={labels} layout={layout}/>
         }
     }
 
     return <Box sx={{mb: 1, border: '1px solid', borderColor: 'divider', borderRadius: 1}}>
-        <Box onClick={() => onToggle(field)}
-             sx={{
-                 display: 'flex', alignItems: 'center', gap: 1, px: 1.5, py: 1, cursor: 'pointer', userSelect: 'none',
-                 '&:hover': {bgcolor: 'action.hover'}
-             }}>
-            <Box component="span" sx={{
-                display: 'inline-block', width: '1rem', transition: 'transform 0.15s',
-                transform: open ? 'rotate(90deg)' : 'none'
-            }}>▸</Box>
-            <Typography variant="subtitle2">
-                {label}{label !== field && <Box component="span" sx={{opacity: 0.5, fontWeight: 'normal'}}> ({field})</Box>}
-            </Typography>
+        <Box sx={{display: 'flex', alignItems: 'center', gap: 1, px: 1.5, py: 0.5, minHeight: '2.5rem'}}>
+            <Box onClick={() => onToggle(field)}
+                 sx={{
+                     display: 'flex', alignItems: 'center', gap: 1, flex: 1, cursor: 'pointer', userSelect: 'none',
+                     alignSelf: 'stretch'
+                 }}>
+                <Box component="span" sx={{
+                    display: 'inline-block', width: '1rem', transition: 'transform 0.15s',
+                    transform: open ? 'rotate(90deg)' : 'none'
+                }}>▸</Box>
+                <Typography variant="subtitle2">
+                    {label}{label !== field &&
+                <Box component="span" sx={{opacity: 0.5, fontWeight: 'normal'}}> ({field})</Box>}
+                </Typography>
+            </Box>
+            {restore && <Button size="small" onClick={() => onRestore({[field]: restore.value})}>
+                ↶ {_t(restore.label)}</Button>}
         </Box>
         {open && <Box sx={{px: 1.5, pb: 1.5}}>{content}</Box>}
     </Box>
 }
 
-export default function TypeHistory({type, _id, fieldDefs, getCurrent}) {
+const readLayout = () => {
+    try {
+        return localStorage.getItem(LAYOUT_KEY) || 'unified'
+    } catch (e) {
+        return 'unified'
+    }
+}
+
+export default function TypeHistory({_id, fieldDefs, getCurrent, getSaved, setValues}) {
     const [entries, setEntries] = React.useState(null)
     const [total, setTotal] = React.useState(0)
     const [error, setError] = React.useState(null)
     const [selected, setSelected] = React.useState(0)
     const [compareMode, setCompareMode] = React.useState('previous')
-    // opened fields, they stay open when another entry is selected
+    const [layout, setLayout] = React.useState(readLayout)
+    // explicitly opened/closed fields, they stay so when another entry is selected
     const [openFields, setOpenFields] = React.useState({})
     const [loadingMore, setLoadingMore] = React.useState(false)
+    // fields set in the form by an undo, increased on every undo (the diffs to the current state change)
+    const [restored, setRestored] = React.useState(null)
+    const [restoring, setRestoring] = React.useState(false)
+
+    const fieldDef = React.useCallback((field) => fieldDefs && fieldDefs[field], [fieldDefs])
+    const fieldLabel = React.useCallback((field) => {
+        const def = fieldDefs && fieldDefs[field]
+        return def && def.label ? def.label : field
+    }, [fieldDefs])
 
     const loadEntries = React.useCallback(async (offset) => {
         const res = await client.query({
@@ -264,7 +408,8 @@ export default function TypeHistory({type, _id, fieldDefs, getCurrent}) {
         }
     }, [loadEntries])
 
-    const loadMore = () => {
+    // stable for the memoized list (changes only with the entries)
+    const loadMore = React.useCallback(() => {
         setLoadingMore(true)
         loadEntries(entries.length).then(({results}) => {
             setEntries(entries.concat(results))
@@ -273,11 +418,7 @@ export default function TypeHistory({type, _id, fieldDefs, getCurrent}) {
             setError(e.message)
             setLoadingMore(false)
         })
-    }
-
-    const entry = entries && entries[selected]
-
-    const toggleField = (field) => setOpenFields(open => Object.assign({}, open, {[field]: !open[field]}))
+    }, [entries, loadEntries])
 
     if (error) {
         return <Typography color="error">{_t('TypeHistory.error')}: {error}</Typography>
@@ -289,67 +430,112 @@ export default function TypeHistory({type, _id, fieldDefs, getCurrent}) {
         return <Typography sx={{opacity: 0.7}}>{_t('TypeHistory.noEntries')}</Typography>
     }
 
-    const fieldLabel = (field) => {
-        const def = fieldDefs && fieldDefs[field]
-        return def && def.label ? def.label : field
+    const entry = entries[selected]
+    const autoOpen = entry.fields.length <= AUTO_OPEN_MAX
+    const isOpen = (field) => openFields[field] !== undefined ? openFields[field] : autoOpen
+    const allOpen = entry.fields.length > 0 && entry.fields.every(isOpen)
+    const toggleField = (field) => setOpenFields(open => Object.assign({}, open, {[field]: !isOpen(field)}))
+
+    const restore = (values) => {
+        const changes = {}
+        Object.keys(values).forEach(field => changes[field] = toFormValue(values[field], fieldDef(field)))
+        if (!setValues) {
+            return
+        }
+        if (Object.keys(changes).length > 0) {
+            setValues(changes)
+        }
+        setRestored(prev => ({fields: Object.keys(changes), revision: ((prev && prev.revision) || 0) + 1}))
     }
 
-    const allOpen = entry.fields.length > 0 && entry.fields.every(f => openFields[f])
+    // undo all fields of the selected save (or restore all of them in "compare with current state")
+    const restoreEntry = () => {
+        const sources = entry.fields.map(field => ({field, source: fieldSource(entries, selected, field, getSaved)}))
+        setRestoring(true)
+        loadEntryData([].concat(...sources.map(s => s.source.ids))).then(() => {
+            const values = {}
+            const current = getCurrent() || {}
+            sources.forEach(({field, source}) => {
+                const value = compareMode === 'current' ? source.value() : source.before()
+                if (canRestoreField(fieldDef(field), value) &&
+                    valueToText(value, fieldDef(field)).text !== valueToText(current[field], fieldDef(field)).text) {
+                    values[field] = value
+                }
+            })
+            setRestoring(false)
+            restore(values)
+        }).catch(e => {
+            setRestoring(false)
+            setError(e.message)
+        })
+    }
+
+    const revision = restored ? restored.revision : 0
     const diffs = entry.fields.length === 0 ?
         <Typography sx={{opacity: 0.7}}>{_t('TypeHistory.noFields')}</Typography> :
         entry.fields.map(field => <FieldRow key={field} entries={entries} index={selected} field={field}
-                                            label={fieldLabel(field)} fieldDef={fieldDefs && fieldDefs[field]}
-                                            compareMode={compareMode} getCurrent={getCurrent}
-                                            open={!!openFields[field]} onToggle={toggleField}/>)
+                                            label={fieldLabel(field)} fieldDef={fieldDef(field)}
+                                            compareMode={compareMode} getCurrent={getCurrent} getSaved={getSaved}
+                                            open={isOpen(field)} onToggle={toggleField}
+                                            onRestore={restore} layout={layout}
+                                            revision={compareMode === 'current' ? revision : 0}/>)
 
-    return <Box sx={{display: 'flex', gap: 3, flexWrap: {xs: 'wrap', md: 'nowrap'}, alignItems: 'flex-start'}}>
-        <Box sx={{
-            width: {xs: '100%', md: '18rem'}, flexShrink: 0, maxHeight: {xs: '30vh', md: '65vh'}, overflow: 'auto',
-            borderRight: {md: '1px solid rgba(0,0,0,0.12)'}, pr: {md: 1}
-        }}>
-            <Typography variant="caption" sx={{display: 'block', mb: 1, opacity: 0.7}}>
-                {_t('TypeHistory.count', {count: total})}
-            </Typography>
-            {entries.map((e, i) => <Box key={e._id}
-                                        onClick={() => setSelected(i)}
-                                        sx={{
-                                            p: 1, mb: 0.5, borderRadius: 1, cursor: 'pointer',
-                                            bgcolor: i === selected ? 'action.selected' : 'transparent',
-                                            '&:hover': {bgcolor: i === selected ? 'action.selected' : 'action.hover'}
-                                        }}>
-                <Typography variant="body2" sx={{fontWeight: i === selected ? 600 : 400}}>
-                    {formatEntryTime(e._id)}
-                </Typography>
-                <Typography variant="caption" sx={{display: 'block', opacity: 0.7}}>{e.username}</Typography>
-                <Box sx={{mt: 0.5}}>
-                    {e.fields.slice(0, 4).map(f => <Chip key={f} size="small" label={fieldLabel(f)}
-                                                         sx={{height: '1.25rem', fontSize: '0.7rem', mr: 0.5, mb: 0.5}}/>)}
-                    {e.fields.length > 4 && <Typography variant="caption" sx={{opacity: 0.7}}>+{e.fields.length - 4}</Typography>}
-                </Box>
-            </Box>)}
-            {entries.length < total &&
-            <Button size="small" disabled={loadingMore} onClick={loadMore} sx={{mt: 1}}>
-                {_t('TypeHistory.loadMore')}
-            </Button>}
-        </Box>
+    // container query: in a narrow dialog the list is shown above the changes
+    return <Box sx={{containerType: 'inline-size'}}><Box sx={{
+        display: 'flex', gap: 3, alignItems: 'flex-start',
+        '@container (max-width: 760px)': {
+            flexDirection: 'column', gap: 2,
+            '& .type-history-list': {
+                width: '100%', maxHeight: '13rem', borderRight: 'none', borderBottom: '1px solid', borderColor: 'divider',
+                pr: 0, pb: 1
+            }
+        }
+    }}>
+        <EntryList entries={entries} total={total} selected={selected} onSelect={setSelected} fieldLabel={fieldLabel}
+                   loadingMore={loadingMore} onLoadMore={loadMore}/>
         <Box sx={{flex: 1, minWidth: 0}}>
-            <Box sx={{display: 'flex', alignItems: 'center', gap: 2, mb: 2, flexWrap: 'wrap'}}>
-                <Typography variant="subtitle1" sx={{flex: 1}}>
-                    {formatEntryTime(entry._id)} · {entry.username}
-                </Typography>
+            <Box sx={{display: 'flex', alignItems: 'center', gap: 1, mb: 2, flexWrap: 'wrap'}}>
+                <Box sx={{flex: 1, minWidth: '12rem'}}>
+                    <Typography variant="subtitle1">{formatEntryTime(entry._id)} · {entry.username}</Typography>
+                    {entry.fields.length > 0 && <Typography variant="caption" sx={{opacity: 0.7}}>
+                        {_t('TypeHistory.changedFields')}: {entry.fields.map(fieldLabel).join(', ')}
+                    </Typography>}
+                </Box>
+                {setValues && entry.fields.length > 0 &&
+                <Button size="small" disabled={restoring} onClick={restoreEntry}>
+                    ↶ {_t(compareMode === 'current' ? 'TypeHistory.restoreVersionAll' : 'TypeHistory.undoAll')}
+                </Button>}
                 {entry.fields.length > 1 && <Button size="small" onClick={() => {
-                    const open = Object.assign({}, openFields)
+                    const open = {}
                     entry.fields.forEach(f => open[f] = !allOpen)
-                    setOpenFields(open)
+                    setOpenFields(Object.assign({}, openFields, open))
                 }}>{_t(allOpen ? 'TypeHistory.collapseAll' : 'TypeHistory.expandAll')}</Button>}
+                <Button size="small" onClick={() => {
+                    const newLayout = layout === 'unified' ? 'split' : 'unified'
+                    setLayout(newLayout)
+                    try {
+                        localStorage.setItem(LAYOUT_KEY, newLayout)
+                    } catch (e) {
+                    }
+                }}>{_t(layout === 'unified' ? 'TypeHistory.layout.split' : 'TypeHistory.layout.unified')}</Button>
                 <SimpleSelect label={_t('TypeHistory.compareWith')}
                               value={compareMode}
-                              style={{marginTop: 0, marginBottom: 0, minWidth: '14rem'}}
+                              style={{marginTop: 0, marginBottom: 0, minWidth: '12rem'}}
                               onChange={(e) => setCompareMode(e.target.value)}
                               items={[{value: 'previous', name: _t('TypeHistory.compare.previous')},
                                   {value: 'current', name: _t('TypeHistory.compare.current')}]}/>
             </Box>
+            {restored && <Box sx={{
+                mb: 2, px: 1.5, py: 1, borderRadius: 1, border: '1px solid', borderColor: 'success.main',
+                bgcolor: 'rgba(0,160,0,0.08)', display: 'flex', alignItems: 'center', gap: 1
+            }}>
+                <Typography variant="body2" sx={{flex: 1}}>
+                    {restored.fields.length === 0 ? _t('TypeHistory.nothingToRestore') :
+                        _t('TypeHistory.restored', {fields: restored.fields.map(fieldLabel).join(', ')})}
+                </Typography>
+                <Button size="small" onClick={() => setRestored(null)}>OK</Button>
+            </Box>}
             {diffs}
         </Box>
-    </Box>
+    </Box></Box>
 }

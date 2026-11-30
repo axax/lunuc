@@ -4,713 +4,58 @@ import {
     TextField,
     SimpleDialog,
     SimpleMenu,
-    SimpleButton,
     IconButton,
     Tooltip,
     Chip,
     InputAdornment,
     CircularProgress,
-    FolderIcon,
-    InsertDriveFileIcon,
-    LinkIcon,
+    Tab,
     SearchIcon,
     RefreshIcon,
-    DownloadIcon,
-    SaveIcon,
     CloseIcon,
-    AddIcon,
     CloudUploadIcon,
-    HistoryIcon,
-    ArrowUpwardIcon,
-    ArrowDownwardIcon,
     ClearIcon
 } from 'ui/admin'
-import MoreVertIcon from '@mui/icons-material/MoreVert'
-import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import CreateNewFolderIcon from '@mui/icons-material/CreateNewFolder'
 import NoteAddIcon from '@mui/icons-material/NoteAdd'
 import DeleteIcon from '@mui/icons-material/Delete'
-import CheckBoxIcon from '@mui/icons-material/CheckBox'
-import CheckBoxOutlineBlankIcon from '@mui/icons-material/CheckBoxOutlineBlank'
 import SelectAllIcon from '@mui/icons-material/SelectAll'
 import Util from 'client/util/index.mjs'
-import {formatBytes} from 'client/util/format.mjs'
-import {COMMAND_QUERY} from '../constants/admin.mjs'
 import PropTypes from 'prop-types'
 import {client} from '../middleware/graphql'
 import FileDrop from '../components/FileDrop'
-import Async from '../components/Async'
 import {_t} from 'util/i18n.mjs'
-import styled from '@emotion/styled'
+import {
+    SPACES_QUERY, LIST_QUERY, SEARCH_QUERY, OPERATION_MUTATION, DELETE_MUTATION, GIT_STATUS_QUERY, MAX_DELETE_NAMES,
+    tr, notify, errorMessage, joinPath, splitPath, isValidName, isDir, readRecent, addRecent, updateUrl, download, gitCode,
+    MAX_TABS, tabKey, readTabs, storeTabs, readExpanded, storeExpanded, readEdited, addEdited, createStatusStore,
+    readListWidth, storeListWidth, DEFAULT_LIST_WIDTH, MIN_LIST_WIDTH, isMod, shortcut
+} from '../components/files/util'
+import {
+    StyledSpaces, StyledLayout, StyledPanel, StyledToolbar, StyledHeader, StyledRows, StyledSelectionBar,
+    StyledDeleteList, StyledSearchRow, StyledEmpty, StyledDropOverlay, StyledTabs, StyledResizer, ResizeHandle, StyledPane
+} from '../components/files/styles'
+import {Breadcrumb, SortButton, EntryRow, sortEntries} from '../components/files/FileList'
+import FileEditor from '../components/files/FileEditor'
+import GitPanel from '../components/files/GitPanel'
+import EditorTabs from '../components/files/EditorTabs'
+import RecentPanel from '../components/files/RecentPanel'
+import QuickOpen from '../components/files/QuickOpen'
+import ShortcutsDialog from '../components/files/ShortcutsDialog'
+import KeyboardIcon from '@mui/icons-material/Keyboard'
 
 /*
  * File browser of the admin (/admin/files), also embedded as editor (editOnly, e.g. ResourceEditor).
  * Server side: api/resolver/files.mjs (fs based, every path is checked against the spaces).
  * Files of system spaces (/etc/...) are only saved explicitly (Cmd+S / button, with a diff first)
  * and get a .bak on the first save; all other files are saved automatically.
+ * Spaces that are git repositories (e.g. project folders, option FILE_PROJECTS / env LUNUC_FILE_PROJECTS)
+ * get the tab "Changes" (GitPanel, api/resolver/git.mjs), markers in the list and a diff in the editor.
+ * Several files are open as tabs (EditorTabs), the width of the list can be dragged, the tab "Recent"
+ * shows the recently edited and opened files (RecentPanel); all of it is kept in the localStorage.
+ * Parts: client/components/files/ (util, styles, FileList, FileEditor, EditorTabs, RecentPanel, GitPanel).
  */
 
-const SPACES_QUERY = 'query fileSpaces{fileSpaces{value name root system}}'
-const LIST_QUERY = 'query listFiles($space:String!,$dir:String){listFiles(space:$space,dir:$dir){dir truncated entries{name type size mtime mode target targetType}}}'
-const READ_QUERY = 'query readFile($space:String!,$path:String!,$backup:Boolean){readFile(space:$space,path:$path,backup:$backup){path content size mtime mode owner writable binary tooLarge hasBackup}}'
-const SEARCH_QUERY = 'query searchFiles($space:String!,$dir:String,$text:String!){searchFiles(space:$space,dir:$dir,text:$text){truncated hits{path line text}}}'
-const WRITE_MUTATION = 'mutation writeFile($space:String!,$path:String!,$content:String!,$expectedMtime:Float,$backup:Boolean,$force:Boolean){writeFile(space:$space,path:$path,content:$content,expectedMtime:$expectedMtime,backup:$backup,force:$force){path mtime size backup}}'
-const OPERATION_MUTATION = 'mutation fileOperation($space:String!,$path:String!,$operation:String!,$newName:String){fileOperation(space:$space,path:$path,operation:$operation,newName:$newName){status path}}'
-const DELETE_MUTATION = 'mutation deleteFiles($space:String!,$paths:[String]!){deleteFiles(space:$space,paths:$paths){status path}}'
-const TOKEN_QUERY = 'query getTokenLink($filePath:String){getTokenLink(filePath:$filePath){token}}'
-
-const SYSTEMD_SPACE = '/etc/systemd/system'
-const SERVICE_NAME_REGEX = /^[a-zA-Z0-9@._-]+\.service$/
-const AUTOSAVE_DELAY = 1500
-const RECENT_KEY = 'lunucFilesRecent'
-const MAX_RECENT = 12
-const MAX_DELETE_NAMES = 10
-
-const tr = (key, replacements) => _t('FilesContainer.' + key, replacements)
-const notify = (message) => _app_.dispatcher.addNotification({key: 'fileChange', message})
-const showError = (msg) => _app_.dispatcher.addError({key: 'fileChange', msg})
-const errorMessage = (e) => (e && e.error && e.error.message) || (e && e.message) || String(e)
-
-const CodeEditor = (props) => <Async {...props} load={() => import(/* webpackChunkName: "codeeditor" */ '../components/CodeEditor')}/>
-
-// dir: '' or '/a/b' (format of the url parameter)
-const joinPath = (dir, name) => (dir ? dir + '/' : '/') + name
-const splitPath = (p) => {
-    const parts = ('/' + p).replace(/\/+/g, '/').split('/')
-    const name = parts.pop()
-    return {dir: parts.join('/'), name}
-}
-const isValidName = (name) => !!name && name !== '.' && name !== '..' && name.length <= 255 && !/[/\\\0]/.test(name)
-
-const fileExtension = (name) => {
-    const pos = name.lastIndexOf('.')
-    return pos > 0 ? name.substring(pos + 1).toLowerCase() : ''
-}
-const editorType = (name) => {
-    const ext = fileExtension(name)
-    return ['mjs', 'cjs', 'jsx'].indexOf(ext) >= 0 ? 'js' : (ext || 'text')
-}
-const isDir = (entry) => entry.type === 'dir' || entry.targetType === 'dir'
-
-// time only for today, date otherwise
-const formatMtime = (mtime) => {
-    if (!mtime) return ''
-    const date = new Date(mtime)
-    const today = new Date()
-    if (date.toDateString() === today.toDateString()) {
-        return Util.formatDate(date, {year: undefined, month: undefined, day: undefined, second: undefined, hour: '2-digit', minute: '2-digit'})
-    }
-    // undefined: the defaults of getDateTimeFormat contain the time
-    return Util.formatDate(date, {hour: undefined, minute: undefined, second: undefined, year: '2-digit', month: '2-digit', day: '2-digit'})
-}
-
-const readRecent = () => {
-    try {
-        return JSON.parse(localStorage.getItem(RECENT_KEY)) || []
-    } catch (e) {
-        return []
-    }
-}
-const addRecent = (space, path) => {
-    try {
-        const recent = readRecent().filter(r => r.space !== space || r.path !== path)
-        recent.unshift({space, path})
-        localStorage.setItem(RECENT_KEY, JSON.stringify(recent.slice(0, MAX_RECENT)))
-    } catch (e) {
-        // no storage (private mode) -> no recent files
-    }
-}
-
-const updateUrl = (history, params) => {
-    if (!history) return
-    const query = Object.keys(params).filter(k => params[k] !== undefined && params[k] !== null)
-        .map(k => k + '=' + encodeURIComponent(params[k])).join('&')
-    history.push(`${location.pathname}?${query}`)
-}
-
-const download = (absPath, name) => {
-    client.query({query: TOKEN_QUERY, fetchPolicy: 'no-cache', variables: {filePath: absPath}}).then(response => {
-        window.open(`${location.origin}/tokenlink/${response.data.getTokenLink.token}/-/${encodeURIComponent(name)}`, '_blank')
-    }).catch(() => {})
-}
-
-// ─── styles ─────────────────────────────────────────────────────────────────
-
-const StyledSpaces = styled('div')(() => ({
-    display: 'flex',
-    gap: '0.5rem',
-    overflowX: 'auto',
-    paddingBottom: '0.25rem',
-    marginBottom: '1rem',
-    // the theme gives chips a margin (themeBuilder.js) -> aligned by the gap only
-    '& .MuiChip-root': {margin: 0}
-}))
-
-const StyledLayout = styled('div')(({theme}) => ({
-    display: 'grid',
-    gridTemplateColumns: 'minmax(18rem, 26rem) minmax(0, 1fr)',
-    gap: '1.5rem',
-    height: 'calc(100vh - 15rem)',
-    minHeight: '32rem',
-    '& .MuiChip-root': {margin: 0},
-    [theme.breakpoints.down('md')]: {
-        gridTemplateColumns: 'minmax(0, 1fr)',
-        height: 'auto',
-        '&[data-has-file="true"] > [data-panel="list"]': {display: 'none'},
-        '&[data-has-file="false"] > [data-panel="editor"]': {display: 'none'},
-        '& > [data-panel]': {height: 'calc(100vh - 13rem)'}
-    }
-}))
-
-const StyledPanel = styled('div')(({theme}) => ({
-    position: 'relative',
-    display: 'flex',
-    flexDirection: 'column',
-    minHeight: 0,
-    minWidth: 0,
-    border: `1px solid ${theme.palette.divider}`,
-    borderRadius: '12px',
-    background: theme.palette.background.paper,
-    overflow: 'hidden'
-}))
-
-const StyledToolbar = styled('div')(({theme}) => ({
-    display: 'flex',
-    alignItems: 'center',
-    gap: '0.25rem',
-    padding: '0.5rem 0.5rem 0.5rem 0.75rem',
-    borderBottom: `1px solid ${theme.palette.divider}`,
-    minHeight: '3rem'
-}))
-
-const StyledBreadcrumb = styled('div')(({theme}) => ({
-    flex: 1,
-    minWidth: 0,
-    display: 'flex',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    fontSize: '0.875rem',
-    '& button': {
-        border: 0,
-        background: 'none',
-        color: theme.palette.primary.main,
-        cursor: 'pointer',
-        padding: '0.125rem 0.25rem',
-        borderRadius: '4px',
-        font: 'inherit',
-        maxWidth: '12rem',
-        overflow: 'hidden',
-        textOverflow: 'ellipsis',
-        whiteSpace: 'nowrap'
-    },
-    '& button:hover': {background: theme.palette.action.hover},
-    '& button:last-of-type': {color: theme.palette.text.primary, fontWeight: 600},
-    '& span': {color: theme.palette.text.disabled}
-}))
-
-const GRID_COLUMNS = 'minmax(0, 1fr) 4.5rem 4.75rem 2rem'
-
-const StyledHeader = styled('div')(({theme}) => ({
-    display: 'grid',
-    gridTemplateColumns: GRID_COLUMNS,
-    alignItems: 'center',
-    padding: '0.25rem 0.25rem 0.25rem 0.75rem',
-    borderBottom: `1px solid ${theme.palette.divider}`,
-    fontSize: '0.75rem',
-    color: theme.palette.text.secondary,
-    '& button': {
-        display: 'flex',
-        alignItems: 'center',
-        gap: '0.125rem',
-        border: 0,
-        background: 'none',
-        color: 'inherit',
-        font: 'inherit',
-        cursor: 'pointer',
-        padding: 0
-    },
-    '& button:nth-of-type(n+2)': {justifySelf: 'end'},
-    '& svg': {fontSize: '0.875rem'}
-}))
-
-const StyledRows = styled('div')(() => ({
-    flex: 1,
-    overflow: 'auto',
-    minHeight: 0
-}))
-
-const StyledRow = styled('div')(({theme}) => ({
-    display: 'grid',
-    gridTemplateColumns: GRID_COLUMNS,
-    alignItems: 'center',
-    minHeight: '2.25rem',
-    padding: '0 0.25rem 0 0.75rem',
-    cursor: 'pointer',
-    userSelect: 'none',
-    '&:hover': {background: theme.palette.action.hover},
-    '&[data-selected="true"]': {background: theme.palette.action.selected},
-    '&[data-checked="true"]': {background: theme.palette.action.selected, boxShadow: `inset 3px 0 0 ${theme.palette.primary.main}`},
-    '& > [data-name]': {display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0},
-    '& > [data-name] svg': {fontSize: '1.125rem', flexShrink: 0, color: theme.palette.text.secondary},
-    '& > [data-name] svg[data-dir]': {color: theme.palette.primary.main},
-    // the icon becomes a checkbox on hover / while selecting
-    '& [data-check]': {display: 'flex', flexShrink: 0, borderRadius: '4px'},
-    '& [data-check] > svg:last-of-type': {display: 'none'},
-    '&:hover [data-check] > svg:first-of-type, [data-selecting="true"] > & [data-check] > svg:first-of-type': {display: 'none'},
-    '&:hover [data-check] > svg:last-of-type, [data-selecting="true"] > & [data-check] > svg:last-of-type': {display: 'block'},
-    '& [data-check] > svg[data-on]': {color: theme.palette.primary.main},
-    '& [data-text]': {minWidth: 0, lineHeight: 1.2},
-    '& [data-text] > div': {overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: '0.875rem'},
-    '& [data-text] > small': {
-        display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-        fontSize: '0.75rem', color: theme.palette.text.secondary
-    },
-    '& small[data-broken]': {color: theme.palette.error.main},
-    '& > [data-meta]': {
-        justifySelf: 'end', fontSize: '0.75rem', color: theme.palette.text.secondary,
-        fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap'
-    },
-    '& > [data-more]': {opacity: 0.4},
-    '&:hover > [data-more], & > [data-more]:focus-visible': {opacity: 1}
-}))
-
-const StyledSelectionBar = styled('div')(({theme}) => ({
-    display: 'flex',
-    alignItems: 'center',
-    gap: '0.25rem',
-    padding: '0.25rem 0.5rem 0.25rem 0.75rem',
-    borderBottom: `1px solid ${theme.palette.divider}`,
-    background: theme.palette.action.selected,
-    fontSize: '0.875rem',
-    '& > span': {flex: 1, fontWeight: 600}
-}))
-
-const StyledDeleteList = styled('ul')(({theme}) => ({
-    margin: '0.75rem 0 0',
-    paddingLeft: '1.25rem',
-    fontSize: '0.875rem',
-    color: theme.palette.text.secondary,
-    wordBreak: 'break-all'
-}))
-
-const StyledSearchRow = styled(StyledRow)(() => ({
-    gridTemplateColumns: 'minmax(0, 1fr)',
-    padding: '0.375rem 0.75rem'
-}))
-
-const StyledEmpty = styled('div')(({theme}) => ({
-    padding: '2rem 1rem',
-    textAlign: 'center',
-    color: theme.palette.text.secondary,
-    fontSize: '0.875rem'
-}))
-
-const StyledDropOverlay = styled('div')(({theme}) => ({
-    position: 'absolute',
-    inset: 0,
-    zIndex: 5,
-    padding: '1rem',
-    background: theme.palette.background.paper,
-    display: 'flex',
-    flexDirection: 'column',
-    '& > div:last-of-type': {flex: 1}
-}))
-
-const StyledEditorHeader = styled('div')(({theme}) => ({
-    display: 'flex',
-    alignItems: 'center',
-    gap: '0.75rem',
-    padding: '0.5rem 0.5rem 0.5rem 0.75rem',
-    borderBottom: `1px solid ${theme.palette.divider}`,
-    flexWrap: 'wrap',
-    '& [data-title]': {flex: 1, minWidth: '10rem'},
-    '& [data-title] > div': {fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'},
-    '& [data-title] > small': {
-        display: 'block', color: theme.palette.text.secondary, fontSize: '0.75rem',
-        overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', direction: 'rtl', textAlign: 'left'
-    },
-    '& [data-info]': {display: 'flex', alignItems: 'center', gap: '0.375rem', flexWrap: 'wrap'},
-    '& [data-actions]': {display: 'flex', alignItems: 'center'},
-    '& [data-back]': {display: 'none', [theme.breakpoints.down('md')]: {display: 'inline-flex'}}
-}))
-
-const StyledStatus = styled('span')(({theme}) => ({
-    fontSize: '0.75rem',
-    whiteSpace: 'nowrap',
-    color: theme.palette.text.secondary,
-    '&[data-status="unsaved"]': {color: theme.palette.warning.main},
-    '&[data-status="error"]': {color: theme.palette.error.main},
-    '&[data-status="saved"]': {color: theme.palette.success.main}
-}))
-
-const StyledEditorBody = styled('div')(() => ({
-    flex: 1,
-    minHeight: 0,
-    overflow: 'auto',
-    '& > [data-message]': {padding: '1.5rem'}
-}))
-
-const StyledSystemdBar = styled('div')(({theme}) => ({
-    display: 'flex',
-    gap: '0.5rem',
-    padding: '0.5rem 0.75rem',
-    borderBottom: `1px solid ${theme.palette.divider}`
-}))
-
-// ─── list ───────────────────────────────────────────────────────────────────
-
-const Breadcrumb = ({spaceName, dir, onNavigate}) => {
-    const parts = dir ? dir.split('/').filter(x => x) : []
-    return <StyledBreadcrumb>
-        <button type="button" title={spaceName} onClick={() => onNavigate('')}>{spaceName}</button>
-        {parts.map((part, i) => [
-            <span key={'s' + i}>/</span>,
-            <button type="button" key={'b' + i} title={part}
-                    onClick={() => onNavigate('/' + parts.slice(0, i + 1).join('/'))}>{part}</button>
-        ])}
-    </StyledBreadcrumb>
-}
-
-const SortButton = ({sortKey, sort, onSort, children}) => <button type="button" onClick={() => onSort(sortKey)}>
-    {children}
-    {sort.key === sortKey && (sort.desc ? <ArrowDownwardIcon/> : <ArrowUpwardIcon/>)}
-</button>
-
-const EntryRow = ({entry, selected, checked, onOpen, onCheck, onMenu}) => {
-    const dir = isDir(entry)
-    const Icon = entry.type === 'link' && !dir ? LinkIcon : dir ? FolderIcon : InsertDriveFileIcon
-    const openMenu = (e) => {
-        e.preventDefault()
-        e.stopPropagation()
-        onMenu(entry, {left: e.clientX + 2, top: e.clientY - 6})
-    }
-    const CheckIcon = checked ? CheckBoxIcon : CheckBoxOutlineBlankIcon
-    return <StyledRow data-selected={selected} data-checked={checked}
-                      onClick={(e) => {
-                          // cmd/ctrl: toggle, shift: range (like the Finder)
-                          if (e.metaKey || e.ctrlKey || e.shiftKey) {
-                              onCheck(entry, e.shiftKey)
-                          } else {
-                              onOpen(entry)
-                          }
-                      }}
-                      onContextMenu={openMenu}
-                      title={entry.mode ? `${entry.name} (${entry.mode})` : entry.name}>
-        <div data-name>
-            <span data-check role="checkbox" aria-checked={checked} aria-label={tr('select')} onClick={(e) => {
-                e.stopPropagation()
-                onCheck(entry, e.shiftKey)
-            }}>
-                <Icon data-dir={dir ? 'true' : undefined}/>
-                <CheckIcon data-on={checked ? 'true' : undefined}/>
-            </span>
-            <div data-text>
-                <div>{entry.name}</div>
-                {entry.target && <small data-broken={entry.targetType === 'broken' ? 'true' : undefined}>
-                    → {entry.target}{entry.targetType === 'broken' ? ' (' + tr('brokenLink') + ')' : ''}
-                </small>}
-            </div>
-        </div>
-        <div data-meta>{dir ? '' : formatBytes(entry.size || 0)}</div>
-        <div data-meta>{formatMtime(entry.mtime)}</div>
-        <IconButton data-more size="small" aria-label={tr('actions')} onClick={(e) => {
-            const rect = e.currentTarget.getBoundingClientRect()
-            e.stopPropagation()
-            onMenu(entry, {left: rect.left, top: rect.bottom})
-        }}><MoreVertIcon fontSize="small"/></IconButton>
-    </StyledRow>
-}
-
-const sortEntries = (entries, sort) => {
-    const factor = sort.desc ? -1 : 1
-    return entries.slice().sort((a, b) => {
-        const dirs = isDir(b) - isDir(a)
-        if (dirs) return dirs
-        if (sort.key === 'size') return factor * ((a.size || 0) - (b.size || 0))
-        if (sort.key === 'mtime') return factor * ((a.mtime || 0) - (b.mtime || 0))
-        return factor * a.name.localeCompare(b.name, undefined, {numeric: true, sensitivity: 'base'})
-    })
-}
-
-// ─── editor ─────────────────────────────────────────────────────────────────
-
-const FileEditor = ({space, spaceRoot, explicitSave, filePath, editOnly, onClose, onSaved}) => {
-    const {name} = splitPath(filePath)
-    const [info, setInfo] = useState(null)
-    const [loadError, setLoadError] = useState(null)
-    const [version, setVersion] = useState(0)
-    const [status, setStatus] = useState('')
-    const [dialog, setDialog] = useState(null)
-
-    const contentRef = useRef(null)
-    const loadedRef = useRef(null)
-    const mtimeRef = useRef(null)
-    const timerRef = useRef(null)
-    const backedUpRef = useRef({})
-    const statusRef = useRef('')
-
-    const setStatusIfChanged = (newStatus) => {
-        if (statusRef.current !== newStatus) {
-            statusRef.current = newStatus
-            setStatus(newStatus)
-        }
-    }
-
-    const load = useCallback(() => {
-        setInfo(null)
-        setLoadError(null)
-        client.query({query: READ_QUERY, fetchPolicy: 'no-cache', variables: {space, path: filePath}}).then(response => {
-            const data = response.data.readFile
-            loadedRef.current = data.content
-            contentRef.current = data.content
-            mtimeRef.current = data.mtime
-            setStatusIfChanged('')
-            setInfo(data)
-            setVersion(v => v + 1)
-        }).catch(e => setLoadError(errorMessage(e)))
-    }, [space, filePath])
-
-    const save = useCallback((content, force) => {
-        clearTimeout(timerRef.current)
-        const backup = explicitSave && !backedUpRef.current[filePath]
-        setStatusIfChanged('saving')
-        return client.mutate({
-            mutation: WRITE_MUTATION,
-            silent: true,
-            variables: {space, path: filePath, content, expectedMtime: mtimeRef.current, backup, force: !!force}
-        }).then(response => {
-            const result = response.data.writeFile
-            if (backup) {
-                backedUpRef.current[filePath] = true
-            }
-            loadedRef.current = content
-            mtimeRef.current = result.mtime
-            if (result.backup) {
-                setInfo(i => i ? {...i, hasBackup: true} : i)
-            }
-            setStatusIfChanged(contentRef.current === content ? 'saved' : 'unsaved')
-            if (onSaved) onSaved()
-            if (explicitSave) notify(tr('saved', {name}))
-        }).catch(e => {
-            setStatusIfChanged('error')
-            const message = errorMessage(e)
-            if (message === 'FILE_CHANGED') {
-                setDialog({key: 'conflict', content})
-            } else {
-                showError(tr('saveError', {name, message}))
-            }
-        })
-    }, [space, filePath, explicitSave, name, onSaved])
-
-    // saves a pending automatic save right away (before switching the file or running systemctl)
-    const flush = useCallback(() => {
-        if (timerRef.current && !explicitSave && contentRef.current !== loadedRef.current) {
-            clearTimeout(timerRef.current)
-            timerRef.current = null
-            if (contentRef.current && contentRef.current.trim()) {
-                return save(contentRef.current)
-            }
-        }
-        return Promise.resolve()
-    }, [explicitSave, save])
-
-    useEffect(() => {
-        load()
-        return () => {
-            flush()
-        }
-    }, [load])
-
-    // explicit save: warn before leaving the page with unsaved changes
-    useEffect(() => {
-        if (!explicitSave) return
-        const handler = (e) => {
-            if (contentRef.current !== loadedRef.current) {
-                e.preventDefault()
-                e.returnValue = ''
-            }
-        }
-        window.addEventListener('beforeunload', handler)
-        return () => window.removeEventListener('beforeunload', handler)
-    }, [explicitSave])
-
-    const onChange = (content) => {
-        contentRef.current = content
-        const changed = content !== loadedRef.current
-        clearTimeout(timerRef.current)
-        if (!changed) {
-            setStatusIfChanged('')
-            return
-        }
-        setStatusIfChanged('unsaved')
-        if (!explicitSave) {
-            timerRef.current = setTimeout(() => {
-                timerRef.current = null
-                if (!content.trim()) {
-                    // never auto save an empty file (guard against wiping files)
-                    notify(tr('emptyNotSaved', {name}))
-                    return
-                }
-                save(content)
-            }, AUTOSAVE_DELAY)
-        }
-    }
-
-    const requestSave = () => {
-        if (contentRef.current === loadedRef.current) {
-            return
-        }
-        if (explicitSave) {
-            setDialog({key: 'save'})
-        } else {
-            save(contentRef.current)
-        }
-    }
-
-    const onKeyDown = (e) => {
-        if ((e.metaKey || e.ctrlKey) && (e.key === 's' || e.key === 'S')) {
-            e.preventDefault()
-            requestSave()
-        }
-    }
-
-    const showBackup = () => {
-        client.query({query: READ_QUERY, fetchPolicy: 'no-cache', variables: {space, path: filePath, backup: true}}).then(response => {
-            setDialog({key: 'backup', backup: response.data.readFile.content || ''})
-        }).catch(() => {})
-    }
-
-    const runSystemctl = (restart) => {
-        if (explicitSave && contentRef.current !== loadedRef.current) {
-            notify(tr('saveFirst'))
-            return
-        }
-        // restart is detached (systemd-run) because restarting lunuc-api would kill the process running this command
-        const command = 'systemctl daemon-reload' + (restart ? ` && systemd-run --on-active=2 --unit="lunuc-restart-$(date +%s)" systemctl restart "${name}"` : '')
-        flush().then(() => client.query({
-            fetchPolicy: 'no-cache',
-            query: COMMAND_QUERY,
-            variables: {sync: true, command: command + ' 2>&1'}
-        })).then(response => {
-            const out = (response.data && response.data.run && response.data.run.response || '').trim()
-            notify((restart ? tr('restartScheduled', {name}) : tr('daemonReloaded')) + (out ? ': ' + out : ''))
-        }).catch(e => showError('Error: ' + errorMessage(e)))
-    }
-
-    const absPath = spaceRoot + filePath
-    const closeDialog = () => setDialog(null)
-    const isSystemd = space === SYSTEMD_SPACE && SERVICE_NAME_REGEX.test(name)
-
-    let body
-    if (loadError) {
-        body = <Typography data-message color="error">{loadError}</Typography>
-    } else if (!info) {
-        body = <div data-message><CircularProgress size={24}/></div>
-    } else if (info.binary || info.tooLarge) {
-        body = <div data-message>
-            <Typography gutterBottom>{tr(info.binary ? 'binaryFile' : 'largeFile', {size: formatBytes(info.size)})}</Typography>
-            <SimpleButton variant="contained" startIcon={DownloadIcon}
-                          onClick={() => download(absPath, name)}>{tr('download')}</SimpleButton>
-        </div>
-    } else {
-        body = <CodeEditor key={filePath + ':' + version} identifier={filePath} lineNumbers
-                           height={editOnly ? '50rem' : '100%'}
-                           readOnly={!info.writable}
-                           onChange={onChange} type={editorType(name)}>{info.content}</CodeEditor>
-    }
-
-    return <StyledPanel data-panel="editor" onKeyDown={onKeyDown}>
-        <StyledEditorHeader>
-            {onClose && <IconButton data-back size="small" aria-label={tr('back')} onClick={onClose}><ArrowBackIcon/></IconButton>}
-            <div data-title>
-                <div title={name}>{name}</div>
-                <small title={absPath}>{'‎' + absPath}</small>
-            </div>
-            {info && <div data-info>
-                {info.mode && <Chip size="small" variant="outlined" label={info.mode + (info.owner ? ' · ' + info.owner : '')}/>}
-                {!info.writable && <Chip size="small" color="warning" variant="outlined" label={tr('readOnly')}/>}
-                {explicitSave && <Chip size="small" variant="outlined" label={tr('manualSave')}/>}
-                <StyledStatus data-status={status}>{status ? tr('status.' + status) : ''}</StyledStatus>
-            </div>}
-            <div data-actions>
-                {info && info.writable && !info.binary && !info.tooLarge && <Tooltip title={tr('save') + ' (⌘S)'}>
-                    <span><IconButton size="small" color={status === 'unsaved' ? 'primary' : 'default'}
-                                      disabled={status !== 'unsaved' && status !== 'error'}
-                                      aria-label={tr('save')} onClick={requestSave}><SaveIcon/></IconButton></span>
-                </Tooltip>}
-                {info && info.hasBackup && <Tooltip title={tr('backup')}>
-                    <IconButton size="small" aria-label={tr('backup')} onClick={showBackup}><HistoryIcon/></IconButton>
-                </Tooltip>}
-                <Tooltip title={tr('reload')}>
-                    <IconButton size="small" aria-label={tr('reload')} onClick={() => {
-                        if (contentRef.current !== loadedRef.current) {
-                            setDialog({key: 'reload'})
-                        } else {
-                            load()
-                        }
-                    }}><RefreshIcon/></IconButton>
-                </Tooltip>
-                <Tooltip title={tr('download')}>
-                    <IconButton size="small" aria-label={tr('download')} onClick={() => download(absPath, name)}><DownloadIcon/></IconButton>
-                </Tooltip>
-            </div>
-        </StyledEditorHeader>
-        {isSystemd && <StyledSystemdBar>
-            <SimpleButton variant="outlined" size="small" onClick={() => runSystemctl(false)}>daemon-reload</SimpleButton>
-            <SimpleButton variant="outlined" size="small" onClick={() => runSystemctl(true)}>daemon-reload + restart</SimpleButton>
-        </StyledSystemdBar>}
-        <StyledEditorBody>{body}</StyledEditorBody>
-
-        {dialog && dialog.key === 'save' && <SimpleDialog open fullWidth maxWidth="lg" title={tr('confirmSave', {name})}
-                                                         onClose={(e) => {
-                                                             closeDialog()
-                                                             if (e.key === 'save') save(contentRef.current)
-                                                         }}
-                                                         actions={[{key: 'cancel', label: _t('core.cancel')}, {key: 'save', label: tr('save'), type: 'primary'}]}>
-            <CodeEditor identifier={filePath + '-savediff'} lineNumbers readOnly mergeView
-                        mergeLabels={[tr('onServer'), tr('yourChanges')]}
-                        mergeValue={contentRef.current} type={editorType(name)}
-                        style={{height: '60vh'}}>{loadedRef.current}</CodeEditor>
-        </SimpleDialog>}
-
-        {dialog && dialog.key === 'backup' && <SimpleDialog open fullWidth maxWidth="lg" title={tr('backupTitle', {name})}
-                                                           onClose={(e) => {
-                                                               closeDialog()
-                                                               if (e.key === 'restore') {
-                                                                   save(dialog.backup).then(load)
-                                                               }
-                                                           }}
-                                                           actions={[{key: 'cancel', label: _t('core.cancel')}, {key: 'restore', label: tr('restoreBackup'), type: 'primary'}]}>
-            <CodeEditor identifier={filePath + '-backupdiff'} lineNumbers readOnly mergeView
-                        mergeLabels={['.bak', tr('current')]}
-                        mergeValue={contentRef.current} type={editorType(name)}
-                        style={{height: '60vh'}}>{dialog.backup}</CodeEditor>
-        </SimpleDialog>}
-
-        {dialog && dialog.key === 'conflict' && <SimpleDialog open title={tr('conflictTitle')}
-                                                             onClose={(e) => {
-                                                                 closeDialog()
-                                                                 if (e.key === 'overwrite') save(dialog.content, true)
-                                                                 else if (e.key === 'reload') load()
-                                                             }}
-                                                             actions={[{key: 'cancel', label: _t('core.cancel')},
-                                                                 {key: 'reload', label: tr('reloadDiscard')},
-                                                                 {key: 'overwrite', label: tr('overwrite'), type: 'primary'}]}>
-            {tr('conflictText', {name})}
-        </SimpleDialog>}
-
-        {dialog && dialog.key === 'reload' && <SimpleDialog open title={tr('discardTitle')}
-                                                           onClose={(e) => {
-                                                               closeDialog()
-                                                               if (e.key === 'yes') load()
-                                                           }}
-                                                           actions={[{key: 'no', label: _t('core.cancel')}, {key: 'yes', label: tr('discard'), type: 'primary'}]}>
-            {tr('discardText', {name})}
-        </SimpleDialog>}
-    </StyledPanel>
-}
-
-// ─── container ──────────────────────────────────────────────────────────────
 
 const FilesContainer = (props) => {
     const {embedded, editOnly, history} = props
@@ -720,14 +65,17 @@ const FilesContainer = (props) => {
     const [space, setSpace] = useState(props.space || params.space || '.')
     const [dir, setDir] = useState(params.dir || '')
     const [file, setFile] = useState(props.file ? joinPath('', props.file) : (params.file || null))
-    const [list, setList] = useState(null)
+    // tree: listFiles result per loaded folder ('' = root of the space), expanded folders (kept per space)
+    const [tree, setTree] = useState({})
+    const [expanded, setExpandedState] = useState(() => readExpanded(props.space || params.space || '.'))
+    const expandedRef = useRef(expanded)
     const [listError, setListError] = useState(null)
     const [loading, setLoading] = useState(false)
     const [filter, setFilter] = useState('')
     const [search, setSearch] = useState(null)
     const [sort, setSort] = useState({key: 'name', desc: false})
     const [menu, setMenu] = useState(null)
-    // multi selection: names of the entries in the current dir
+    // multi selection: paths of the entries (e.g. '/client/app.js')
     const [checked, setChecked] = useState(() => new Set())
     const anchorRef = useRef(null)
     const nameValueRef = useRef('')
@@ -741,6 +89,50 @@ const FilesContainer = (props) => {
     const [showDrop, setShowDrop] = useState(false)
     const [recent, setRecent] = useState(readRecent)
     const dropTimerRef = useRef(null)
+    // tab of the list panel: 'files', 'recent' or 'git' (changes)
+    const [view, setView] = useState(params.view === 'git' || params.view === 'recent' ? params.view : 'files')
+    const [gitStatus, setGitStatus] = useState(null)
+    const [gitLoading, setGitLoading] = useState(false)
+    // open files [{space, path, diff, rev}]; the active one is `file` of `space`.
+    // rev changes when the file was changed from outside (git discard) -> its editor loads it again
+    const [tabs, setTabsState] = useState(() => editOnly ? [] : readTabs())
+    const setTabs = useCallback((update) => setTabsState(prev => {
+        const next = typeof update === 'function' ? update(prev) : update
+        if (next !== prev) storeTabs(next)
+        return next
+    }), [])
+    const statusStore = useMemo(createStatusStore, [])
+    // tabs whose editor was shown once stay mounted (undo history, scroll position)
+    const mountedRef = useRef(new Set())
+    const [edited, setEdited] = useState(readEdited)
+    const layoutRef = useRef(null)
+    const [listWidth, setListWidth] = useState(readListWidth)
+    // overlays: quick open (⌘P), overview of the shortcuts
+    const [quickOpen, setQuickOpen] = useState(false)
+    const [showShortcuts, setShowShortcuts] = useState(false)
+    const [tabMenu, setTabMenu] = useState(null)
+    // row of the tree to scroll to once it is rendered (reveal in tree)
+    const [scrollTarget, setScrollTarget] = useState(null)
+    const rowsRef = useRef(null)
+    const filterRef = useRef(null)
+    // global shortcuts: one listener, the handler (latest render) is in the ref
+    const keyHandlerRef = useRef(null)
+    // scrolls to the revealed row as soon as the tree contains it (folders may still be loading)
+    useEffect(() => {
+        if (!scrollTarget || !rowsRef.current) return
+        const row = [...rowsRef.current.querySelectorAll('[data-path]')].find(el => el.getAttribute('data-path') === scrollTarget)
+        if (row) {
+            row.scrollIntoView({block: 'center'})
+            setScrollTarget(null)
+        }
+    })
+    useEffect(() => {
+        if (editOnly) return
+        const listener = (e) => keyHandlerRef.current && keyHandlerRef.current(e)
+        window.addEventListener('keydown', listener, true)
+        return () => window.removeEventListener('keydown', listener, true)
+    }, [editOnly])
+    const gitRequestRef = useRef({id: 0, running: false, again: false, space: null})
 
     useEffect(() => {
         client.query({query: SPACES_QUERY}).then(response => setSpaces(response.data.fileSpaces || [])).catch(() => {})
@@ -751,31 +143,162 @@ const FilesContainer = (props) => {
     // absolute path of the space as shown in the editor header (spaces like './build/' are not in the list)
     const spaceRoot = currentSpace ? currentSpace.root : space.replace(/\/$/, '')
     const explicitSave = currentSpace ? !!currentSpace.system : space.indexOf('/etc/') === 0
+    const isGit = !!(currentSpace && currentSpace.git)
+    const activeKey = file ? tabKey({space, path: file}) : null
+    const urlView = view !== 'files' ? view : undefined
 
+    const spaceInfo = (value) => {
+        const s = spaces.find(x => x.value === value)
+        return {
+            root: s ? s.root : value.replace(/\/$/, ''),
+            explicit: s ? !!s.system : value.indexOf('/etc/') === 0,
+            git: !!(s && s.git)
+        }
+    }
+
+    // opens the tab if needed (too many: the oldest other tab is closed); patch: e.g. {diff: true}
+    const updateTab = useCallback((tabSpace, path, patch) => setTabs(prev => {
+        const key = tabKey({space: tabSpace, path})
+        const index = prev.findIndex(t => tabKey(t) === key)
+        if (index >= 0) {
+            if (!patch) return prev
+            const next = prev.slice()
+            next[index] = {...prev[index], ...patch}
+            return next
+        }
+        const next = [...prev, {space: tabSpace, path, ...patch}]
+        while (next.length > MAX_TABS) {
+            const drop = next.findIndex(t => tabKey(t) !== key)
+            mountedRef.current.delete(tabKey(next[drop]))
+            next.splice(drop, 1)
+        }
+        return next
+    }), [setTabs])
+
+    // the file of the url / of a navigation is always a tab
+    useEffect(() => {
+        if (!editOnly && file) updateTab(space, file)
+    }, [space, file, editOnly, updateTab])
+
+    // one request at a time; calls while one is running (e.g. autosave) result in one more request afterwards
+    const loadGitStatus = useCallback((fetch) => {
+        if (!isGit || editOnly) return
+        const request = gitRequestRef.current
+        if (request.running && request.space === space && !fetch) {
+            request.again = true
+            return
+        }
+        const id = ++request.id
+        Object.assign(request, {running: true, again: false, space})
+        setGitLoading(true)
+        client.query({query: GIT_STATUS_QUERY, fetchPolicy: 'no-cache', variables: {space, fetch: !!fetch}}).then(response => {
+            if (request.id === id) setGitStatus(response.data.gitStatus)
+        }).catch(() => {
+            if (request.id === id) setGitStatus(null)
+        }).finally(() => {
+            if (request.id !== id) return
+            request.running = false
+            setGitLoading(false)
+            if (request.again) loadGitStatus()
+        })
+    }, [space, isGit, editOnly])
+
+    useEffect(() => {
+        setGitStatus(null)
+        if (!isGit) return
+        loadGitStatus()
+        // changes made outside (terminal, IDE) show up when coming back to the tab
+        const onFocus = () => loadGitStatus()
+        window.addEventListener('focus', onFocus)
+        return () => window.removeEventListener('focus', onFocus)
+    }, [loadGitStatus, isGit])
+
+    // letter per changed file and a dot for each folder containing changes (paths like the url: '/a/b')
+    const gitMarks = useMemo(() => {
+        const marks = new Map()
+        if (!gitStatus) return marks
+        gitStatus.files.forEach(f => {
+            const parts = f.path.split('/')
+            for (let i = 1; i < parts.length; i++) {
+                const d = '/' + parts.slice(0, i).join('/')
+                if (!marks.has(d)) marks.set(d, 'dir')
+            }
+            marks.set('/' + f.path, gitCode(f))
+        })
+        return marks
+    }, [gitStatus])
+
+
+    const setExpanded = (next) => {
+        expandedRef.current = next
+        setExpandedState(next)
+        storeExpanded(space, next)
+    }
+
+    const loadDir = (d) => client.query({query: LIST_QUERY, fetchPolicy: 'no-cache', variables: {space, dir: d}})
+        .then(response => response.data.listFiles)
+
+    // root of the list and every expanded folder below it, in parallel
     const loadList = useCallback(() => {
         if (editOnly) return
         setLoading(true)
         setListError(null)
-        client.query({query: LIST_QUERY, fetchPolicy: 'no-cache', variables: {space, dir}}).then(response => {
-            const newList = response.data.listFiles
-            setList(newList)
+        const below = [...expandedRef.current].filter(d => d.indexOf(dir + '/') === 0)
+        Promise.all([loadDir(dir), ...below.map(d => loadDir(d).catch(() => null))]).then(([root, ...children]) => {
+            const next = {[dir]: root}
+            below.forEach((d, i) => {
+                if (children[i]) next[d] = children[i]
+            })
+            setTree(next)
+            // selected entries that are gone (deleted, renamed) are deselected
             setChecked(c => {
                 if (!c.size) return c
-                const names = new Set(newList.entries.map(e => e.name))
-                const next = new Set([...c].filter(n => names.has(n)))
-                return next.size === c.size ? c : next
+                const kept = new Set([...c].filter(p => {
+                    const {dir: parent, name} = splitPath(p)
+                    return next[parent] && next[parent].entries.some(e => e.name === name)
+                }))
+                return kept.size === c.size ? c : kept
             })
             setLoading(false)
         }).catch(e => {
             setListError(errorMessage(e))
-            setList(null)
+            setTree({})
             setLoading(false)
         })
     }, [space, dir, editOnly])
 
+    // the expanded folders belong to the space
+    useEffect(() => {
+        if (editOnly) return
+        const stored = readExpanded(space)
+        expandedRef.current = stored
+        setExpandedState(stored)
+    }, [space, editOnly])
+
+    const toggleDir = (path) => {
+        const next = new Set(expandedRef.current)
+        if (next.has(path)) {
+            next.delete(path)
+        } else {
+            next.add(path)
+            if (!tree[path]) {
+                loadDir(path).then(result => setTree(t => ({...t, [path]: result}))).catch(e => notify(errorMessage(e)))
+            }
+        }
+        setExpanded(next)
+    }
+
     useEffect(() => {
         loadList()
     }, [loadList])
+
+    const onSaved = useCallback((tabSpace, path) => {
+        setEdited(addEdited(tabSpace, path))
+        if (tabSpace === space) {
+            loadList()
+            loadGitStatus()
+        }
+    }, [space, loadList, loadGitStatus])
 
     useEffect(() => {
         if (!search || !search.text) return
@@ -785,7 +308,9 @@ const FilesContainer = (props) => {
         }).catch(() => setSearch(s => s ? {...s, loading: false} : s))
     }, [search && search.text, space, dir])
 
-    const navigate = (newSpace, newDir, newFile) => {
+    // newView: also switches the tab of the list ('files', 'recent', 'git')
+    const navigate = (newSpace, newDir, newFile, newView) => {
+        if (newView) setView(newView)
         setSpace(newSpace)
         setDir(newDir)
         setFile(newFile || null)
@@ -799,25 +324,132 @@ const FilesContainer = (props) => {
             addRecent(newSpace, newFile)
             setRecent(readRecent())
         }
-        updateUrl(history, {space: newSpace, dir: newDir, file: newFile || undefined})
+        const viewParam = newView ? (newView !== 'files' ? newView : undefined) : urlView
+        updateUrl(history, {space: newSpace, dir: newDir, file: newFile || undefined, view: viewParam})
     }
 
     const openEntry = (entry) => {
-        const path = joinPath(dir, entry.name)
+        const path = entry.path
         if (isDir(entry)) {
-            navigate(space, path, null)
+            toggleDir(path)
         } else if (path !== file) {
             navigate(space, dir, path)
         }
     }
 
-    const openSearchHit = (hit) => {
-        const p = joinPath('', hit.path)
-        // keep the search open, only the file changes
+    // keeps the list (search, dir) as it is, only the file changes
+    const openFileHere = (p, showDiff) => {
         setFile(p)
+        if (showDiff !== undefined) updateTab(space, p, {diff: !!showDiff})
         addRecent(space, p)
         setRecent(readRecent())
-        updateUrl(history, {space, dir, file: p})
+        updateUrl(history, {space, dir, file: p, view: urlView})
+    }
+    const openSearchHit = (hit) => openFileHere(joinPath('', hit.path))
+    const openGitFile = (f) => openFileHere(joinPath('', f.path), f.index !== '?' && f.index !== 'A')
+
+    // tab of another space: the space (and the folder of the file) is shown too
+    const selectTab = (tab) => {
+        if (tab.space === space) {
+            openFileHere(tab.path)
+        } else {
+            navigate(tab.space, splitPath(tab.path).dir, tab.path)
+        }
+    }
+    const closeEditor = () => {
+        setFile(null)
+        updateUrl(history, {space, dir, view: urlView})
+    }
+    // closes the tabs matching remove(tab); if the active one is closed, its neighbour is activated
+    const removeTabs = (remove) => {
+        const closing = tabs.filter(remove)
+        if (!closing.length) return
+        const index = tabs.findIndex(t => tabKey(t) === activeKey)
+        const rest = tabs.filter(t => !remove(t))
+        closing.forEach(t => {
+            mountedRef.current.delete(tabKey(t))
+            statusStore.remove(tabKey(t))
+        })
+        setTabs(rest)
+        if (activeKey && !rest.some(t => tabKey(t) === activeKey)) {
+            const next = rest[Math.min(index, rest.length - 1)]
+            if (next) selectTab(next)
+            else closeEditor()
+        }
+    }
+    const removeListedTabs = (list) => {
+        const keys = new Set(list.map(tabKey))
+        removeTabs(t => keys.has(tabKey(t)))
+    }
+    // system files are only saved explicitly: unsaved changes would be lost -> confirmation first
+    const closeTabs = (list) => {
+        const unsaved = list.filter(t => statusStore.get(tabKey(t)) === 'unsaved' && spaceInfo(t.space).explicit)
+        if (unsaved.length) {
+            setDialog({key: 'closeTab', tabs: list, unsaved})
+        } else {
+            removeListedTabs(list)
+        }
+    }
+    const closeTab = (tab) => closeTabs([tab])
+    const tabMenuItems = (tab) => {
+        const index = tabs.findIndex(t => tabKey(t) === tabKey(tab))
+        return [
+            {name: tr('closeTab'), icon: 'delete', onClick: () => closeTab(tab)},
+            {name: tr('closeOtherTabs'), onClick: () => closeTabs(tabs.filter(t => tabKey(t) !== tabKey(tab)))},
+            {name: tr('closeTabsRight'), onClick: () => closeTabs(tabs.slice(index + 1))},
+            {name: tr('closeAllTabs'), onClick: () => closeTabs(tabs)},
+            {name: tr('revealInTree'), icon: 'tree', divider: true, onClick: () => revealFile(tab.space, tab.path)}
+        ]
+    }
+    const openRecent = (r) => navigate(r.space, splitPath(r.path).dir, r.path)
+
+    // files reset to HEAD: their editors load them again; new files were deleted: their tabs are closed
+    const onDiscarded = ({restored, removed}) => {
+        loadList()
+        const matches = (paths) => (t) => t.space === space && paths.indexOf(t.path.substring(1)) >= 0
+        removeTabs(matches(removed))
+        setTabs(prev => prev.map(t => matches(restored)(t) ? {...t, rev: (t.rev || 0) + 1} : t))
+    }
+    // branch switch / pull: every open file of the space may have changed
+    const onFilesChanged = () => {
+        loadList()
+        setTabs(prev => prev.map(t => t.space === space ? {...t, rev: (t.rev || 0) + 1} : t))
+    }
+
+    const changeView = (newView) => {
+        setView(newView)
+        updateUrl(history, {space, dir, file: file || undefined, view: newView !== 'files' ? newView : undefined})
+    }
+
+    // drag handle between list and editor: only the css variable changes while dragging (no render)
+    const startResize = (e) => {
+        if (e.button !== 0 || !layoutRef.current) return
+        e.preventDefault()
+        const handle = e.currentTarget, layout = layoutRef.current
+        const startX = e.clientX, startWidth = listWidth
+        const max = Math.max(MIN_LIST_WIDTH, layout.getBoundingClientRect().width - 400)
+        let width = startWidth
+        handle.setPointerCapture(e.pointerId)
+        handle.classList.add('dragging')
+        const move = (ev) => {
+            width = Math.round(Math.min(max, Math.max(MIN_LIST_WIDTH, startWidth + ev.clientX - startX)))
+            layout.style.setProperty('--files-list-width', width + 'px')
+        }
+        const end = () => {
+            handle.removeEventListener('pointermove', move)
+            handle.removeEventListener('pointerup', end)
+            handle.removeEventListener('pointercancel', end)
+            handle.classList.remove('dragging')
+            setListWidth(width)
+            storeListWidth(width)
+        }
+        handle.addEventListener('pointermove', move)
+        handle.addEventListener('pointerup', end)
+        handle.addEventListener('pointercancel', end)
+    }
+    const resetWidth = () => {
+        setListWidth(DEFAULT_LIST_WIDTH)
+        storeListWidth(DEFAULT_LIST_WIDTH)
     }
 
     const runOperation = (operation, path, newName) => client.mutate({
@@ -828,48 +460,68 @@ const FilesContainer = (props) => {
         return response.data.fileOperation
     })
 
+    /*
+     * visible rows of the tree (depth first). With a filter: matching entries and the folders leading to them.
+     * Expanded folders that are not loaded yet show a loading row.
+     */
     const entries = useMemo(() => {
-        if (!list) return []
         const f = filter.trim().toLowerCase()
-        const filtered = f ? list.entries.filter(e => e.name.toLowerCase().indexOf(f) >= 0) : list.entries
-        return sortEntries(filtered, sort)
-    }, [list, filter, sort])
+        const walk = (d, depth) => {
+            const node = tree[d]
+            if (!node) return []
+            const rows = []
+            sortEntries(node.entries, sort).forEach(e => {
+                const path = joinPath(d, e.name)
+                const row = {...e, path, parent: d, depth}
+                const open = isDir(e) && expanded.has(path)
+                let children = []
+                if (open) {
+                    children = tree[path] ? walk(path, depth + 1) :
+                        (f ? [] : [{placeholder: true, path: path + '/…', depth: depth + 1}])
+                }
+                if (!f || e.name.toLowerCase().indexOf(f) >= 0 || children.length) {
+                    rows.push(row, ...children)
+                }
+            })
+            return rows
+        }
+        return walk(dir, 0)
+    }, [tree, expanded, dir, filter, sort])
+    const selectable = useMemo(() => entries.filter(e => !e.placeholder), [entries])
 
     const checkEntry = (entry, range) => {
         const anchor = anchorRef.current
-        const from = range && anchor ? entries.findIndex(e => e.name === anchor) : -1
+        const from = range && anchor ? selectable.findIndex(e => e.path === anchor) : -1
         setChecked(c => {
             const next = new Set(c)
             if (from >= 0) {
-                const to = entries.indexOf(entry)
+                const to = selectable.findIndex(e => e.path === entry.path)
                 for (let i = Math.min(from, to); i <= Math.max(from, to); i++) {
-                    next.add(entries[i].name)
+                    next.add(selectable[i].path)
                 }
-            } else if (next.has(entry.name)) {
-                next.delete(entry.name)
+            } else if (next.has(entry.path)) {
+                next.delete(entry.path)
             } else {
-                next.add(entry.name)
+                next.add(entry.path)
             }
             return next
         })
         if (from < 0) {
-            anchorRef.current = entry.name
+            anchorRef.current = entry.path
         }
     }
     const clearChecked = () => {
         setChecked(new Set())
         anchorRef.current = null
     }
-    const checkedEntries = checked.size ? entries.filter(e => checked.has(e.name)) : []
+    const checkedEntries = checked.size ? selectable.filter(e => checked.has(e.path)) : []
 
     const deleteEntries = (toDelete) => {
-        const paths = toDelete.map(e => joinPath(dir, e.name))
+        const paths = toDelete.map(e => e.path)
         return client.mutate({mutation: DELETE_MUTATION, variables: {space, paths}}).then(() => {
             loadList()
             notify(toDelete.length === 1 ? tr('done.delete', {name: toDelete[0].name}) : tr('done.deleteMulti', {count: toDelete.length}))
-            if (file && paths.some(p => file === p || file.indexOf(p + '/') === 0)) {
-                navigate(space, dir, null)
-            }
+            removeTabs(t => t.space === space && paths.some(p => t.path === p || t.path.indexOf(p + '/') === 0))
         }).catch(() => {})
     }
 
@@ -882,9 +534,12 @@ const FilesContainer = (props) => {
             const pos = n.lastIndexOf('.')
             setDialog({key: 'name', operation: 'copy', entry: menu.entry, value: pos > 0 ? n.substring(0, pos) + '_copy' + n.substring(pos) : n + '_copy'})
         }},
-        !isDir(menu.entry) && {name: tr('download'), icon: 'download', onClick: () => download(spaceRoot + joinPath(dir, menu.entry.name), menu.entry.name)},
-        {name: tr(checked.has(menu.entry.name) ? 'deselect' : 'select'), icon: 'done', onClick: () => checkEntry(menu.entry)},
-        checked.has(menu.entry.name) && checked.size > 1 ?
+        isDir(menu.entry) && {name: tr('createFileHere'), icon: 'add', onClick: () => setDialog({key: 'name', operation: 'touch', parent: menu.entry.path, value: ''})},
+        isDir(menu.entry) && {name: tr('createFolderHere'), icon: 'folder', onClick: () => setDialog({key: 'name', operation: 'mkdir', parent: menu.entry.path, value: ''})},
+        isDir(menu.entry) && {name: tr('openAsRoot'), icon: 'tree', onClick: () => navigate(space, menu.entry.path, file)},
+        !isDir(menu.entry) && {name: tr('download'), icon: 'download', onClick: () => download(spaceRoot + menu.entry.path, menu.entry.name)},
+        {name: tr(checked.has(menu.entry.path) ? 'deselect' : 'select'), icon: 'done', onClick: () => checkEntry(menu.entry)},
+        checked.has(menu.entry.path) && checked.size > 1 ?
             {name: tr('deleteSelected', {count: checkedEntries.length}), icon: 'delete', danger: true, divider: true, onClick: () => setDialog({key: 'delete', entries: checkedEntries})} :
             {name: tr('deleteFile'), icon: 'delete', danger: true, divider: true, onClick: () => setDialog({key: 'delete', entries: [menu.entry]})}
     ] : []
@@ -901,26 +556,142 @@ const FilesContainer = (props) => {
             return
         }
         const {operation, entry} = dialog
-        const path = entry ? joinPath(dir, entry.name) : joinPath(dir, value)
+        // new entries: in the folder of the menu (parent) or the root of the list
+        const parent = entry ? entry.parent : (dialog.parent !== undefined ? dialog.parent : dir)
+        const path = entry ? entry.path : joinPath(parent, value)
+        if (!entry && parent !== dir && !expandedRef.current.has(parent)) {
+            setExpanded(new Set([...expandedRef.current, parent]))
+        }
         runOperation(operation, path, entry ? value : undefined).then(() => {
             setDialog(null)
             notify(tr('done.' + operation, {name: value}))
             if (operation === 'touch') {
-                navigate(space, dir, joinPath(dir, value))
-            } else if (operation === 'rename' && file === path) {
-                navigate(space, dir, joinPath(dir, value))
+                navigate(space, dir, path)
+            } else if (operation === 'rename') {
+                // open tabs of the file (or of files inside the renamed folder) follow
+                const target = joinPath(parent, value)
+                const moved = (p) => p === path ? target : p.indexOf(path + '/') === 0 ? target + p.substring(path.length) : null
+                setTabs(prev => prev.map(t => t.space === space && moved(t.path) ? {...t, path: moved(t.path)} : t))
+                if (file && moved(file)) {
+                    navigate(space, dir, moved(file))
+                }
             }
         }).catch(() => {})
     }
 
-    const editor = file && <FileEditor key={space + '|' + file} space={space} spaceRoot={spaceRoot} explicitSave={explicitSave}
-                                       filePath={file} editOnly={editOnly}
-                                       onSaved={editOnly ? undefined : loadList}
-                                       onClose={editOnly ? undefined : () => navigate(space, dir, null)}/>
-
     if (editOnly) {
-        return editor || null
+        return file ? <FileEditor key={space + '|' + file} space={space} spaceRoot={spaceRoot} explicitSave={explicitSave}
+                                  filePath={file} editOnly/> : null
     }
+
+    // expands the folders leading to a file (quick open), if it is below the root of the list
+    const reveal = (p) => {
+        if (p.indexOf(dir + '/') !== 0) return
+        const next = new Set(expandedRef.current)
+        const parts = splitPath(p).dir.substring(dir.length).split('/').filter(x => x)
+        let current = dir
+        parts.forEach(part => {
+            current += '/' + part
+            if (!next.has(current)) {
+                next.add(current)
+                const d = current
+                if (!tree[d]) loadDir(d).then(result => setTree(t => ({...t, [d]: result}))).catch(() => {})
+            }
+        })
+        if (next.size !== expandedRef.current.size) setExpanded(next)
+    }
+
+    /*
+     * shows a file in the tree: tab "Files", folders leading to it expanded, file opened and scrolled into view.
+     * File of another space or outside of the root of the list: the space is opened at its root; the expanded
+     * folders are stored first, the list loads them with the root.
+     */
+    const revealFile = (targetSpace, p) => {
+        setSearch(null)
+        setFilter('')
+        if (targetSpace === space && p.indexOf(dir + '/') === 0) {
+            reveal(p)
+            navigate(space, dir, p, 'files')
+        } else {
+            const parts = splitPath(p).dir.split('/').filter(x => x)
+            const next = readExpanded(targetSpace)
+            parts.forEach((part, i) => next.add('/' + parts.slice(0, i + 1).join('/')))
+            storeExpanded(targetSpace, next)
+            if (targetSpace === space) {
+                expandedRef.current = next
+                setExpandedState(next)
+            }
+            navigate(targetSpace, '', p, 'files')
+        }
+        setScrollTarget(p)
+        // not found (e.g. hidden by the list limit): stop trying
+        setTimeout(() => setScrollTarget(t => t === p ? null : t), 5000)
+    }
+
+    // changed files of the repository that can be opened (F8 / arrows in the diff)
+    const changedFiles = gitStatus ? gitStatus.files.filter(f => gitCode(f) !== 'D') : []
+    const gotoChangedFile = (delta) => {
+        if (!changedFiles.length) return
+        const index = changedFiles.findIndex(f => '/' + f.path === file)
+        const next = changedFiles[index < 0 ? (delta > 0 ? 0 : changedFiles.length - 1) : (index + delta + changedFiles.length) % changedFiles.length]
+        openGitFile(next)
+    }
+
+    keyHandlerRef.current = (e) => {
+        if (quickOpen || showShortcuts) return
+        const target = e.target
+        const typing = target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
+        if (isMod(e) && !e.shiftKey && !e.altKey && e.code === 'KeyP') {
+            e.preventDefault()
+            setQuickOpen(true)
+        } else if (isMod(e) && e.shiftKey && !e.altKey && e.code === 'KeyF') {
+            e.preventDefault()
+            if (view !== 'files') changeView('files')
+            setSearch(null)
+            setTimeout(() => filterRef.current && filterRef.current.focus())
+        } else if (e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey && e.code === 'KeyW') {
+            e.preventDefault()
+            if (tabs.length) closeTabs(tabs)
+        } else if (e.altKey && !e.metaKey && !e.ctrlKey && e.code === 'KeyW') {
+            e.preventDefault()
+            const tab = tabs.find(t => tabKey(t) === activeKey)
+            if (tab) closeTab(tab)
+        } else if (e.ctrlKey && e.altKey && !e.metaKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') && tabs.length) {
+            e.preventDefault()
+            const index = tabs.findIndex(t => tabKey(t) === activeKey)
+            const delta = e.key === 'ArrowRight' ? 1 : -1
+            selectTab(tabs[index < 0 ? 0 : (index + delta + tabs.length) % tabs.length])
+        } else if (e.key === 'F8' && isGit) {
+            e.preventDefault()
+            gotoChangedFile(e.shiftKey ? -1 : 1)
+        } else if (e.key === '?' && !typing && !e.metaKey && !e.ctrlKey) {
+            e.preventDefault()
+            setShowShortcuts(true)
+        }
+    }
+
+    if (activeKey) {
+        mountedRef.current.add(activeKey)
+    }
+    const editors = tabs.filter(t => mountedRef.current.has(tabKey(t))).map(tab => {
+        const key = tabKey(tab), info = spaceInfo(tab.space)
+        // old path of a renamed file (base of the diff), known for the current space
+        const gitFile = tab.space === space && gitStatus ? gitStatus.files.find(f => '/' + f.path === tab.path) : null
+        return <StyledPane key={key + '|' + (tab.rev || 0)} data-active={key === activeKey}>
+            <FileEditor space={tab.space} spaceRoot={info.root} explicitSave={info.explicit} filePath={tab.path}
+                        onSaved={() => onSaved(tab.space, tab.path)}
+                        onStatus={(status) => statusStore.set(key, status)}
+                        gitDiff={info.git} diff={!!tab.diff} diffBase={gitFile && gitFile.origPath}
+                        changedFiles={tab.space === space && changedFiles.length ? {
+                            index: changedFiles.findIndex(f => '/' + f.path === tab.path),
+                            total: changedFiles.length,
+                            onPrevious: () => gotoChangedFile(-1),
+                            onNext: () => gotoChangedFile(1)
+                        } : null}
+                        onToggleDiff={() => updateTab(tab.space, tab.path, {diff: !tab.diff})}
+                        onClose={closeEditor}/>
+        </StyledPane>
+    })
 
     const showUpload = () => {
         clearTimeout(dropTimerRef.current)
@@ -931,42 +702,58 @@ const FilesContainer = (props) => {
     if (search) {
         const hits = search.result ? search.result.hits : []
         listContent = search.loading ? <StyledEmpty><CircularProgress size={20}/></StyledEmpty> :
-            !hits.length ? <StyledEmpty>{tr('noHits')}</StyledEmpty> :
+            !hits.length ? <StyledEmpty>{search.result && search.result.timedOut ? tr('searchTimedOut') : tr('noHits')}</StyledEmpty> :
                 [hits.map(hit => <StyledSearchRow key={hit.path} data-selected={joinPath('', hit.path) === file}
                                                   onClick={() => openSearchHit(hit)}>
                     <div data-text>
-                        <div>{hit.path}</div>
+                        <div>{hit.path}{hit.count > 1 && <small style={{display: 'inline', marginLeft: '0.5rem'}}>{tr('hitCount', {count: hit.count})}</small>}</div>
                         <small>{hit.line ? hit.line + ': ' : ''}{hit.text}</small>
                     </div>
-                </StyledSearchRow>), search.result.truncated && <StyledEmpty key="more">{tr('searchTruncated')}</StyledEmpty>]
+                </StyledSearchRow>), search.result.truncated && <StyledEmpty key="more">{tr(search.result.timedOut ? 'searchTimedOut' : 'searchTruncated')}</StyledEmpty>]
     } else if (listError) {
         listContent = <StyledEmpty><Typography color="error" variant="body2">{listError}</Typography></StyledEmpty>
-    } else if (!list) {
+    } else if (!tree[dir]) {
         listContent = <StyledEmpty><CircularProgress size={20}/></StyledEmpty>
     } else if (!entries.length) {
         listContent = <StyledEmpty>{filter ? tr('noMatch') : tr('emptyFolder')}</StyledEmpty>
     } else {
         listContent = [
-            entries.map(entry => <EntryRow key={entry.name} entry={entry}
-                                           selected={file === joinPath(dir, entry.name)}
-                                           checked={checked.has(entry.name)}
+            entries.map(entry => entry.placeholder ?
+                <StyledEmpty key={entry.path} style={{padding: '0.25rem 0 0.25rem ' + (entry.depth * 1.125 + 2.5) + 'rem', textAlign: 'left'}}>
+                    <CircularProgress size={14}/>
+                </StyledEmpty> :
+                <EntryRow key={entry.path} entry={entry}
+                                           selected={file === entry.path}
+                                           checked={checked.has(entry.path)}
+                                           expanded={expanded.has(entry.path)}
+                                           gitMark={gitMarks.get(entry.path)}
                                            onOpen={openEntry}
                                            onCheck={checkEntry}
                                            onMenu={(e, position) => setMenu({entry: e, position})}/>),
-            list.truncated && <StyledEmpty key="more">{tr('listTruncated')}</StyledEmpty>
+            tree[dir].truncated && <StyledEmpty key="more">{tr('listTruncated')}</StyledEmpty>
         ]
     }
 
-    const recentHere = recent.filter(r => spaces.length === 0 || spaces.some(s => s.value === r.space))
+    const showGitPanel = isGit && view === 'git'
+    const listView = view === 'git' && !isGit ? 'files' : view
+    const recentPanel = <RecentPanel edited={edited} opened={recent} spaces={spaces} activeKey={activeKey} onOpen={openRecent}/>
 
     const content = <>
         <StyledSpaces>
-            {spaces.map(s => <Chip key={s.value} label={s.name} clickable
-                                   color={s.value === space ? 'primary' : 'default'}
-                                   variant={s.value === space ? 'filled' : 'outlined'}
-                                   onClick={() => navigate(s.value, '', null)}/>)}
+            <div data-chips>
+                {spaces.map(s => <Chip key={s.value} label={s.name} clickable
+                                       color={s.value === space ? 'primary' : 'default'}
+                                       variant={s.value === space ? 'filled' : 'outlined'}
+                                       onClick={() => navigate(s.value, '', null)}/>)}
+            </div>
+            <Tooltip title={tr('quickOpen') + ' (' + shortcut('mod+P') + ')'}>
+                <IconButton size="small" aria-label={tr('quickOpen')} onClick={() => setQuickOpen(true)}><SearchIcon fontSize="small"/></IconButton>
+            </Tooltip>
+            <Tooltip title={tr('shortcuts.title') + ' (?)'}>
+                <IconButton size="small" aria-label={tr('shortcuts.title')} onClick={() => setShowShortcuts(true)}><KeyboardIcon fontSize="small"/></IconButton>
+            </Tooltip>
         </StyledSpaces>
-        <StyledLayout data-has-file={file ? 'true' : 'false'}>
+        <StyledLayout ref={layoutRef} data-has-file={file ? 'true' : 'false'} style={{'--files-list-width': listWidth + 'px'}}>
             <StyledPanel data-panel="list" tabIndex={-1} style={{outline: 'none'}}
                          onKeyDown={(e) => {
                              if (e.key === 'Escape' && checked.size) {
@@ -981,6 +768,14 @@ const FilesContainer = (props) => {
                                  showUpload()
                              }
                          }}>
+                <StyledTabs value={listView} onChange={(e, v) => changeView(v)} variant="fullWidth">
+                    <Tab value="files" label={tr('git.tabFiles')}/>
+                    <Tab value="recent" label={tr('tabRecent')}/>
+                    {isGit && <Tab value="git" label={gitStatus && gitStatus.files.length ? tr('git.tabChangesCount', {count: gitStatus.files.length}) : tr('git.tabChanges')}/>}
+                </StyledTabs>
+                {showGitPanel ? <GitPanel space={space} status={gitStatus} loading={gitLoading} currentFile={file}
+                                          onRefresh={loadGitStatus} onOpenFile={openGitFile} onDiscarded={onDiscarded} onFilesChanged={onFilesChanged}/> :
+                    listView === 'recent' ? recentPanel : <>
                 <StyledToolbar>
                     <Breadcrumb spaceName={spaceName} dir={dir} onNavigate={(d) => navigate(space, d, null)}/>
                     {loading && <CircularProgress size={16}/>}
@@ -1004,7 +799,7 @@ const FilesContainer = (props) => {
                         <Chip label={tr('searchChip', {text: search.text})} onDelete={() => setSearch(null)}
                               deleteIcon={<ClearIcon/>} color="primary" variant="outlined" sx={{maxWidth: '100%'}}/>
                         :
-                        <TextField size="small" fullWidth type="search" placeholder={tr('filterPlaceholder')}
+                        <TextField size="small" fullWidth type="search" placeholder={tr('filterPlaceholder')} inputRef={filterRef}
                                    value={filter}
                                    onChange={(e) => setFilter(e.target.value)}
                                    onKeyDown={(e) => {
@@ -1023,7 +818,7 @@ const FilesContainer = (props) => {
                     <span>{tr('selected', {count: checkedEntries.length})}</span>
                     <Tooltip title={tr('selectAll')}>
                         <IconButton size="small" aria-label={tr('selectAll')}
-                                    onClick={() => setChecked(new Set(entries.map(e => e.name)))}><SelectAllIcon fontSize="small"/></IconButton>
+                                    onClick={() => setChecked(new Set(selectable.map(e => e.path)))}><SelectAllIcon fontSize="small"/></IconButton>
                     </Tooltip>
                     <Tooltip title={tr('deleteSelected', {count: checkedEntries.length})}>
                         <IconButton size="small" color="error" aria-label={tr('deleteSelected', {count: checkedEntries.length})}
@@ -1038,7 +833,9 @@ const FilesContainer = (props) => {
                     <SortButton sortKey="size" sort={sort} onSort={onSort}>{tr('size')}</SortButton>
                     <SortButton sortKey="mtime" sort={sort} onSort={onSort}>{tr('modified')}</SortButton>
                 </StyledHeader>}
-                <StyledRows data-selecting={checkedEntries.length > 0}>{listContent}</StyledRows>
+                <StyledRows ref={rowsRef} data-selecting={checkedEntries.length > 0}>{listContent}</StyledRows>
+
+                </>}
 
                 {showDrop && <StyledDropOverlay onDragLeave={(e) => {
                     // only when the pointer leaves the overlay itself (not one of its children)
@@ -1064,22 +861,29 @@ const FilesContainer = (props) => {
                 </StyledDropOverlay>}
             </StyledPanel>
 
-            {editor || <StyledPanel data-panel="editor">
-                <StyledEditorHeader><div data-title><div>{tr('recent')}</div></div></StyledEditorHeader>
-                <StyledRows>
-                    {recentHere.length ? recentHere.map(r => {
-                        const s = spaces.find(x => x.value === r.space)
-                        const {dir: recentDir, name} = splitPath(r.path)
-                        return <StyledSearchRow key={r.space + r.path} onClick={() => navigate(r.space, recentDir, r.path)}>
-                            <div data-text>
-                                <div>{name}</div>
-                                <small>{(s ? s.name : r.space) + ' · ' + (recentDir || '/')}</small>
-                            </div>
-                        </StyledSearchRow>
-                    }) : <StyledEmpty>{tr('noFileOpen')}</StyledEmpty>}
-                </StyledRows>
-            </StyledPanel>}
+            <StyledResizer data-resizer>
+                <ResizeHandle title={tr('resizeHint')} onPointerDown={startResize} onDoubleClick={resetWidth}/>
+            </StyledResizer>
+
+            <StyledPanel data-panel="editor">
+                <EditorTabs tabs={tabs} activeKey={activeKey} spaces={spaces} statusStore={statusStore}
+                            gitMark={(tab) => tab.space === space ? gitMarks.get(tab.path) : undefined}
+                            onSelect={selectTab} onClose={closeTab}
+                            onMenu={(tab, position) => setTabMenu({tab, position})}
+                            onCloseAll={() => closeTabs(tabs)}/>
+                {editors}
+                {!activeKey && recentPanel}
+            </StyledPanel>
         </StyledLayout>
+
+        {quickOpen && <QuickOpen space={space} spaceName={spaceName} recent={[...edited, ...recent]}
+                                 onClose={() => setQuickOpen(false)}
+                                 onOpen={(p) => {
+                                     setQuickOpen(false)
+                                     reveal(p)
+                                     navigate(space, dir, p)
+                                 }}/>}
+        {showShortcuts && <ShortcutsDialog onClose={() => setShowShortcuts(false)}/>}
 
         {menu && <SimpleMenu open={menu.position} anchorReference="anchorPosition" anchorPosition={menu.position}
                              onClose={() => setMenu(null)} noButton items={menuItems}/>}
@@ -1100,10 +904,24 @@ const FilesContainer = (props) => {
                 <>
                     {tr(dialog.entries.some(isDir) ? 'confirmMultiDeletionFolders' : 'confirmMultiDeletion', {count: dialog.entries.length})}
                     <StyledDeleteList>
-                        {dialog.entries.slice(0, MAX_DELETE_NAMES).map(e => <li key={e.name}>{e.name}{isDir(e) ? '/' : ''}</li>)}
+                        {dialog.entries.slice(0, MAX_DELETE_NAMES).map(e => <li key={e.path}>{e.path.substring(1)}{isDir(e) ? '/' : ''}</li>)}
                         {dialog.entries.length > MAX_DELETE_NAMES && <li>{tr('andMore', {count: dialog.entries.length - MAX_DELETE_NAMES})}</li>}
                     </StyledDeleteList>
                 </>}
+        </SimpleDialog>}
+
+        {tabMenu && <SimpleMenu open={tabMenu.position} anchorReference="anchorPosition" anchorPosition={tabMenu.position}
+                                onClose={() => setTabMenu(null)} noButton items={tabMenuItems(tabMenu.tab)}/>}
+
+        {dialog && dialog.key === 'closeTab' && <SimpleDialog open title={tr('closeTabTitle')}
+                                                             onClose={(e) => {
+                                                                 const list = dialog.tabs
+                                                                 setDialog(null)
+                                                                 if (e.key === 'yes') removeListedTabs(list)
+                                                             }}
+                                                             actions={[{key: 'no', label: _t('core.cancel'), type: 'primary'}, {key: 'yes', label: tr('discard')}]}>
+            {dialog.unsaved.length === 1 ? tr('closeTabText', {name: splitPath(dialog.unsaved[0].path).name}) :
+                tr('closeTabsText', {count: dialog.unsaved.length})}
         </SimpleDialog>}
 
         {dialog && dialog.key === 'name' && <SimpleDialog open onClose={closeNameDialog}

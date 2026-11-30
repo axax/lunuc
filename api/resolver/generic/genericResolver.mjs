@@ -994,7 +994,7 @@ const GenericResolver = {
 
 
         const payload = {}
-        await HookAsync.call('typeBeforeUpdate', {type: typeName, _version, params, _meta, data, db, context, payload})
+        await HookAsync.call('typeBeforeUpdate', {type: typeName, _version, params, _meta, data, db, context, payload, options})
 
         const collection = db.collection(collectionName)
 
@@ -1009,6 +1009,10 @@ const GenericResolver = {
         let newData
         if(options.returnDocument){
             updateOptions.returnDocument = options.returnDocument
+            if (payload.returnPrevious) {
+                // the new document is returned, the values before are read separately
+                payload.previous = await collection.findOne(params, {projection: payload.returnPrevious})
+            }
 
             const result = (await collection.findOneAndUpdate(params, [{
                 $set: dataSet
@@ -1018,12 +1022,26 @@ const GenericResolver = {
             }
             newData = result
         }else{
-            const result = (await collection.updateOne(params, [{
-                $set: dataSet
-            }], updateOptions))
+            if (payload.returnPrevious) {
+                // a hook (e.g. the history) needs the values before the update (payload.returnPrevious: projection).
+                // Read and written in one atomic step, no extra query
+                const result = await collection.findOneAndUpdate(params, [{
+                    $set: dataSet
+                }], {...updateOptions, returnDocument: 'before', projection: payload.returnPrevious, includeResultMetadata: true})
 
-            if (result.modifiedCount !== 1 && result.upsertedCount !== 1) {
-                throw new Error(_t('core.update.permission.error', context.lang, {name: collectionName}))
+                if (!result || !result.lastErrorObject || result.lastErrorObject.n !== 1) {
+                    throw new Error(_t('core.update.permission.error', context.lang, {name: collectionName}))
+                }
+                // null: the document was inserted (upsert)
+                payload.previous = result.value
+            } else {
+                const result = (await collection.updateOne(params, [{
+                    $set: dataSet
+                }], updateOptions))
+
+                if (result.modifiedCount !== 1 && result.upsertedCount !== 1) {
+                    throw new Error(_t('core.update.permission.error', context.lang, {name: collectionName}))
+                }
             }
 
             newData = Object.keys(data).reduce((o, k) => {

@@ -117,6 +117,10 @@ export const buildTheme = (colors, mode = 'light') => createTheme({
         MuiCssBaseline: {
             styleOverrides: {
                 '@import': colors.fontImport || "url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap')",
+                // native controls (time/date picker icon, scrollbars of inputs, ...) follow the theme
+                ':root': {
+                    colorScheme: mode,
+                },
                 body: {
                     fontSize: '0.9375rem',
                     backgroundColor: colors.bgDefault,

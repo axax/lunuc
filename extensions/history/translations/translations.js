@@ -18,10 +18,20 @@ export const translations = {
         'TypeHistory.thisVersion': 'Diese Version',
         'TypeHistory.currentVersion': 'Aktueller Stand',
         'TypeHistory.unchanged': 'Unverändert gespeichert',
-        'TypeHistory.firstRecorded': 'Erste aufgezeichnete Änderung, der Wert davor ist nicht bekannt:',
         'TypeHistory.empty': 'leer',
         'TypeHistory.expandAll': 'Alle aufklappen',
-        'TypeHistory.collapseAll': 'Alle zuklappen'
+        'TypeHistory.collapseAll': 'Alle zuklappen',
+        'TypeHistory.changedFields': 'Geändert',
+        'TypeHistory.undo': 'Rückgängig machen',
+        'TypeHistory.undoAll': 'Ganze Änderung rückgängig',
+        'TypeHistory.restoreVersion': 'Diese Version wiederherstellen',
+        'TypeHistory.restoreVersionAll': 'Alles auf diese Version',
+        'TypeHistory.restored': 'Zurückgesetzt: %fields%. Noch nicht gespeichert – mit „Speichern“ übernehmen.',
+        'TypeHistory.nothingToRestore': 'Nichts zurückzusetzen, die Werte entsprechen bereits diesem Stand.',
+        'TypeHistory.layout.split': 'Nebeneinander',
+        'TypeHistory.layout.unified': 'Untereinander',
+        'TypeHistory.today': 'Heute',
+        'TypeHistory.yesterday': 'Gestern'
     },
     en: {
         'History.field.action': 'Action',
@@ -42,9 +52,19 @@ export const translations = {
         'TypeHistory.thisVersion': 'This version',
         'TypeHistory.currentVersion': 'Current state',
         'TypeHistory.unchanged': 'Saved unchanged',
-        'TypeHistory.firstRecorded': 'First recorded change, the previous value is unknown:',
         'TypeHistory.empty': 'empty',
         'TypeHistory.expandAll': 'Expand all',
-        'TypeHistory.collapseAll': 'Collapse all'
+        'TypeHistory.collapseAll': 'Collapse all',
+        'TypeHistory.changedFields': 'Changed',
+        'TypeHistory.undo': 'Undo',
+        'TypeHistory.undoAll': 'Undo whole change',
+        'TypeHistory.restoreVersion': 'Restore this version',
+        'TypeHistory.restoreVersionAll': 'Restore all to this version',
+        'TypeHistory.restored': 'Reset: %fields%. Not saved yet – click "Save" to apply.',
+        'TypeHistory.nothingToRestore': 'Nothing to reset, the values already match this state.',
+        'TypeHistory.layout.split': 'Side by side',
+        'TypeHistory.layout.unified': 'Unified',
+        'TypeHistory.today': 'Today',
+        'TypeHistory.yesterday': 'Yesterday'
     }
 }

@@ -6,6 +6,8 @@ import {client} from 'client/middleware/graphql'
 import {CAPABILITY_RUN_SCRIPT} from 'util/capabilities.mjs'
 import {_t, registerTrs} from '../../util/i18n.mjs'
 import {translations} from './translations/admin'
+import GenericForm from '../../client/components/GenericForm'
+import {parseMetaParams, parseValue, toFormValue} from './util/metaParams.mjs'
 
 registerTrs(translations, 'CronJobExtension')
 
@@ -36,38 +38,160 @@ const showRunningCronJobs = (container) => {
 }
 
 
+const runCronJob = ({action, dataToEdit, fields, meta, metaValues}) => {
+    const runOnlyScript = action.key === 'run_script'
+    const startTime = Date.now()
+    const setResponse = (cronjobResponse) => {
+        if (meta && meta.TypeContainer) {
+            meta.TypeContainer.setState({cronjobResponse: {...cronjobResponse, duration: Date.now() - startTime}})
+        }
+    }
+    client.query({
+        fetchPolicy: 'network-only',
+        timeout: 0,
+        query: `query runCronJob($cronjobId:String,$script:String,$scriptLanguage:String,$sync:Boolean,$noEntry:Boolean,$workerThread:Boolean,$meta:String){runCronJob(cronjobId:$cronjobId,script:$script,scriptLanguage:$scriptLanguage,sync:$sync,noEntry:$noEntry,workerThread:$workerThread,meta:$meta){status result}}`,
+        variables: {
+            script: fields.script,
+            scriptLanguage: fields.scriptLanguage,
+            workerThread: fields.workerThread,
+            cronjobId: dataToEdit ? dataToEdit._id : 'none',
+            sync: runOnlyScript,
+            noEntry: runOnlyScript || (dataToEdit && dataToEdit.noEntry),
+            meta: metaValues && Object.keys(metaValues).length > 0 ? JSON.stringify(metaValues) : undefined
+        }
+    }).then(response => {
+        const runCronJob = response && response.data && response.data.runCronJob
+        if (runCronJob && runCronJob.status) {
+            setResponse({status: runCronJob.status, result: runCronJob.result})
+        }
+    }).catch(error => {
+        console.log(error.message)
+        setResponse({error: error.message})
+    })
+}
+
+// last used values per cronjob, only a convenience for the current browser
+const storageKey = id => `CronJobMeta_${id || 'new'}`
+const loadLastMeta = id => {
+    try {
+        return JSON.parse(localStorage.getItem(storageKey(id))) || {}
+    } catch (e) {
+        return {}
+    }
+}
+const saveLastMeta = (id, values) => {
+    try {
+        localStorage.setItem(storageKey(id), JSON.stringify(values))
+    } catch (e) {
+    }
+}
+
+const EXTRA_FIELD = '__extraMeta'
+
+const showMetaForm = ({container, cronjobId, params, run}) => {
+    const last = loadLastMeta(cronjobId)
+    const formFields = {}
+    const values = {}
+    const known = new Set()
+
+    params.forEach(param => {
+        known.add(param.name)
+        const field = {label: param.label, fullWidth: true}
+        if (param.label !== param.name) {
+            field.helperText = `this.meta.${param.name}`
+        }
+        if (param.type === 'boolean') {
+            field.type = 'Boolean'
+        } else if (param.type === 'select') {
+            field.uitype = 'select'
+            field.enum = [{name: '', value: ''}, ...param.options.map(o => ({name: o, value: o}))]
+        } else if (param.type === 'json' || param.type === 'text') {
+            field.uitype = 'textarea'
+        }
+        if (param.type === 'json' || param.type === 'auto') {
+            field.placeholder = param.type === 'json' ? 'JSON' : 'Text, Zahl, true/false oder JSON'
+        }
+        formFields[param.name] = field
+        values[param.name] = toFormValue(param.name in last ? last[param.name] : param.defaultValue, param.type)
+    })
+
+    // values not declared in the script (e.g. from an earlier run) can be passed as JSON
+    const extra = Object.keys(last).reduce((acc, key) => {
+        if (!known.has(key)) acc[key] = last[key]
+        return acc
+    }, {})
+    formFields[EXTRA_FIELD] = {label: _t('CronJob.meta.extra'), fullWidth: true, uitype: 'textarea', placeholder: '{"key": "value"}'}
+    values[EXTRA_FIELD] = Object.keys(extra).length ? JSON.stringify(extra) : ''
+
+    let form
+    const close = () => container.setState({simpleDialog: false})
+
+    container.setState({
+        simpleDialog: {
+            title: _t('CronJob.meta.title'),
+            fullWidth: true,
+            maxWidth: 'sm',
+            actions: [{key: 'cancel', label: _t('CronJob.meta.cancel')},
+                {key: 'run_empty', label: _t('CronJob.meta.runWithout')},
+                {key: 'run', label: _t('CronJob.meta.run'), variant: 'contained'}],
+            onClose: (action) => {
+                if (!action || action.key === 'cancel' || action.key === 'Escape' || !action.key) {
+                    close()
+                } else if (action.key === 'run_empty') {
+                    close()
+                    run()
+                } else if (action.key === 'run') {
+                    const metaValues = {}
+                    const errors = {}
+                    const state = form ? form.state.fields : values
+
+                    if (state[EXTRA_FIELD] && state[EXTRA_FIELD].trim()) {
+                        try {
+                            Object.assign(metaValues, JSON.parse(state[EXTRA_FIELD]))
+                        } catch (e) {
+                            errors[EXTRA_FIELD] = e.message
+                        }
+                    }
+                    params.forEach(param => {
+                        try {
+                            const v = parseValue(state[param.name], param.type)
+                            if (v !== undefined) metaValues[param.name] = v
+                        } catch (e) {
+                            errors[param.name] = e.message
+                        }
+                    })
+                    if (Object.keys(errors).length > 0) {
+                        if (form) form.setState({fieldErrors: errors})
+                        return
+                    }
+                    saveLastMeta(cronjobId, metaValues)
+                    close()
+                    run(metaValues)
+                }
+            },
+            children: <>
+                <p style={{marginTop: 0}}>{_t('CronJob.meta.text')}</p>
+                <GenericForm onRef={e => form = e} primaryButton={false} fields={formFields} values={values}/>
+            </>
+        }
+    })
+}
+
+
 export default () => {
 
     Hook.on('TypeCreateEditAction', function ({type, action, dataToEdit, createEditForm, meta}) {
         if (type === 'CronJob' && action && action.key && action.key.startsWith('run')) {
-            const runOnlyScript = action.key==='run_script'
-            const startTime = Date.now()
-            const setResponse = (cronjobResponse) => {
-                if (meta && meta.TypeContainer) {
-                    meta.TypeContainer.setState({cronjobResponse: {...cronjobResponse, duration: Date.now() - startTime}})
-                }
+            const fields = createEditForm.state.fields
+            const params = parseMetaParams(fields.script)
+            const run = (metaValues) => runCronJob({action, dataToEdit, fields, meta, metaValues})
+
+            if (params.length === 0 || !meta || !meta.TypeContainer) {
+                run()
+            } else {
+                // manual start: let the user set the meta input parameters first
+                showMetaForm({container: meta.TypeContainer, cronjobId: dataToEdit && dataToEdit._id, params, run})
             }
-            client.query({
-                fetchPolicy: 'network-only',
-                timeout:0,
-                query: `query runCronJob($cronjobId:String,$script:String,$scriptLanguage:String,$sync:Boolean,$noEntry:Boolean,$workerThread:Boolean){runCronJob(cronjobId:$cronjobId,script:$script,scriptLanguage:$scriptLanguage,sync:$sync,noEntry:$noEntry,workerThread:$workerThread){status result}}`,
-                variables: {
-                    script: createEditForm.state.fields.script,
-                    scriptLanguage: createEditForm.state.fields.scriptLanguage,
-                    workerThread: createEditForm.state.fields.workerThread,
-                    cronjobId: dataToEdit ? dataToEdit._id : 'none',
-                    sync: runOnlyScript,
-                    noEntry: runOnlyScript || dataToEdit.noEntry
-                }
-            }).then(response => {
-                const runCronJob = response && response.data && response.data.runCronJob
-                if (runCronJob && runCronJob.status) {
-                    setResponse({status: runCronJob.status, result: runCronJob.result})
-                }
-            }).catch(error => {
-                console.log(error.message)
-                setResponse({error: error.message})
-            })
         }
     })
 

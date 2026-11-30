@@ -143,7 +143,7 @@ const StyledAiPaneClose = styled('button')(({theme}) => ({
 }))
 
 function CodeEditor(props,ref){
-    const {controlled, hasContextMenu, mergeView, mergeValue, mergeLabels, children, onScroll, onFullSize, onFileChange, showFab, fabButtonStyle, actions, onChange, onError, onBlur, lineNumbers, type, style, className, error, templates, propertyTemplates, fileSplit, identifier, readOnly, showCopyButton, lint, darkMode} = props
+    const {controlled, hasContextMenu, mergeView, mergeUnified, mergeRevert, mergeRevertLabel, lineWrapping, mergeValue, mergeLabels, children, onScroll, onFullSize, onFileChange, showFab, fabButtonStyle, actions, onChange, onError, onBlur, lineNumbers, type, style, className, error, templates, propertyTemplates, fileSplit, identifier, readOnly, showCopyButton, lint, darkMode} = props
 
     if(!identifier){
         console.warn('CodeEditor identifier is missing')
@@ -509,7 +509,7 @@ function CodeEditor(props,ref){
                                         ]})
                                 }}
                                 active={i === finalFileIndex}>{file.filename}</StyledFile>)})}</div>}
-        <CodeMirrorWrapper mergeView={mergeView} mergeValue={mergeValue} mergeLabels={mergeLabels} controlled={controlled}
+        <CodeMirrorWrapper mergeView={mergeView} mergeUnified={mergeUnified} mergeRevert={mergeRevert} mergeRevertLabel={mergeRevertLabel} lineWrapping={lineWrapping} mergeValue={mergeValue} mergeLabels={mergeLabels} controlled={controlled}
             darkMode={darkMode}
             identifier={`${stateIdentifier}${showFileSplit?'-'+finalFileIndex:''}`}
             onChange={(codeAsString)=>{

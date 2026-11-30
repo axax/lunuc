@@ -112,13 +112,17 @@ export default () => {
         }
     }, 100)
 
+    // this is the GenericForm: undo sets the values in the form, they are saved like any other change
     Hook.on('GenericFormField', function ({field, fieldKey, result}) {
         if (field.uitype === 'typeHistory') {
+            const form = this
             result.component = <TypeHistory key={fieldKey}
-                                            type={field.historyType}
                                             _id={field.historyId}
                                             fieldDefs={field.historyFieldDefs}
-                                            getCurrent={field.getCurrent}/>
+                                            getCurrent={() => form && form.state && form.state.fields ?
+                                                form.state.fields : field.getCurrent()}
+                                            getSaved={field.getCurrent}
+                                            setValues={form && form.setFieldValues ? form.setFieldValues : null}/>
         }
     })
 

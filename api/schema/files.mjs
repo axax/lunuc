@@ -1,11 +1,19 @@
-// file browser of the admin (/admin/files, client/containers/FilesContainer.js), impl. api/resolver/files.mjs
+// file browser of the admin (/admin/files, client/containers/FilesContainer.js), impl. api/resolver/files.mjs and api/resolver/git.mjs
 export const filesSchemaRaw = `
+
+    # all files of a space (quick open), paths relative to the space
+    type FileIndex {
+        paths: [String]
+        truncated: Boolean
+    }
 
     type FileSpace {
         value: String!
         name: String!
         root: String!
         system: Boolean
+        project: Boolean
+        git: Boolean
     }
 
     type FileEntry {
@@ -41,11 +49,13 @@ export const filesSchemaRaw = `
         path: String!
         line: Int
         text: String
+        count: Int
     }
 
     type FileSearchResult {
         hits: [FileSearchHit]
         truncated: Boolean
+        timedOut: Boolean
     }
 
     type FileWriteResult {
@@ -60,7 +70,96 @@ export const filesSchemaRaw = `
         path: String
     }
 
+    # git panel of the file browser (api/resolver/git.mjs); commits use SystemUpdateCommit (api/schema/system.mjs)
+    type GitFileStatus {
+        path: String!
+        index: String
+        worktree: String
+        origPath: String
+    }
+
+    type GitStatus {
+        branch: String
+        upstream: String
+        ahead: Int
+        behind: Int
+        initial: Boolean
+        detached: Boolean
+        files: [GitFileStatus]
+        truncated: Boolean
+        fetchError: String
+    }
+
+    type GitFileBase {
+        path: String!
+        content: String
+        exists: Boolean
+        binary: Boolean
+        tooLarge: Boolean
+    }
+
+    type GitCommitResult {
+        commit: SystemUpdateCommit
+        pushed: Boolean
+        pushError: String
+    }
+
+    # copy of a file before it was discarded: hash of a blob written with git hash-object (removed by git gc
+    # after about two weeks), no hash = the file did not exist (it was deleted in the working tree)
+    type GitBackupFile {
+        path: String!
+        hash: String
+        mode: String
+    }
+
+    input GitBackupFileInput {
+        path: String!
+        hash: String
+        mode: String
+    }
+
+    type GitBranch {
+        name: String!
+        upstream: String
+        current: Boolean
+    }
+
+    type GitLog {
+        commits: [SystemUpdateCommit]
+        # full message of HEAD (amend)
+        headMessage: String
+    }
+
+    type GitCommitFile {
+        path: String!
+        status: String
+        origPath: String
+    }
+
+    type GitDiscardResult {
+        restored: [String]
+        removed: [String]
+        backup: [GitBackupFile]
+    }
+
+    type GitRestoreResult {
+        restored: [String]
+        failed: [String]
+    }
+
+    type GitResult {
+        status: String
+        output: String
+    }
+
     type Query {
+        gitStatus(space: String!, fetch: Boolean): GitStatus
+        gitFileBase(space: String!, path: String!, ref: String): GitFileBase
+        gitLog(space: String!, limit: Int, skip: Int): GitLog
+        gitCommitFiles(space: String!, hash: String!): [GitCommitFile]
+        gitBranches(space: String!): [GitBranch]
+        gitDiffText(space: String!, paths: [String]!): String
+        fileIndex(space: String!): FileIndex
         fileSpaces: [FileSpace]
         listFiles(space: String!, dir: String): FileList
         readFile(space: String!, path: String!, backup: Boolean): FileContent
@@ -68,6 +167,12 @@ export const filesSchemaRaw = `
     }
 
     type Mutation {
+        gitCommit(space: String!, paths: [String]!, message: String!, push: Boolean, amend: Boolean): GitCommitResult
+        gitCheckout(space: String!, branch: String!, create: Boolean): GitResult
+        gitDiscard(space: String!, paths: [String]!): GitDiscardResult
+        gitRestoreBackup(space: String!, files: [GitBackupFileInput]!): GitRestoreResult
+        gitPush(space: String!): GitResult
+        gitPull(space: String!): GitResult
         writeFile(space: String!, path: String!, content: String!, expectedMtime: Float, backup: Boolean, force: Boolean): FileWriteResult
         fileOperation(space: String!, path: String!, operation: String!, newName: String): FileOperationResult
         deleteFiles(space: String!, paths: [String]!): FileOperationResult

@@ -38,6 +38,52 @@ class LoginContainer extends React.Component {
         }
     }
 
+    componentDidMount() {
+        this.forwardExistingSession()
+    }
+
+    /*
+     OAuth: the auth cookie is SameSite=Strict. If /oauth/authorize was opened from another site or
+     an app (e.g. Android, home screen app), the browser doesn't send it and the server can't use
+     the existing session -> redirect to this page. The api requests of this page are same-site and
+     do carry the cookie, so if the user is logged in, /oauth/authorize is opened again from here
+     (now a same-site navigation -> cookie is sent -> code is issued without a login).
+     */
+    forwardExistingSession() {
+        const {forward} = Util.extractQueryParams()
+        // only to the authorize endpoint of this host (no open redirect) and not if the client asks for a new login
+        if (!this.state.oauth || !forward || !forward.startsWith('/oauth/authorize?') ||
+            /[?&]prompt=login(&|$)/.test(forward)) {
+            return
+        }
+        // loop guard: the same authorize request is forwarded at most once within 30 seconds
+        const guardKey = 'oauthSsoForward'
+        try {
+            const last = JSON.parse(sessionStorage.getItem(guardKey) || 'null')
+            if (last && last.forward === forward && Date.now() - last.time < 30000) {
+                return
+            }
+        } catch (e) {
+            // no sessionStorage -> forward without guard is not safe
+            return
+        }
+        client.query({
+            fetchPolicy: 'no-cache',
+            query: 'query{me{_id}}'
+        }).then(response => {
+            if (response.data?.me?._id && !this.state.loading && !this.state.username && !this.state.password) {
+                try {
+                    sessionStorage.setItem(guardKey, JSON.stringify({forward, time: Date.now()}))
+                } catch (e) {
+                    return
+                }
+                window.location.replace(forward)
+            }
+        }).catch(() => {
+            // not logged in - show the login form
+        })
+    }
+
     componentWillUnmount() {
         DomUtil.removeElements('#metaTagNoIndex', null, document.head)
     }
@@ -158,6 +204,12 @@ class LoginContainer extends React.Component {
     }
 
     loginWithResponse(login) {
+
+        if (!login.error && login.redirectUrl) {
+            // OAuth: back to the client with the code (also after passkey / second factor)
+            window.location = login.redirectUrl
+            return
+        }
 
         if (!login.error) {
             // clear cache completely

@@ -4,6 +4,7 @@ import Hook from '../../util/hook.cjs'
 import {deepMergeToFirst} from '../../util/deepMerge.mjs'
 import Util from '../../api/util/index.mjs'
 import {getType} from '../../util/types.mjs'
+import {getFormFieldsByType} from '../../util/typesAdmin.mjs'
 import {ObjectId} from 'mongodb'
 import crypto from 'crypto'
 
@@ -49,24 +50,114 @@ Hook.on('schema', ({schemas}) => {
     schemas.push(schema)
 })
 
-// Hook when a type has changed
-Hook.on('typeUpdated', async ({db, data, type, context}) => {
+// keys of an update that are no real fields
+const IGNORE_KEYS = ['_id', '_version', '_meta', 'modifiedAt']
+// stored instead of the value of a hashed field (password)
+const HIDDEN_VALUE = '********'
 
-    if (isHistoryEnabled(type)) {
-        const meta = {keys: Object.keys(data), ...requestMeta(context)}
+const isPlainObject = (value) => !!value && value.constructor === Object
 
-        const historyEntry = {
-            type,
-            action: 'update',
-            data,
-            meta,
-            createdBy: await Util.userOrAnonymousId(db, context)
-        }
-
-        Hook.call('ExtensionHistoryBeforeCreate', {historyEntry})
-
-        db.collection('History').insertOne(historyEntry).catch(logInsertError(type, 'update'))
+const sameValue = (a, b) => {
+    if (a === b) {
+        return true
     }
+    if (typeof a === 'string' && typeof b === 'string') {
+        return false
+    }
+    // ObjectIds and dates become strings, so an id as string equals the ObjectId
+    return JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b)
+}
+
+/*
+ * value that is stored by the update (same rules as prepareDataForUpdate in the generic resolver):
+ * plain objects (e.g. localized values) are merged into the existing value, null keys are skipped
+ */
+const effectiveValue = (oldValue, newValue, fieldDef) => {
+    if (isPlainObject(newValue)) {
+        const merged = isPlainObject(oldValue) ? Object.assign({}, oldValue) : {}
+        Object.keys(newValue).forEach(key => {
+            // _localized is only a marker of the form
+            if (newValue[key] !== null && (key !== '_localized' || merged._localized !== undefined)) {
+                merged[key] = newValue[key]
+            }
+        })
+        return merged
+    }
+    if (newValue && fieldDef && fieldDef.type === 'Object' && typeof newValue === 'string') {
+        try {
+            return JSON.parse(newValue)
+        } catch (e) {
+        }
+    }
+    return newValue
+}
+
+/*
+ * An update entry stores the values BEFORE the update, only of the fields that really changed (meta.keys).
+ * The value after it is the value before the next newer entry with the field, or the current value of the document.
+ * So a save costs only the old values of the changed fields, the work is done when the history is viewed (rarely).
+ * Every entry can be undone on its own, also if entries are missing (cleanup, writes without history).
+ */
+
+// before the update: ask for the current values of the sent fields (payload.returnPrevious = projection).
+// The update returns them in the same atomic step (findOneAndUpdate), no extra query.
+// Runs last (order 1000), after other hooks changed the data.
+Hook.on('typeBeforeUpdate', ({type, data, payload, options}) => {
+    if (!payload || !data || (options && options.ignoreHooks) || !isHistoryEnabled(type)) {
+        return
+    }
+    const projection = {}
+    Object.keys(data).forEach(key => {
+        if (IGNORE_KEYS.indexOf(key) < 0 && data[key] !== undefined) {
+            projection[key] = 1
+        }
+    })
+    if (Object.keys(projection).length > 0) {
+        payload.returnPrevious = Object.assign(payload.returnPrevious || {}, projection)
+    }
+}, 1000)
+
+// Hook when a type has changed
+Hook.on('typeUpdated', async ({db, data, type, context, payload}) => {
+    // previous: values before the update (null if the document was inserted by an upsert)
+    if (!isHistoryEnabled(type) || !payload || payload.previous === undefined) {
+        return
+    }
+    const old = payload.previous || {}
+    const fieldDefs = getFormFieldsByType(type) || {}
+    const entryData = {_id: data._id}
+    const keys = []
+    Object.keys(data).forEach(key => {
+        const value = data[key]
+        if (IGNORE_KEYS.indexOf(key) >= 0 || value === undefined) {
+            return
+        }
+        const fieldDef = fieldDefs[key]
+        if (fieldDef && fieldDef.hash) {
+            // a password is never stored, a hash can not be compared
+            entryData[key] = HIDDEN_VALUE
+            keys.push(key)
+        } else if (!sameValue(old[key], effectiveValue(old[key], value, fieldDef))) {
+            entryData[key] = old[key] === undefined ? null : old[key]
+            keys.push(key)
+        }
+    })
+    if (keys.length === 0) {
+        // saved without any change
+        return
+    }
+
+    const historyEntry = {
+        type,
+        action: 'update',
+        data: entryData,
+        meta: {keys, ...requestMeta(context)},
+        createdBy: await Util.userOrAnonymousId(db, context)
+    }
+
+    Hook.call('ExtensionHistoryBeforeCreate', {historyEntry})
+
+    db.collection('History').insertOne(historyEntry).catch(logInsertError(type, 'update'))
 })
 
 

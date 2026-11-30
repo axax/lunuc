@@ -554,26 +554,6 @@ export default db => ({
             }
             return {editors: JSON.stringify(getActiveEditors(slug))}
         },
-        cmsPageHistoryChanges: async ({_id, field, limit = 1000}, req) => {
-            await Util.checkIfUserHasCapability(db, req.context, CAPABILITY_MANAGE_CMS_CONTENT)
-            if (VERSIONED_FIELDS.indexOf(field) < 0 || !ObjectId.isValid(_id)) {
-                throw new Error('invalid field or _id')
-            }
-            // a save contains every field that was sent, also unchanged ones (e.g. imports). Compared here, so the
-            // client gets one flag per entry instead of the whole content of every save
-            const entries = await db.collection('History').find(
-                {'data._id': {$in: [new ObjectId(_id), String(_id)]}, 'meta.keys': field},
-                {projection: {['data.' + field]: 1}, sort: {_id: -1}, limit: Math.min(Math.max(1, limit), 5000)}
-            ).toArray()
-            const result = {}
-            let previous = null
-            entries.reverse().forEach((entry, i) => {
-                const version = contentVersion(entry.data ? entry.data[field] : undefined)
-                result[String(entry._id)] = i === 0 || version !== previous
-                previous = version
-            })
-            return JSON.stringify(result)
-        },
         cmsPageStatus: async ({slug}, req) => {
             if (!req.context.id) {
                 return {user: null}

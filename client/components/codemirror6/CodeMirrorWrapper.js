@@ -6,7 +6,7 @@ import { EditorState, Annotation } from "@codemirror/state"
 import {basicSetup} from './basicSetup'
 import {scrollToLine} from './utils'
 import './style.css'
-import {MergeView} from '@codemirror/merge'
+import {MergeView, unifiedMergeView} from '@codemirror/merge'
 import {linter, lintGutter} from '@codemirror/lint'
 
 
@@ -16,7 +16,7 @@ const externalUpdate = Annotation.define()
 
 
 const CodeMirrorWrapper = (props) => {
-    const {controlled, mergeView, darkMode, onFirstVisibleLineChange, onEditorView, onContextMenu, style, onChange, onBlur, type, lineNumbers, identifier, value, mergeValue, mergeLabels, readOnly, onToggleAiAssistent, lint} = props
+    const {controlled, mergeView, mergeUnified, mergeRevert, mergeRevertLabel, lineWrapping, darkMode, onFirstVisibleLineChange, onEditorView, onContextMenu, style, onChange, onBlur, type, lineNumbers, identifier, value, mergeValue, mergeLabels, readOnly, onToggleAiAssistent, lint} = props
     const editor = useRef()
     const editorViewRef = useRef()
     const muiTheme = useTheme()
@@ -76,6 +76,7 @@ const CodeMirrorWrapper = (props) => {
         const extensions = [createThemeOption(),
             ...basicSetup({type,lineNumbers,readOnly,onToggleAiAssistent}),
             isDark && oneDark,
+            lineWrapping && EditorView.lineWrapping,
             onFirstVisibleLineChange && EditorView.domEventHandlers({
                 scroll: (scollEvent, view) => {
                     if (scrollFrame) {
@@ -114,7 +115,56 @@ const CodeMirrorWrapper = (props) => {
             lint && lintGutter()].filter(ex => !!ex)
 
         let view
-        if(mergeView){
+        if(mergeView && mergeUnified){
+            // one column: removed lines (red) above the added ones (green), easier to read for long lines.
+            // Not read only: the document (mergeValue) stays editable and every changed chunk gets a button
+            // that reverts it to the original (value); the change goes through onChange like any other edit
+            view = new EditorView({
+                state: EditorState.create({
+                    doc: mergeValue,
+                    extensions: [...extensions,
+                        unifiedMergeView({
+                            original: value,
+                            highlightChanges: true,
+                            mergeControls: readOnly ? false : (type, action) => {
+                                // "accept" would only move the original, which means nothing here
+                                if (type === 'accept') {
+                                    return document.createElement('span')
+                                }
+                                const button = document.createElement('button')
+                                button.name = 'reject'
+                                button.textContent = mergeRevertLabel || 'Revert'
+                                button.title = mergeRevertLabel || 'Revert'
+                                button.onmousedown = action
+                                return button
+                            },
+                            syntaxHighlightDeletions: true,
+                            collapseUnchanged: {margin: 3, minSize: 3}
+                        }),
+                        readOnly && EditorView.editable.of(false),
+                        readOnly && EditorState.readOnly.of(true)].filter(ex => !!ex)
+                }),
+                parent: editor.current
+            })
+        }else if(mergeView && mergeRevert){
+            // two columns: original (value, read only) left, editable document (mergeValue) right,
+            // an arrow per changed chunk copies the original back into the document (revert)
+            view = new MergeView({
+                a: {doc: value, extensions: [...extensions, EditorView.editable.of(false), EditorState.readOnly.of(true)]},
+                b: {doc: mergeValue, extensions: readOnly ? [...extensions, EditorView.editable.of(false), EditorState.readOnly.of(true)] : extensions},
+                parent: editor.current,
+                collapseUnchanged: {margin: 3, minSize: 3},
+                highlightChanges: true,
+                mergeScroll: true,
+                revertControls: readOnly ? undefined : 'a-to-b',
+                renderRevertControl: () => {
+                    const button = document.createElement('button')
+                    button.textContent = '»'
+                    button.title = mergeRevertLabel || 'Revert'
+                    return button
+                }
+            })
+        }else if(mergeView){
             view = new MergeView({
                 a: {doc: value,extensions},
                 b: {doc: mergeValue, extensions: [...extensions,EditorView.editable.of(false),EditorState.readOnly.of(true)]},
@@ -142,10 +192,10 @@ const CodeMirrorWrapper = (props) => {
         }
     }, [identifier, isDark])
 
-    if(mergeView){
-        return <><div style={{display:'flex',width:'100%'}}>
-            <div style={{flex:1}}>{mergeLabels ? mergeLabels[0] : 'Old Version'}</div>
-            <div style={{flex:1}}>{mergeLabels ? mergeLabels[1] : 'Your Version'}</div>
+    if(mergeView && !mergeUnified){
+        return <><div style={{display:'flex',width:'100%'}} data-merge-labels>
+            <div style={{flex:1,minWidth:0}}>{mergeLabels ? mergeLabels[0] : 'Old Version'}</div>
+            <div style={{flex:1,minWidth:0}}>{mergeLabels ? mergeLabels[1] : 'Your Version'}</div>
         </div>
             <div ref={editor}></div></>
     }else{

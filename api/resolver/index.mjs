@@ -5,6 +5,7 @@ import {notificationResolver} from './notification.mjs'
 import {keyvalueResolver} from './keyvalue.mjs'
 import {systemResolver} from './system.mjs'
 import {filesResolver} from './files.mjs'
+import {gitResolver} from './git.mjs'
 
 import Hook from '../../util/hook.cjs'
 import {deepMerge} from '../../util/deepMerge.mjs'
@@ -20,7 +21,8 @@ export const resolver = (db) => {
         notificationResolver(db),
         keyvalueResolver(db),
         systemResolver(db),
-        filesResolver(db)
+        filesResolver(db),
+        gitResolver(db)
     )
 
     Hook.call('resolver', {db, resolvers})

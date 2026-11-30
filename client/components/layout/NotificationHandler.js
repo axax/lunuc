@@ -1,5 +1,5 @@
 import React, {useContext, useEffect, useState} from 'react'
-import {Snackbar, CloseIconButton, useTheme} from 'ui/admin'
+import {Snackbar, CloseIconButton, SimpleButton, useTheme} from 'ui/admin'
 import {Link} from '../../util/route'
 import {client} from '../../middleware/graphql'
 import {AppContext} from '../AppContext'
@@ -56,6 +56,15 @@ function NotificationHandler() {
                     className=""
                     onClick={handleNotificationClose}
                 />)
+        }
+        // action: {label, onClick} -> button in the notification (e.g. undo), closes it
+        if (notification.action) {
+            actions.unshift(
+                <SimpleButton key="action" size="small" color="secondary"
+                              onClick={(e) => {
+                                  notification.action.onClick(e)
+                                  handleNotificationClose(e)
+                              }}>{notification.action.label}</SimpleButton>)
         }
         if (notification.link) {
             actions.unshift(

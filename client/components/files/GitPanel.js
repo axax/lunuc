@@ -1,0 +1,559 @@
+import React, {useState, useEffect, useMemo, useRef} from 'react'
+import {
+    TextField,
+    SimpleButton,
+    SimpleDialog,
+    SimpleMenu,
+    FormControlLabel,
+    IconButton,
+    Tooltip,
+    Checkbox,
+    CircularProgress
+} from 'ui/admin'
+import CallSplitIcon from '@mui/icons-material/CallSplit'
+import SyncIcon from '@mui/icons-material/Sync'
+import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward'
+import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward'
+import UndoIcon from '@mui/icons-material/Undo'
+import RestoreIcon from '@mui/icons-material/Restore'
+import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome'
+import ArrowDropDownIcon from '@mui/icons-material/ArrowDropDown'
+import GitHistory from './GitHistory'
+import Util from 'client/util/index.mjs'
+import styled from '@emotion/styled'
+import {client} from '../../middleware/graphql'
+import {
+    GIT_COMMIT_MUTATION, GIT_PUSH_MUTATION, GIT_PULL_MUTATION, GIT_DISCARD_MUTATION, GIT_RESTORE_MUTATION, MAX_DELETE_NAMES,
+    GIT_LOG_QUERY, GIT_BRANCHES_QUERY, GIT_CHECKOUT_MUTATION, GIT_DIFF_TEXT_QUERY,
+    tr, notify, showError, errorMessage, gitCode, splitPath
+} from './util'
+import {StyledRows, StyledEmpty, StyledDeleteList, gitMarkStyles} from './styles'
+import {_t} from 'util/i18n.mjs'
+
+/*
+ * Git panel of the file browser (tab "Changes" of a space that is a git repository).
+ * Server side: api/resolver/git.mjs. All changed files are selected by default; unchecked files are
+ * remembered (excluded), so files that appear later are selected automatically.
+ */
+
+const MESSAGE_KEY = 'lunucGitMessage:'
+// discarded files that can be restored (copies in the repository, see gitDiscard in api/resolver/git.mjs)
+const DISCARDS_KEY = 'lunucGitDiscards:'
+const MAX_DISCARDS = 10
+// git gc removes unreferenced copies after about two weeks
+const DISCARD_MAX_AGE = 13 * 24 * 60 * 60 * 1000
+
+const readDiscards = (space) => {
+    try {
+        const list = JSON.parse(localStorage.getItem(DISCARDS_KEY + space)) || []
+        return list.filter(d => Date.now() - d.time < DISCARD_MAX_AGE)
+    } catch (e) {
+        return []
+    }
+}
+const storeDiscards = (space, list) => {
+    try {
+        localStorage.setItem(DISCARDS_KEY + space, JSON.stringify(list.slice(0, MAX_DISCARDS)))
+    } catch (e) {
+        // no storage -> only the undo of the notification
+    }
+    return list.slice(0, MAX_DISCARDS)
+}
+
+const readMessage = (space) => {
+    try {
+        return localStorage.getItem(MESSAGE_KEY + space) || ''
+    } catch (e) {
+        return ''
+    }
+}
+const storeMessage = (space, message) => {
+    try {
+        if (message) {
+            localStorage.setItem(MESSAGE_KEY + space, message)
+        } else {
+            localStorage.removeItem(MESSAGE_KEY + space)
+        }
+    } catch (e) {
+        // no storage (private mode) -> the draft is not kept
+    }
+}
+
+const StyledBranch = styled('div')(({theme}) => ({
+    display: 'flex',
+    alignItems: 'center',
+    gap: '0.25rem',
+    padding: '0.5rem 0.5rem 0.5rem 0.75rem',
+    borderBottom: `1px solid ${theme.palette.divider}`,
+    minHeight: '3rem',
+    fontSize: '0.875rem',
+    '& > svg': {fontSize: '1.125rem', color: theme.palette.text.secondary},
+    '& [data-name]': {
+        display: 'inline-flex', alignItems: 'center', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+        border: 0, background: 'none', color: theme.palette.text.primary, font: 'inherit', cursor: 'pointer', padding: '0 0 0 0.125rem',
+        borderRadius: '4px', minWidth: 0, flexShrink: 1
+    },
+    '& [data-name]:hover': {background: theme.palette.action.hover},
+    '& [data-name] svg': {fontSize: '1.125rem', color: theme.palette.text.secondary},
+    '& [data-upstream]': {
+        flex: 1, minWidth: 0, color: theme.palette.text.secondary, fontSize: '0.75rem',
+        overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'
+    },
+    '& [data-count]': {
+        display: 'inline-flex', alignItems: 'center', fontSize: '0.75rem', fontVariantNumeric: 'tabular-nums',
+        color: theme.palette.text.secondary, '& svg': {fontSize: '0.875rem'}
+    }
+}))
+
+const StyledWarning = styled('div')(({theme}) => ({
+    padding: '0.375rem 0.75rem',
+    fontSize: '0.75rem',
+    color: theme.palette.warning.main,
+    borderBottom: `1px solid ${theme.palette.divider}`,
+    wordBreak: 'break-word'
+}))
+
+const StyledFilesHeader = styled('div')(({theme}) => ({
+    display: 'flex',
+    alignItems: 'center',
+    padding: '0 0.75rem 0 0.25rem',
+    borderBottom: `1px solid ${theme.palette.divider}`,
+    fontSize: '0.75rem',
+    color: theme.palette.text.secondary,
+    '& > span': {flex: 1}
+}))
+
+const StyledFile = styled('div')(({theme}) => ({
+    display: 'flex',
+    alignItems: 'center',
+    minHeight: '2.25rem',
+    padding: '0 0.75rem 0 0.25rem',
+    cursor: 'pointer',
+    userSelect: 'none',
+    '&:hover': {background: theme.palette.action.hover},
+    '&[data-selected="true"]': {background: theme.palette.action.selected},
+    '&[data-deleted="true"]': {cursor: 'default'},
+    '&[data-deleted="true"] [data-text] > div': {textDecoration: 'line-through'},
+    '& [data-text]': {flex: 1, minWidth: 0, lineHeight: 1.2},
+    // revert button: visible on hover (always on touch devices)
+    '& [data-revert]': {opacity: 0, padding: '0.25rem'},
+    '&:hover [data-revert], & [data-revert]:focus-visible': {opacity: 1},
+    '@media (hover: none)': {'& [data-revert]': {opacity: 1}},
+    '& [data-text] > div': {overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: '0.875rem'},
+    '& [data-text] > small': {
+        display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+        fontSize: '0.75rem', color: theme.palette.text.secondary, direction: 'rtl', textAlign: 'left'
+    },
+    ...gitMarkStyles(theme),
+    '& [data-git]': {...gitMarkStyles(theme)['& [data-git]'], width: '1rem', textAlign: 'center', marginLeft: '0.5rem'}
+}))
+
+const StyledDiscards = styled('div')(({theme}) => ({
+    borderTop: `1px solid ${theme.palette.divider}`,
+    fontSize: '0.75rem',
+    color: theme.palette.text.secondary,
+    '& > button': {
+        display: 'flex', alignItems: 'center', gap: '0.375rem', width: '100%', border: 0, background: 'none',
+        color: 'inherit', font: 'inherit', cursor: 'pointer', padding: '0.5rem 0.75rem', textAlign: 'left'
+    },
+    '& > button:hover': {background: theme.palette.action.hover},
+    '& > button svg': {fontSize: '1rem'},
+    '& [data-entry]': {display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.125rem 0.5rem 0.125rem 2.125rem'},
+    '& [data-entry] > span': {flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}
+}))
+
+const StyledCommit = styled('div')(({theme}) => ({
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '0.5rem',
+    padding: '0.75rem',
+    borderTop: `1px solid ${theme.palette.divider}`,
+    '& [data-buttons]': {display: 'flex', gap: '0.5rem', flexWrap: 'wrap'},
+    '& [data-message]': {position: 'relative'},
+    // ai button inside the message field (bottom right)
+    '& [data-ai]': {position: 'absolute', right: '0.25rem', bottom: '0.25rem'},
+    '& [data-message] textarea': {paddingRight: '1.75rem'},
+    '& .MuiFormControlLabel-root': {margin: '-0.375rem 0', fontSize: '0.8125rem'},
+    '& .MuiFormControlLabel-label': {fontSize: '0.8125rem'},
+    '& [data-inline]': {padding: 0, border: 0},
+    '& [data-buttons] > *': {flex: 1, whiteSpace: 'nowrap'}
+}))
+
+// ai commit message: chat endpoint of the page system/llm (ollama compatible), not part of the core
+const LLM_CHAT_URL = '/a/system/llm/ollama/api/chat'
+const COMMIT_PROMPT = 'Write a git commit message for the following changes.\n' +
+    'Rules: first line in English, imperative mood, at most 72 characters, no period at the end. ' +
+    'If the change is not trivial: a blank line and up to 5 short bullet points ("- ..."). ' +
+    'Reply with the commit message only: no explanation, no quotes, no code fences.\n\n'
+
+const suggestMessage = async (diff) => {
+    const headers = {'Content-Type': 'application/json'}
+    const token = Util.getAuthToken()
+    if (token) headers.Authorization = token
+    const response = await fetch(LLM_CHAT_URL, {
+        method: 'POST',
+        credentials: 'include',
+        headers,
+        body: JSON.stringify({stream: false, think: false, lunuc_tools: false, messages: [{role: 'user', content: COMMIT_PROMPT + diff}]})
+    })
+    if (!response.ok) throw new Error('system/llm: HTTP ' + response.status)
+    const json = await response.json()
+    const content = json && json.message && json.message.content
+    if (!content) throw new Error('system/llm: ' + tr('git.aiEmpty'))
+    return content.replace(/<think>[\s\S]*?<\/think>/g, '').replace(/^```[a-z]*\n?|```$/gm, '').trim()
+}
+
+const formatTime = (time) => Util.formatDate(new Date(time), {year: undefined, second: undefined})
+
+/*
+ * onFilesChanged: files of the working tree changed (discard, branch switch, pull) -> the open editors reload
+ */
+const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, onDiscarded, onFilesChanged}) => {
+    const [excluded, setExcluded] = useState(() => new Set())
+    const [message, setMessage] = useState(() => readMessage(space))
+    const [busy, setBusy] = useState(null)
+    // files to reset to HEAD, waiting for the confirmation
+    const [discard, setDiscard] = useState(null)
+    const [discards, setDiscards] = useState(() => readDiscards(space))
+    const [showDiscards, setShowDiscards] = useState(false)
+    // amend: the commit replaces the last one
+    const [amend, setAmend] = useState(false)
+    const [branchMenu, setBranchMenu] = useState(null)
+    const [newBranch, setNewBranch] = useState(null)
+    // changes after a commit / pull / branch switch: the history loads again
+    const [revision, setRevision] = useState(0)
+    const messageRef = useRef(message)
+
+    useEffect(() => {
+        const draft = readMessage(space)
+        messageRef.current = draft
+        setMessage(draft)
+        setExcluded(new Set())
+        setDiscards(readDiscards(space))
+        setShowDiscards(false)
+    }, [space])
+
+    const files = status ? status.files : []
+    const selected = useMemo(() => files.filter(f => !excluded.has(f.path)), [files, excluded])
+    const allSelected = files.length > 0 && selected.length === files.length
+
+    const changeMessage = (value) => {
+        messageRef.current = value
+        setMessage(value)
+        storeMessage(space, value)
+    }
+
+    const toggle = (file) => setExcluded(ex => {
+        const next = new Set(ex)
+        if (next.has(file.path)) {
+            next.delete(file.path)
+        } else {
+            next.add(file.path)
+        }
+        return next
+    })
+
+    const toggleAll = () => setExcluded(allSelected ? new Set(files.map(f => f.path)) : new Set())
+
+    const run = (key, promise) => {
+        setBusy(key)
+        return promise.then(result => {
+            setBusy(null)
+            onRefresh()
+            return result
+        }, e => {
+            setBusy(null)
+            onRefresh()
+            throw e
+        })
+    }
+
+    const commit = (push) => {
+        const text = messageRef.current.trim()
+        if (busy || (!selected.length && !amend)) return
+        if (!text) {
+            notify(tr('git.messageMissing'))
+            return
+        }
+        // a rename needs the old path too, otherwise the old file stays in the repository
+        const paths = selected.reduce((all, f) => f.origPath ? [...all, f.path, f.origPath] : [...all, f.path], [])
+        run(push ? 'push' : 'commit', client.mutate({
+            mutation: GIT_COMMIT_MUTATION,
+            silent: true,
+            variables: {space, paths, message: text, push: !!push, amend}
+        })).then(response => {
+            const result = response.data.gitCommit
+            changeMessage('')
+            setExcluded(new Set())
+            setAmend(false)
+            setRevision(r => r + 1)
+            notify(tr(result.pushed ? 'git.committedPushed' : 'git.committed', {hash: result.commit ? result.commit.shortHash : ''}))
+            if (result.pushError) {
+                showError(tr('git.pushError', {message: result.pushError}))
+            }
+        }).catch(e => showError(tr('git.commitError', {message: errorMessage(e)})))
+    }
+
+    // pull or push without commit (busy key 'pushOnly': the commit button shows its own progress for 'push')
+    // amend: the message of the last commit as starting point
+    const toggleAmend = (checked) => {
+        setAmend(checked)
+        if (checked && !messageRef.current.trim()) {
+            client.query({query: GIT_LOG_QUERY, fetchPolicy: 'no-cache', variables: {space, limit: 1}})
+                .then(response => changeMessage(response.data.gitLog.headMessage || '')).catch(() => {})
+        }
+    }
+
+    const generateMessage = () => {
+        if (busy || !selected.length) return
+        const paths = selected.reduce((all, f) => f.origPath ? [...all, f.path, f.origPath] : [...all, f.path], [])
+        setBusy('ai')
+        client.query({query: GIT_DIFF_TEXT_QUERY, fetchPolicy: 'no-cache', variables: {space, paths}})
+            .then(response => suggestMessage(response.data.gitDiffText || ''))
+            .then(text => changeMessage(text))
+            .catch(e => showError(tr('git.aiError', {message: errorMessage(e)})))
+            .finally(() => setBusy(null))
+    }
+
+    const openBranchMenu = (e) => {
+        const rect = e.currentTarget.getBoundingClientRect()
+        const position = {left: rect.left, top: rect.bottom}
+        client.query({query: GIT_BRANCHES_QUERY, fetchPolicy: 'no-cache', variables: {space}})
+            .then(response => setBranchMenu({position, branches: response.data.gitBranches}))
+            .catch(e2 => showError(errorMessage(e2)))
+    }
+
+    const checkout = (branch, create) => {
+        run('checkout', client.mutate({mutation: GIT_CHECKOUT_MUTATION, silent: true, variables: {space, branch, create: !!create}})).then(() => {
+            notify(tr(create ? 'git.branchCreated' : 'git.branchSwitched', {branch}))
+            setRevision(r => r + 1)
+            if (onFilesChanged) onFilesChanged()
+        }).catch(e => showError(tr('git.checkoutError', {message: errorMessage(e)})))
+    }
+
+    const runDiscard = (toDiscard) => {
+        // a rename needs the old path too (the old file is restored, the new one deleted)
+        const paths = toDiscard.reduce((all, f) => f.origPath ? [...all, f.path, f.origPath] : [...all, f.path], [])
+        run('discard', client.mutate({mutation: GIT_DISCARD_MUTATION, silent: true, variables: {space, paths}})).then(response => {
+            const result = response.data.gitDiscard
+            const entry = {
+                time: Date.now(), space,
+                files: result.backup.map(({path, hash, mode}) => ({path, hash, mode}))
+            }
+            setDiscards(storeDiscards(space, [entry, ...readDiscards(space)]))
+            notify(toDiscard.length === 1 ? tr('git.discarded', {name: splitPath(toDiscard[0].path).name}) : tr('git.discardedMulti', {count: toDiscard.length}),
+                {label: tr('git.undo'), onClick: () => restoreDiscard(entry)})
+            if (onDiscarded) onDiscarded(result)
+        }).catch(e => showError(tr('git.discardError', {message: errorMessage(e)})))
+    }
+
+    // writes the copies made before the discard back
+    const restoreDiscard = (entry) => {
+        client.mutate({mutation: GIT_RESTORE_MUTATION, silent: true, variables: {space: entry.space, files: entry.files}}).then(response => {
+            const result = response.data.gitRestoreBackup
+            const rest = readDiscards(entry.space).filter(d => d.time !== entry.time)
+            const stored = storeDiscards(entry.space, rest)
+            if (entry.space === space) {
+                setDiscards(stored)
+                onRefresh()
+                if (onDiscarded) onDiscarded({restored: result.restored, removed: []})
+            }
+            if (result.restored.length) {
+                notify(tr('git.restored', {count: result.restored.length}))
+            }
+            if (result.failed.length) {
+                showError(tr('git.restoreFailed', {files: result.failed.join(', ')}))
+            }
+        }).catch(e => showError(tr('git.restoreError', {message: errorMessage(e)})))
+    }
+
+    const remote = (pull) => {
+        if (busy) return
+        const field = pull ? 'gitPull' : 'gitPush'
+        run(pull ? 'pull' : 'pushOnly', client.mutate({
+            mutation: pull ? GIT_PULL_MUTATION : GIT_PUSH_MUTATION,
+            silent: true,
+            variables: {space}
+        })).then(response => {
+            const output = (response.data[field].output || '').trim()
+            notify(tr(pull ? 'git.pullDone' : 'git.pushDone') + (output ? ': ' + output.split('\n').pop() : ''))
+            if (pull) {
+                setRevision(r => r + 1)
+                if (onFilesChanged) onFilesChanged()
+            }
+        }).catch(e => showError(tr(pull ? 'git.pullError' : 'git.pushError', {message: errorMessage(e)})))
+    }
+
+    if (!status) {
+        return <StyledRows><StyledEmpty>{loading ? <CircularProgress size={20}/> : tr('git.notLoaded')}</StyledEmpty></StyledRows>
+    }
+
+    const canPush = !status.detached && !status.initial && (status.ahead > 0 || !status.upstream)
+
+    return <>
+        <StyledBranch>
+            <CallSplitIcon/>
+            <button type="button" data-name title={tr('git.switchBranch')} disabled={!!busy} onClick={openBranchMenu}>
+                {status.detached ? tr('git.detached') : status.branch}<ArrowDropDownIcon/>
+            </button>
+            <span data-upstream title={status.upstream || ''}>{status.upstream ? '→ ' + status.upstream : tr('git.noUpstream')}</span>
+            {status.behind > 0 && <span data-count title={tr('git.behind', {count: status.behind})}><ArrowDownwardIcon/>{status.behind}</span>}
+            {status.ahead > 0 && <span data-count title={tr('git.ahead', {count: status.ahead})}><ArrowUpwardIcon/>{status.ahead}</span>}
+            {(loading || busy === 'pull' || busy === 'pushOnly') && <CircularProgress size={16}/>}
+            <Tooltip title={tr('git.fetch')}>
+                <span><IconButton size="small" aria-label={tr('git.fetch')} disabled={!!busy}
+                                  onClick={() => onRefresh(true)}><SyncIcon fontSize="small"/></IconButton></span>
+            </Tooltip>
+            {status.upstream && <Tooltip title={tr('git.pull')}>
+                <span><IconButton size="small" aria-label={tr('git.pull')} disabled={!!busy}
+                                  color={status.behind > 0 ? 'primary' : 'default'}
+                                  onClick={() => remote(true)}><ArrowDownwardIcon fontSize="small"/></IconButton></span>
+            </Tooltip>}
+            {canPush && <Tooltip title={tr('git.push')}>
+                <span><IconButton size="small" aria-label={tr('git.push')} disabled={!!busy} color="primary"
+                                  onClick={() => remote(false)}><ArrowUpwardIcon fontSize="small"/></IconButton></span>
+            </Tooltip>}
+        </StyledBranch>
+
+        {status.fetchError && <StyledWarning>{tr('git.fetchError', {message: status.fetchError})}</StyledWarning>}
+
+        {files.length > 0 && <StyledFilesHeader>
+            <Checkbox size="small" checked={allSelected} indeterminate={selected.length > 0 && !allSelected}
+                      onChange={toggleAll} inputProps={{'aria-label': tr('selectAll')}}/>
+            <span>{tr('git.changes', {count: files.length})}</span>
+            <Tooltip title={tr('git.discardSelected', {count: selected.length})}>
+                <span><IconButton size="small" aria-label={tr('git.discardSelected', {count: selected.length})}
+                                  disabled={!!busy || !selected.length}
+                                  onClick={() => setDiscard(selected)}><UndoIcon fontSize="small"/></IconButton></span>
+            </Tooltip>
+        </StyledFilesHeader>}
+
+        <StyledRows>
+            {files.length ? files.map(file => {
+                const code = gitCode(file)
+                const deleted = code === 'D'
+                const {dir, name} = splitPath(file.path)
+                return <StyledFile key={file.path}
+                                   data-selected={currentFile === '/' + file.path}
+                                   data-deleted={deleted}
+                                   title={file.origPath ? file.origPath + ' → ' + file.path : file.path}
+                                   onClick={() => !deleted && onOpenFile(file)}>
+                    <Checkbox size="small" checked={!excluded.has(file.path)}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={() => toggle(file)}
+                              inputProps={{'aria-label': tr('select')}}/>
+                    <div data-text>
+                        <div>{name}</div>
+                        {dir && <small>{'‎' + dir.substring(1)}</small>}
+                    </div>
+                    <Tooltip title={tr('git.discard')}>
+                        <IconButton data-revert size="small" aria-label={tr('git.discard')} disabled={!!busy}
+                                    onClick={(e) => {
+                                        e.stopPropagation()
+                                        setDiscard([file])
+                                    }}><UndoIcon fontSize="small"/></IconButton>
+                    </Tooltip>
+                    <span data-git={code} title={tr('git.code.' + code)}>{code}</span>
+                </StyledFile>
+            }) : <StyledEmpty>{loading ? <CircularProgress size={20}/> : tr('git.clean')}</StyledEmpty>}
+            {status.truncated && <StyledEmpty>{tr('git.truncated')}</StyledEmpty>}
+        </StyledRows>
+
+        {discards.length > 0 && <StyledDiscards>
+            <button type="button" onClick={() => setShowDiscards(s => !s)} aria-expanded={showDiscards}>
+                <RestoreIcon/>{tr('git.recentDiscards', {count: discards.length})}
+            </button>
+            {showDiscards && discards.map(entry => <div data-entry key={entry.time}
+                                                         title={entry.files.map(f => f.path).join('\n')}>
+                <span>{formatTime(entry.time)} · {entry.files.length === 1 ? entry.files[0].path : tr('git.filesCount', {count: entry.files.length})}</span>
+                <SimpleButton size="small" disabled={!!busy} onClick={() => restoreDiscard(entry)}>{tr('git.restore')}</SimpleButton>
+            </div>)}
+        </StyledDiscards>}
+
+        <GitHistory space={space} revision={revision}/>
+
+        <StyledCommit>
+            <div data-message>
+            <TextField size="small" fullWidth multiline minRows={2} maxRows={8}
+                       placeholder={tr('git.messagePlaceholder')}
+                       value={message}
+                       onChange={(e) => changeMessage(e.target.value)}
+                       onKeyDown={(e) => {
+                           if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                               e.preventDefault()
+                               commit(e.shiftKey)
+                           }
+                       }}/>
+                <Tooltip title={tr('git.aiMessage')}>
+                    <span data-ai><IconButton size="small" aria-label={tr('git.aiMessage')} disabled={!!busy || !selected.length}
+                                              onClick={generateMessage}>
+                        {busy === 'ai' ? <CircularProgress size={16}/> : <AutoAwesomeIcon fontSize="small"/>}
+                    </IconButton></span>
+                </Tooltip>
+            </div>
+            {!status.initial && <FormControlLabel control={<Checkbox size="small" checked={amend} onChange={(e) => toggleAmend(e.target.checked)}/>}
+                                                  label={tr('git.amend')}/>}
+            {amend && status.upstream && status.ahead === 0 && <StyledWarning data-inline>{tr('git.amendPushed')}</StyledWarning>}
+            <div data-buttons>
+                <SimpleButton variant="contained" size="small"
+                              disabled={!!busy || (!selected.length && !amend) || !message.trim()}
+                              onClick={() => commit(false)}>
+                    {busy === 'commit' ? <CircularProgress size={16} color="inherit"/> :
+                        amend ? tr('git.amendButton', {count: selected.length}) : tr('git.commit', {count: selected.length})}
+                </SimpleButton>
+                {!status.detached && !amend && <SimpleButton variant="outlined" size="small"
+                                                   disabled={!!busy || !selected.length || !message.trim()}
+                                                   onClick={() => commit(true)}>
+                    {busy === 'push' ? <CircularProgress size={16} color="inherit"/> : tr('git.commitPush')}
+                </SimpleButton>}
+            </div>
+        </StyledCommit>
+
+        {branchMenu && <SimpleMenu open={branchMenu.position} anchorReference="anchorPosition" anchorPosition={branchMenu.position}
+                                   onClose={() => setBranchMenu(null)} noButton
+                                   items={[
+                                       ...branchMenu.branches.map(b => ({
+                                           name: b.name + (b.current ? ' ✓' : ''),
+                                           onClick: () => !b.current && checkout(b.name)
+                                       })),
+                                       {name: tr('git.newBranch'), icon: 'add', divider: true, onClick: () => setNewBranch('')}
+                                   ]}/>}
+
+        {newBranch !== null && <SimpleDialog open title={tr('git.newBranch')}
+                                             onClose={(e) => {
+                                                 const name = newBranch.trim()
+                                                 setNewBranch(null)
+                                                 if (e.key === 'create' && name) checkout(name, true)
+                                             }}
+                                             actions={[{key: 'cancel', label: _t('core.cancel')}, {key: 'create', label: tr('git.createBranch'), type: 'primary'}]}>
+            <TextField autoFocus fullWidth size="small" placeholder="feature/..." value={newBranch}
+                       helperText={tr('git.newBranchHelp', {branch: status.branch || 'HEAD'})}
+                       onChange={(e) => setNewBranch(e.target.value)}
+                       onKeyDown={(e) => {
+                           if (e.key === 'Enter' && newBranch.trim()) {
+                               const name = newBranch.trim()
+                               setNewBranch(null)
+                               checkout(name, true)
+                           }
+                       }}/>
+        </SimpleDialog>}
+
+        {discard && <SimpleDialog open title={tr('git.discardTitle')}
+                                  onClose={(e) => {
+                                      const toDiscard = discard
+                                      setDiscard(null)
+                                      if (e.key === 'yes') runDiscard(toDiscard)
+                                  }}
+                                  actions={[{key: 'no', label: _t('core.cancel'), type: 'primary'}, {key: 'yes', label: tr('git.discard')}]}>
+            {discard.length === 1 ? tr('git.discardText', {name: discard[0].path}) : tr('git.discardTextMulti', {count: discard.length})}
+            {discard.length > 1 && <StyledDeleteList>
+                {discard.slice(0, MAX_DELETE_NAMES).map(f => <li key={f.path}>{f.path}</li>)}
+                {discard.length > MAX_DELETE_NAMES && <li>{tr('andMore', {count: discard.length - MAX_DELETE_NAMES})}</li>}
+            </StyledDeleteList>}
+            {discard.some(f => f.index === '?' || f.index === 'A' || f.index === 'R') &&
+                <p style={{marginBottom: 0}}><strong>{tr('git.discardNewFiles')}</strong></p>}
+        </SimpleDialog>}
+    </>
+}
+
+export default GitPanel

@@ -4,9 +4,8 @@ import Util from '../../../client/util/index.mjs'
 /*
  * Helpers for the revision view of a cms page.
  *
- * A History entry only contains the fields that were saved (meta.keys), with their NEW value.
- * The state of the page at a certain entry is put together from the newest entry <= that entry
- * that contains the field (template, dataResolver, style, ...).
+ * A History entry contains the fields that really changed (meta.keys) with the value BEFORE the save.
+ * The value after a save is the value before the next newer entry with the field, or the current page.
  */
 
 export const REVISION_FIELDS = ['template', 'dataResolver', 'style', 'script', 'serverScript']
@@ -19,11 +18,12 @@ const SESSION_GAP = 10 * 60 * 1000
 export const entryTime = (entry) => Util.dateFromObjectId(entry._id, new Date()).getTime()
 
 export const parseEntryMeta = (entry) => {
-    let keys = []
+    let meta = {}
     try {
-        keys = (entry.meta ? JSON.parse(entry.meta).keys : []) || []
+        meta = (entry.meta ? JSON.parse(entry.meta) : {}) || {}
     } catch (e) {
     }
+    const keys = meta.keys || []
     return {
         _id: entry._id,
         time: entryTime(entry),
@@ -110,29 +110,27 @@ const loadEntryChunk = async (missing) => {
     }
 }
 
-/**
- * index of the entry that holds the value of field at the state of entries[index]
- */
-const sourceIndex = (entries, index, field) => {
-    for (let i = index; i >= 0; i--) {
+// the value of field after entries[index] (index -1: before the first entry) is the value before the next newer
+// entry that contains the field. null: not changed afterwards, the current page
+const sourceOf = (entries, index, field) => {
+    for (let i = index + 1; i < entries.length; i++) {
         if (entries[i].fields.indexOf(field) >= 0) {
-            return i
+            return entries[i]._id
         }
     }
-    return -1
+    return null
 }
 
 /**
  * state of the page after entries[index] for every index in indices.
- * index -1 means "before the first entry": unknown, the fallback (current page) is used.
- * fields that never appear in the loaded entries come from fallback as well.
+ * index -1 means "before the first entry".
+ * fields that did not change afterwards come from fallback (current page).
  */
 export const loadStates = async (entries, indices, fallback) => {
     const plan = indices.map(index => {
         const sources = {}
         REVISION_FIELDS.forEach(field => {
-            const si = index >= 0 ? sourceIndex(entries, index, field) : -1
-            sources[field] = si >= 0 ? entries[si]._id : null
+            sources[field] = sourceOf(entries, index, field)
         })
         return sources
     })
@@ -149,22 +147,6 @@ export const loadStates = async (entries, indices, fallback) => {
         })
         return state
     })
-}
-
-/**
- * a save contains all fields that were sent (meta.keys), also unchanged ones (e.g. imports send everything).
- * returns {entryId: true|false} for the entries that contain field: true if the value really changed
- * compared to the previous entry with that field (the first one counts as a change)
- */
-export const findFieldChanges = async (pageId, field, limit) => {
-    // compared on the server: only a flag per entry is transferred, not the content of every save
-    const res = await client.query({
-        fetchPolicy: 'no-cache',
-        query: 'query cmsPageHistoryChanges($_id:ID!,$field:String!,$limit:Int){cmsPageHistoryChanges(_id:$_id,field:$field,limit:$limit)}',
-        variables: {_id: pageId, field, limit}
-    })
-    const json = res && res.data && res.data.cmsPageHistoryChanges
-    return json ? JSON.parse(json) : {}
 }
 
 // --- translations ---------------------------------------------------------------------------

@@ -259,6 +259,7 @@
     "CONFIG_ABSPATH": "/etc/lunuc",
     "HOSTRULES_ABSPATH": "/etc/lunuc/hostrules",
     "WEBROOT_ABSPATH": "/srv/lunuc",
+    "FILE_PROJECTS": ["~/projects/*"],
     "DEBUG": true,
     "ADMIN_BASE_URL": "/admin",
     "STATIC_DIR": "/static",

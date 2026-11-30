@@ -874,9 +874,15 @@ export const userResolver = (db) => ({
                 // ends all existing logins of this user
                 update.$inc = {tokenVersion: 1}
             }
-            const result = await userCollection.findOneAndUpdate(match, update, {returnOriginal: false, includeResultMetadata: true})
+            // a hook (e.g. the history) can ask for the values before the update (payload.returnPrevious: projection)
+            const result = await userCollection.findOneAndUpdate(match, update, payload.returnPrevious ?
+                {returnDocument: 'before', projection: payload.returnPrevious, includeResultMetadata: true} :
+                {returnOriginal: false, includeResultMetadata: true})
             if (result.ok !== 1) {
                 throw new ApiError('User could not be changed')
+            }
+            if (payload.returnPrevious) {
+                payload.previous = result.value
             }
             Hook.call('typeUpdated', {type: 'User', data:user, db, context, payload})
 

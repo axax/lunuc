@@ -4,6 +4,7 @@ import {CAPABILITY_RUN_COMMAND} from '../../util/capabilities.mjs'
 import {promises as fs, constants as fsConstants} from 'fs'
 import path from 'path'
 import {spawn} from 'child_process'
+import {git} from '../util/git.mjs'
 
 /*
  * File browser of the admin (/admin/files, client/containers/FilesContainer.js).
@@ -12,11 +13,14 @@ import {spawn} from 'child_process'
  * Every path has to stay inside one of the roots of FILE_SPACES.
  */
 
-const MAX_EDIT_SIZE = 1024 * 1024 // bigger files are offered as download
+export const MAX_EDIT_SIZE = 1024 * 1024 // bigger files are offered as download
 const MAX_LIST_ENTRIES = 5000
 const MAX_SEARCH_HITS = 500
+const MAX_INDEX_FILES = 50000
+const INDEX_MAX_DEPTH = 12
 const SEARCH_TIMEOUT = 20000
-const SEARCH_EXCLUDE_DIRS = ['node_modules', '.git', 'bower_components']
+// only for spaces that are no git repository (git grep respects .gitignore)
+const SEARCH_EXCLUDE_DIRS = ['node_modules', '.git', 'bower_components', 'build', 'build_api', 'local_tmp', 'uploads', 'backups', 'mongodb_tmp']
 
 // system: files there are system configuration -> explicit save and backup (client)
 const FILE_SPACES = [
@@ -27,6 +31,17 @@ const FILE_SPACES = [
     {value: '/etc/systemd/system', name: 'Systemd services', system: true}
 ].filter(space => space.value).map(space => ({...space, root: path.resolve(space.root || space.value)}))
 
+/*
+ * project folders (e.g. git repositories to edit and commit), from the config option FILE_PROJECTS (array)
+ * and / or the env variable LUNUC_FILE_PROJECTS (paths separated by ":").
+ * A path ending with "/*" adds every git repository directly inside that folder (e.g. ~/projects/*).
+ */
+const PROJECT_PATTERNS = [
+    ...(Array.isArray(config.FILE_PROJECTS) ? config.FILE_PROJECTS : []),
+    ...(process.env.LUNUC_FILE_PROJECTS || '').split(path.delimiter)
+].map(p => p && p.trim()).filter(p => p)
+const SPACES_CACHE_MS = 30000
+
 const isInside = (root, target) => target === root || target.startsWith(root + path.sep)
 
 const exists = (p) => fs.access(p).then(() => true, () => false)
@@ -34,14 +49,50 @@ const exists = (p) => fs.access(p).then(() => true, () => false)
 // a symlink is removed itself, not its target
 const removePaths = (targets) => Promise.all(targets.map(abs => fs.rm(abs, {recursive: true})))
 
-// spaces that exist on this host (e.g. no systemd on macOS)
-let availableSpaces
-const getSpaces = async () => {
-    if (!availableSpaces) {
-        const flags = await Promise.all(FILE_SPACES.map(space => exists(space.root)))
-        availableSpaces = FILE_SPACES.filter((space, i) => flags[i])
+const expandHome = (p) => p === '~' || p.startsWith('~/') ? path.join(process.env.HOME || '', p.substring(1)) : p
+
+const readProjectSpaces = async () => {
+    const roots = []
+    for (const pattern of PROJECT_PATTERNS) {
+        if (pattern.endsWith('/*')) {
+            const parent = path.resolve(expandHome(pattern.slice(0, -2)))
+            const dirents = await fs.readdir(parent, {withFileTypes: true}).catch(() => [])
+            const repos = await Promise.all(dirents.filter(d => d.isDirectory() && d.name[0] !== '.')
+                .map(async d => await exists(path.join(parent, d.name, '.git')) ? path.join(parent, d.name) : null))
+            repos.filter(r => r).sort(collator.compare).forEach(r => roots.push(r))
+        } else {
+            roots.push(path.resolve(expandHome(pattern)))
+        }
     }
-    return availableSpaces
+    return [...new Set(roots)].map(root => ({value: root, name: path.basename(root), root, project: true}))
+}
+
+// spaces that exist on this host (e.g. no systemd on macOS); git: the root is a git repository
+let spacesCache = {time: 0, spaces: null, promise: null}
+let knownSpaces = FILE_SPACES
+export const getSpaces = async () => {
+    if (spacesCache.spaces && Date.now() - spacesCache.time < SPACES_CACHE_MS) {
+        return spacesCache.spaces
+    }
+    if (!spacesCache.promise) {
+        spacesCache.promise = (async () => {
+            const projects = await readProjectSpaces()
+            // a project inside the application root would be listed twice
+            const all = [...FILE_SPACES, ...projects.filter(p => !FILE_SPACES.some(s => s.root === p.root))]
+            const flags = await Promise.all(all.map(async space => {
+                if (!await exists(space.root)) return null
+                return {...space, git: await exists(path.join(space.root, '.git'))}
+            }))
+            const spaces = flags.filter(s => s)
+            knownSpaces = [...FILE_SPACES, ...spaces.filter(s => s.project)]
+            spacesCache = {time: Date.now(), spaces, promise: null}
+            return spaces
+        })().catch(e => {
+            spacesCache.promise = null
+            throw e
+        })
+    }
+    return spacesCache.promise
 }
 
 /*
@@ -49,9 +100,9 @@ const getSpaces = async () => {
  * rel: path relative to the space ('' = the space itself)
  * -> {base, abs, root} or an error if the path leaves the roots
  */
-const resolvePath = (space, rel) => {
+export const resolvePath = (space, rel) => {
     const base = path.resolve(space || '.')
-    const root = FILE_SPACES.find(s => isInside(s.root, base))
+    const root = knownSpaces.find(s => isInside(s.root, base))
     if (!root) {
         throw new Error('Path is not inside an allowed space')
     }
@@ -98,7 +149,7 @@ const ownerString = async (stat) => {
     return `${idNames.users[stat.uid] || stat.uid}:${idNames.groups[stat.gid] || stat.gid}`
 }
 
-const isBinary = (buffer) => {
+export const isBinary = (buffer) => {
     const length = Math.min(buffer.length, 8000)
     for (let i = 0; i < length; i++) {
         if (buffer[i] === 0) {
@@ -136,54 +187,78 @@ const listEntry = async (dir, dirent) => {
 const collator = new Intl.Collator(undefined, {numeric: true, sensitivity: 'base'})
 const isDirEntry = (entry) => entry.type === 'dir' || entry.targetType === 'dir'
 
-const searchFiles = (base, text) => new Promise((resolve, reject) => {
-    // no shell: the search text is passed as argument; -m 1 -> first hit per file
-    const args = ['-rIinF', '--null', '-m', '1']
-    SEARCH_EXCLUDE_DIRS.forEach(dir => args.push('--exclude-dir=' + dir))
-    args.push('-e', text, '--', base)
+/*
+ * full text search without shell (the search text is an argument), streamed: stops after MAX_SEARCH_HITS files
+ * or SEARCH_TIMEOUT. One hit per file (first line) with the number of matching lines.
+ * git repositories: git grep (only tracked and untracked, not ignored files: no node_modules, uploads, builds...),
+ * otherwise grep with SEARCH_EXCLUDE_DIRS.
+ * -> {hits: [{path (relative to base), line, text, count}], truncated, timedOut}
+ */
+const searchFiles = (base, absDir, text, isGitRepo) => new Promise((resolve, reject) => {
+    let cmd, args, cwd, toRelative
+    if (isGitRepo) {
+        cmd = 'git'
+        cwd = base
+        const rel = path.relative(base, absDir) || '.'
+        args = ['-c', `safe.directory=${base}`, '--literal-pathspecs', 'grep', '-n', '-I', '-i', '-F', '-z', '--untracked',
+            '-e', text, '--', rel]
+        toRelative = (p) => p
+    } else {
+        cmd = 'grep'
+        cwd = absDir
+        args = ['-rIinF', '--null']
+        SEARCH_EXCLUDE_DIRS.forEach(dir => args.push('--exclude-dir=' + dir))
+        args.push('-e', text, '--', absDir)
+        toRelative = (p) => path.relative(base, p)
+    }
 
-    const grep = spawn('grep', args)
-    const hits = []
-    let rest = '', truncated = false, finished = false
+    const child = spawn(cmd, args, {cwd})
+    const byPath = new Map()
+    let rest = '', truncated = false, timedOut = false, finished = false
 
     const finish = () => {
         if (!finished) {
             finished = true
             clearTimeout(timer)
-            resolve({hits, truncated})
+            resolve({hits: [...byPath.values()], truncated, timedOut})
         }
     }
     const timer = setTimeout(() => {
-        truncated = true
-        grep.kill()
+        truncated = timedOut = true
+        child.kill()
         finish()
     }, SEARCH_TIMEOUT)
 
-    grep.stdout.on('data', (chunk) => {
+    child.stdout.on('data', (chunk) => {
         const lines = (rest + chunk.toString()).split('\n')
         rest = lines.pop()
         for (const line of lines) {
-            // path\0line:text
+            // grep: path\0line:text, git grep -z: path\0line\0text
             const nul = line.indexOf('\0')
-            if (nul < 0) {
+            if (nul < 0) continue
+            const filePath = line.substring(0, nul)
+            const existing = byPath.get(filePath)
+            if (existing) {
+                existing.count++
                 continue
             }
-            const lineText = line.substring(nul + 1)
-            const colon = lineText.indexOf(':')
-            hits.push({
-                path: path.relative(base, line.substring(0, nul)),
-                line: parseInt(lineText.substring(0, colon)) || null,
-                text: lineText.substring(colon + 1).trim().substring(0, 200)
-            })
-            if (hits.length >= MAX_SEARCH_HITS) {
+            if (byPath.size >= MAX_SEARCH_HITS) {
                 truncated = true
-                grep.kill()
+                child.kill()
                 finish()
                 return
             }
+            const after = line.substring(nul + 1)
+            const sep = isGitRepo ? after.indexOf('\0') : after.indexOf(':')
+            byPath.set(filePath, {
+                path: toRelative(filePath),
+                line: parseInt(after.substring(0, sep)) || null,
+                text: after.substring(sep + 1).trim().substring(0, 200),
+                count: 1
+            })
         }
     })
-    grep.on('error', (e) => {
+    child.on('error', (e) => {
         if (!finished) {
             finished = true
             clearTimeout(timer)
@@ -191,8 +266,36 @@ const searchFiles = (base, text) => new Promise((resolve, reject) => {
         }
     })
     // exit code 1 = nothing found, 2 = some files not readable -> the hits are still valid
-    grep.on('close', finish)
+    child.on('close', finish)
 })
+
+/*
+ * all files of a space for the quick open (paths relative to the space).
+ * git repositories: git ls-files (tracked + untracked, not ignored), otherwise a walk without SEARCH_EXCLUDE_DIRS
+ */
+const indexFiles = async (root, isGitRepo) => {
+    if (isGitRepo) {
+        const out = await git(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {timeout: 20000})
+        const paths = [...new Set(out.split('\0').filter(p => p))]
+        return {paths: paths.slice(0, MAX_INDEX_FILES), truncated: paths.length > MAX_INDEX_FILES}
+    }
+    const paths = []
+    const walk = async (dir, depth) => {
+        if (paths.length >= MAX_INDEX_FILES || depth > INDEX_MAX_DEPTH) return
+        const dirents = await fs.readdir(dir, {withFileTypes: true}).catch(() => [])
+        for (const d of dirents) {
+            if (paths.length >= MAX_INDEX_FILES) return
+            const full = path.join(dir, d.name)
+            if (d.isDirectory()) {
+                if (SEARCH_EXCLUDE_DIRS.indexOf(d.name) < 0) await walk(full, depth + 1)
+            } else if (d.isFile() || d.isSymbolicLink()) {
+                paths.push(path.relative(root, full))
+            }
+        }
+    }
+    await walk(root, 0)
+    return {paths, truncated: paths.length >= MAX_INDEX_FILES}
+}
 
 /*
  * writes to a temp file in the same directory and renames it over the file, so a file is never
@@ -243,16 +346,20 @@ const writeAtomic = async (abs, content, backup) => {
     return backupWritten
 }
 
-const checkCapability = (db, context) => Util.checkIfUserHasCapability(db, context, CAPABILITY_RUN_COMMAND)
+// admins only; loads the spaces first, so resolvePath knows the project folders
+export const checkFileAccess = async (db, context) => {
+    await Util.checkIfUserHasCapability(db, context, CAPABILITY_RUN_COMMAND)
+    await getSpaces()
+}
 
 export const filesResolver = (db) => ({
     Query: {
         fileSpaces: async ({}, {context}) => {
-            await checkCapability(db, context)
+            await checkFileAccess(db, context)
             return getSpaces()
         },
         listFiles: async ({space, dir}, {context}) => {
-            await checkCapability(db, context)
+            await checkFileAccess(db, context)
             const {abs, base} = resolvePath(space, dir)
             const dirents = await fs.readdir(abs, {withFileTypes: true})
             const truncated = dirents.length > MAX_LIST_ENTRIES
@@ -262,7 +369,7 @@ export const filesResolver = (db) => ({
             return {dir: path.relative(base, abs), entries, truncated}
         },
         readFile: async ({space, path: rel, backup}, {context}) => {
-            await checkCapability(db, context)
+            await checkFileAccess(db, context)
             const {abs} = resolvePath(space, rel)
             const file = backup ? abs + '.bak' : abs
             const stat = await fs.stat(file)
@@ -289,26 +396,26 @@ export const filesResolver = (db) => ({
             }
             return result
         },
+        fileIndex: async ({space}, {context}) => {
+            await checkFileAccess(db, context)
+            const {base} = resolvePath(space, '')
+            const spaceInfo = (await getSpaces()).find(s => s.root === base)
+            return indexFiles(base, !!(spaceInfo && spaceInfo.git))
+        },
         searchFiles: async ({space, dir, text}, {context}) => {
-            await checkCapability(db, context)
+            await checkFileAccess(db, context)
             if (!text) {
                 return {hits: [], truncated: false}
             }
             const {abs, base} = resolvePath(space, dir)
-            const result = await searchFiles(abs, text)
-            // paths relative to the space
-            const prefix = path.relative(base, abs)
-            if (prefix) {
-                result.hits.forEach(hit => {
-                    hit.path = path.join(prefix, hit.path)
-                })
-            }
-            return result
+            // git grep only where the space itself is the repository (paths relative to the space)
+            const spaceInfo = (await getSpaces()).find(s => s.root === base)
+            return searchFiles(base, abs, text, !!(spaceInfo && spaceInfo.git))
         }
     },
     Mutation: {
         writeFile: async ({space, path: rel, content, expectedMtime, backup, force}, {context}) => {
-            await checkCapability(db, context)
+            await checkFileAccess(db, context)
             const {abs} = resolvePath(space, rel)
             if (expectedMtime && !force) {
                 const stat = await fs.stat(abs).catch(() => null)
@@ -322,7 +429,7 @@ export const filesResolver = (db) => ({
             return {path: rel, mtime: stat.mtimeMs, size: stat.size, backup: backupWritten}
         },
         fileOperation: async ({space, path: rel, operation, newName}, {context}) => {
-            await checkCapability(db, context)
+            await checkFileAccess(db, context)
             const {abs, base} = resolvePath(space, rel)
             const sibling = () => {
                 const target = resolvePath(space, path.join(path.dirname(path.relative(base, abs)), checkName(newName)))
@@ -362,7 +469,7 @@ export const filesResolver = (db) => ({
         },
         // several entries in one request (multi selection of the list)
         deleteFiles: async ({space, paths}, {context}) => {
-            await checkCapability(db, context)
+            await checkFileAccess(db, context)
             if (!paths || !paths.length) {
                 throw new Error('No paths')
             }

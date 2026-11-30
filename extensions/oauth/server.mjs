@@ -22,32 +22,53 @@ Hook.on('schema', ({schemas}) => {
     schemas.push(schemaGen)
 })
 
-Hook.on('login', async ({req, db, metaObj, result}) => {
+Hook.on('login', async ({req, db, metaObj, result, context}) => {
 
-    if(metaObj.oauth && metaObj.forward){
-        const query = metaObj.forward.split('?')[1];
-        const params = new URLSearchParams(query)
-
-        const clientData = await db.collection('OAuthClient').findOne({ clientId: params.get('client_id') })
-
-        if(clientData){
-            let oidc
-            if(isOidcClient(clientData)){
-                // OpenID Connect: forward-Parameter erneut prüfen (der Login-Link kann manipuliert sein)
-                const forwardParams = Object.fromEntries(params)
-                if(checkClientParams(clientData, forwardParams) || checkOidcAuthorizeParams(forwardParams)){
-                    return
-                }
-                oidc = oidcCodeData(forwardParams)
-            }
-            result.redirectUrl = await issueCode(db, req, {clientData,
-                user: result.user,
-                scope: params.get('scope'),
-                state: params.get('state'),
-                redirect_uri: params.get('redirect_uri'),
-                oidc })
-        }
+    if (!metaObj.oauth) {
+        return
     }
+
+    // A login for an OAuth client doesn't set the auth cookies (auth.completeLogin) - the Lunuc
+    // session token must not reach the client either. Before, it was returned (and stored in the
+    // localStorage) whenever no code could be issued below, and the login page forwarded to
+    // /oauth/authorize again -> back to the login page (loop).
+    delete result.token
+
+    const fail = () => {
+        result.error = context?.lang === 'de'
+            ? 'Die Anmeldung für diese Anwendung ist fehlgeschlagen (ungültiger Client oder ungültige Parameter).'
+            : 'Login for this application failed (invalid client or invalid parameters).'
+    }
+
+    const query = metaObj.forward ? metaObj.forward.split('?')[1] : null
+    if (!query) {
+        return fail()
+    }
+    const params = new URLSearchParams(query)
+
+    const clientData = await db.collection('OAuthClient').findOne({clientId: params.get('client_id')})
+
+    if (!clientData) {
+        return fail()
+    }
+
+    let oidc
+    if (isOidcClient(clientData)) {
+        // OpenID Connect: forward-Parameter erneut prüfen (der Login-Link kann manipuliert sein)
+        const forwardParams = Object.fromEntries(params)
+        if (checkClientParams(clientData, forwardParams) || checkOidcAuthorizeParams(forwardParams)) {
+            return fail()
+        }
+        oidc = oidcCodeData(forwardParams)
+    }
+    result.redirectUrl = await issueCode(db, req, {
+        clientData,
+        user: result.user,
+        scope: params.get('scope'),
+        state: params.get('state'),
+        redirect_uri: params.get('redirect_uri'),
+        oidc
+    })
 })
 
 

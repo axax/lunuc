@@ -25,7 +25,6 @@ import {
     parseEntryMeta,
     groupSessions,
     loadStates,
-    findFieldChanges,
     summarizeChange,
     resolvedDataForState,
     relativeTime
@@ -166,7 +165,7 @@ function CmsRevisionDialog(props) {
     React.useEffect(() => {
         let cancelled = false
         setError(null)
-        const indices = fullIndex > 0 ? [fullIndex, fullIndex - 1] : [fullIndex]
+        const indices = [fullIndex, fullIndex - 1]
         loadStates(entries, indices, cmsPage).then(states => {
             if (!cancelled) {
                 setLoaded({fullIndex, state: states[0], prev: states[1] || null})
@@ -361,8 +360,6 @@ export default function CmsRevision(props) {
     const [page, setPage] = React.useState(1)
     const [dialogPosition, setDialogPosition] = React.useState(null)
     const [summaries, setSummaries] = React.useState({})
-    // per type filter: which saves really changed the field {field: {entryId: bool}}
-    const [fieldChanges, setFieldChanges] = React.useState({})
 
     const pageId = cmsPage && cmsPage._id
     const modifiedAt = cmsPage && cmsPage.modifiedAt
@@ -397,34 +394,17 @@ export default function CmsRevision(props) {
     const allowedFields = canMangeCmsTemplate ? REVISION_FIELDS : CONTENT_FIELDS
     const shownFields = typeFilter === 'all' ? allowedFields : [typeFilter]
 
-    // a type filter only shows saves that really changed that field (saves also contain unchanged fields)
-    React.useEffect(() => {
-        if (!entries || typeFilter === 'all') return
-        let cancelled = false
-        findFieldChanges(pageId, typeFilter, ENTRY_LIMIT).then(changes => {
-            if (!cancelled) setFieldChanges(c => ({...c, [typeFilter]: changes}))
-        }).catch(e => {
-            if (!cancelled) setError(e.message)
-        })
-        return () => {
-            cancelled = true
-        }
-    }, [entries, typeFilter])
-
-    const changes = typeFilter === 'all' ? null : fieldChanges[typeFilter]
-    const checkingChanges = typeFilter !== 'all' && !changes
-
     // entries of the selected type, with the position in the complete list (needed to rebuild the state)
+    // (an entry only contains fields that really changed)
     const filtered = React.useMemo(() => {
-        if (checkingChanges) return []
         return (entries || [])
             .map((entry, index) => ({
                 ...entry,
                 index,
-                fields: changes ? [typeFilter] : entry.fields.filter(f => allowedFields.indexOf(f) >= 0)
+                fields: entry.fields.filter(f => shownFields.indexOf(f) >= 0)
             }))
-            .filter(entry => changes ? changes[entry._id] === true : entry.fields.some(f => shownFields.indexOf(f) >= 0))
-    }, [entries, typeFilter, changes, canMangeCmsTemplate])
+            .filter(entry => entry.fields.length > 0)
+    }, [entries, typeFilter, canMangeCmsTemplate])
 
     const sessions = React.useMemo(() => groupSessions(filtered), [filtered])
     const pageCount = Math.ceil(sessions.length / historyLimit)
@@ -438,7 +418,7 @@ export default function CmsRevision(props) {
             key: typeFilter + ':' + filtered[s.first].index + '-' + filtered[s.last].index,
             from: filtered[s.first].index - 1,
             to: filtered[s.last].index
-        })).filter(p => p.from >= 0 && !summaries[p.key])
+        })).filter(p => !summaries[p.key])
         if (pairs.length === 0) return
         const indices = []
         pairs.forEach(p => [p.from, p.to].forEach(i => indices.indexOf(i) < 0 && indices.push(i)))
@@ -465,7 +445,7 @@ export default function CmsRevision(props) {
     let content
     if (error) {
         content = <p>{_t('CmsRevision.error', {message: error})}</p>
-    } else if (!entries || checkingChanges) {
+    } else if (!entries) {
         content = <p>{_t('CmsRevision.loading')}</p>
     } else if (sessions.length === 0) {
         content = <p>{_t('CmsRevision.noRevisionEntries')}</p>

@@ -4,6 +4,9 @@ import Util from 'api/util/index.mjs'
 import oAuthResolver from './gensrc/resolver.mjs'
 import {auth} from '../../api/auth.mjs'
 import {ObjectId} from "mongodb";
+import os from 'os'
+import {parseCookies} from '../../api/util/parseCookies.mjs'
+import {clientAddress, getHostFromHeaders} from '../../util/host.mjs'
 import {
     checkClientParams,
     checkOidcAuthorizeParams,
@@ -52,11 +55,67 @@ export async function oauthAuthorize(db, req, res) {
             })
             return res.redirect(redirectUrl)
         }
+
+        // SSO nicht möglich -> Grund in die Log-Collection (Diagnose z.B. für fehlende Cookies auf Mobilgeräten)
+        await logSsoMiss(db, req, {client_id, prompt})
     }
 
     // 8. Sonst: zum Login weiterleiten
     const forward = encodeURIComponent(req.originalUrl)
-    res.redirect(`/admin/login?forward=${forward}&domain=${domain||''}&oauth=true`)
+    res.redirect(`/admin/login?forward=${forward}&domain=${encodeURIComponent(domain || '')}&oauth=true`)
+}
+
+/*
+ Warum wurde bei einem OIDC-Client nicht per SSO angemeldet? Eintrag in der Log-Collection
+ (location 'oauth', type 'ssoLoginRequired'). Der Endpunkt ist öffentlich: höchstens
+ MAX_SSO_LOG_PER_MINUTE Einträge pro Minute, und keine Token-Werte, nur ob ein Cookie da war.
+ */
+const MAX_SSO_LOG_PER_MINUTE = 30
+let ssoLogWindowStart = 0, ssoLogCount = 0
+
+const logSsoMiss = async (db, req, {client_id, prompt}) => {
+    const now = Date.now()
+    if (now - ssoLogWindowStart > 60 * 1000) {
+        ssoLogWindowStart = now
+        ssoLogCount = 0
+    }
+    if (++ssoLogCount > MAX_SSO_LOG_PER_MINUTE) {
+        return
+    }
+    try {
+        const cookies = parseCookies(req)
+        const context = req.context || {}
+        const reason = prompt === 'login' ? 'prompt=login'
+            : !cookies.auth ? 'no auth cookie'
+                : context.loginRevoked ? 'login revoked'
+                    : !context.id ? 'auth cookie invalid or expired'
+                        : 'invalid user id'
+        const h = req.headers
+        await db.collection('Log').insertOne({
+            location: 'oauth',
+            type: 'ssoLoginRequired',
+            message: `SSO not possible for client ${client_id}: ${reason}`,
+            meta: {
+                reason,
+                client_id,
+                prompt,
+                hasAuthCookie: !!cookies.auth,
+                hasAuthRoleCookie: !!cookies.authRole,
+                hasSessionCookie: !!cookies.session,
+                host: getHostFromHeaders(h),
+                secFetchSite: h['sec-fetch-site'],
+                secFetchMode: h['sec-fetch-mode'],
+                secFetchUser: h['sec-fetch-user'],
+                referer: h.referer,
+                userAgent: h['user-agent'],
+                ip: clientAddress(req),
+                systemName: os.hostname()
+            },
+            modifiedAt: now
+        })
+    } catch (e) {
+        console.error('oauth: sso log entry failed', e.message)
+    }
 }
 
 export async function issueCode(db, req, {clientData, scope, state, redirect_uri, user, oidc }) {
