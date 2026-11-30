@@ -33,7 +33,7 @@ export const SEARCH_QUERY = 'query searchFiles($space:String!,$dir:String,$text:
 export const WRITE_MUTATION = 'mutation writeFile($space:String!,$path:String!,$content:String!,$expectedMtime:Float,$backup:Boolean,$force:Boolean){writeFile(space:$space,path:$path,content:$content,expectedMtime:$expectedMtime,backup:$backup,force:$force){path mtime size backup}}'
 export const OPERATION_MUTATION = 'mutation fileOperation($space:String!,$path:String!,$operation:String!,$newName:String){fileOperation(space:$space,path:$path,operation:$operation,newName:$newName){status path}}'
 export const DELETE_MUTATION = 'mutation deleteFiles($space:String!,$paths:[String]!){deleteFiles(space:$space,paths:$paths){status path}}'
-export const TOKEN_QUERY = 'query getTokenLink($filePath:String){getTokenLink(filePath:$filePath){token}}'
+export const TOKEN_QUERY = 'query fileTokenLink($space:String!,$path:String!){fileTokenLink(space:$space,path:$path){token}}'
 
 export const SYSTEMD_SPACE = '/etc/systemd/system'
 export const SERVICE_NAME_REGEX = /^[a-zA-Z0-9@._-]+\.service$/
@@ -105,12 +105,12 @@ export const updateUrl = (history, params) => {
     history.push(`${location.pathname}?${query}`)
 }
 
-// temporary link to a file (download, image preview)
-export const tokenUrl = (absPath, name) => client.query({query: TOKEN_QUERY, fetchPolicy: 'no-cache', variables: {filePath: absPath}})
-    .then(response => `${location.origin}/tokenlink/${response.data.getTokenLink.token}/-/${encodeURIComponent(name)}`)
+// temporary link to a file of a space (download, image preview); path like '/client/app.js'
+export const tokenUrl = (space, path, name) => client.query({query: TOKEN_QUERY, fetchPolicy: 'no-cache', variables: {space, path}})
+    .then(response => `${location.origin}/tokenlink/${response.data.fileTokenLink.token}/-/${encodeURIComponent(name)}`)
 
-export const download = (absPath, name) => {
-    tokenUrl(absPath, name).then(url => window.open(url, '_blank')).catch(() => {})
+export const download = (space, path, name) => {
+    tokenUrl(space, path, name).then(url => window.open(url, '_blank')).catch(() => {})
 }
 
 /*

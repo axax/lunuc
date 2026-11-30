@@ -36,6 +36,10 @@ export const filesSchemaRaw = `
         git: FileGitInfo
     }
 
+    type FileTokenLink {
+        token: String
+    }
+
     # all files of a space (quick open), paths relative to the space
     type FileIndex {
         paths: [String]
@@ -196,6 +200,7 @@ export const filesSchemaRaw = `
         gitDiffText(space: String!, paths: [String]!): String
         fileIndex(space: String!): FileIndex
         fileInfo(space: String!, path: String!, dirSize: Boolean): FileInfo
+        fileTokenLink(space: String!, path: String!): FileTokenLink
         fileSpaces: [FileSpace]
         listFiles(space: String!, dir: String): FileList
         readFile(space: String!, path: String!, backup: Boolean): FileContent

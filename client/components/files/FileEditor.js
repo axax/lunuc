@@ -228,8 +228,8 @@ const FileEditor = ({space, spaceRoot, explicitSave, filePath, editOnly, onClose
     const showImage = !!(info && image && (info.binary || info.tooLarge || preview))
     useEffect(() => {
         if (!showImage || imageUrl) return
-        tokenUrl(spaceRoot + filePath, name).then(setImageUrl).catch(() => {})
-    }, [showImage, imageUrl, spaceRoot, filePath, name])
+        tokenUrl(space, filePath, name).then(setImageUrl).catch(() => {})
+    }, [showImage, imageUrl, space, filePath, name])
 
     // explicit save: warn before leaving the page with unsaved changes
     useEffect(() => {
@@ -325,7 +325,7 @@ const FileEditor = ({space, spaceRoot, explicitSave, filePath, editOnly, onClose
         body = <div data-message>
             <Typography gutterBottom>{tr(info.binary ? 'binaryFile' : 'largeFile', {size: formatBytes(info.size)})}</Typography>
             <SimpleButton variant="contained" startIcon={DownloadIcon}
-                          onClick={() => download(absPath, name)}>{tr('download')}</SimpleButton>
+                          onClick={() => download(space, filePath, name)}>{tr('download')}</SimpleButton>
         </div>
     } else if (showDiff) {
         if (!base) {
@@ -407,7 +407,7 @@ const FileEditor = ({space, spaceRoot, explicitSave, filePath, editOnly, onClose
                     }}><RefreshIcon/></IconButton>
                 </Tooltip>
                 <Tooltip title={tr('download')}>
-                    <IconButton size="small" aria-label={tr('download')} onClick={() => download(absPath, name)}><DownloadIcon/></IconButton>
+                    <IconButton size="small" aria-label={tr('download')} onClick={() => download(space, filePath, name)}><DownloadIcon/></IconButton>
                 </Tooltip>
             </div>
         </StyledEditorHeader>

@@ -542,7 +542,7 @@ const FilesContainer = (props) => {
         isDir(menu.entry) && {name: tr('createFileHere'), icon: 'add', onClick: () => setDialog({key: 'name', operation: 'touch', parent: menu.entry.path, value: ''})},
         isDir(menu.entry) && {name: tr('createFolderHere'), icon: 'folder', onClick: () => setDialog({key: 'name', operation: 'mkdir', parent: menu.entry.path, value: ''})},
         isDir(menu.entry) && {name: tr('openAsRoot'), icon: 'tree', onClick: () => navigate(space, menu.entry.path, file)},
-        !isDir(menu.entry) && {name: tr('download'), icon: 'download', onClick: () => download(spaceRoot + menu.entry.path, menu.entry.name)},
+        !isDir(menu.entry) && {name: tr('download'), icon: 'download', onClick: () => download(space, menu.entry.path, menu.entry.name)},
         {name: tr(checked.has(menu.entry.path) ? 'deselect' : 'select'), icon: 'done', onClick: () => checkEntry(menu.entry)},
         checked.has(menu.entry.path) && checked.size > 1 ?
             {name: tr('deleteSelected', {count: checkedEntries.length}), icon: 'delete', danger: true, divider: true, onClick: () => setDialog({key: 'delete', entries: checkedEntries})} :

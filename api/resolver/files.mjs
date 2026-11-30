@@ -5,6 +5,8 @@ import {promises as fs, constants as fsConstants} from 'fs'
 import path from 'path'
 import {spawn} from 'child_process'
 import {git, runGit, COMMIT_FORMAT, parseCommits} from '../util/git.mjs'
+import jwt from 'jsonwebtoken'
+import {SECRET_KEY} from '../constants/index.mjs'
 
 /*
  * File browser of the admin (/admin/files, client/containers/FilesContainer.js).
@@ -506,6 +508,16 @@ export const filesResolver = (db) => ({
             const {base} = resolvePath(space, '')
             const spaceInfo = (await getSpaces()).find(s => s.root === base)
             return indexFiles(base, !!(spaceInfo && spaceInfo.git))
+        },
+        // link to download / show a file of a space without login (5 hours), see server/util/tokenLink.mjs
+        fileTokenLink: async ({space, path: rel}, {context}) => {
+            await checkFileAccess(db, context)
+            const {abs} = resolvePath(space, rel)
+            const stat = await fs.stat(abs)
+            if (!stat.isFile()) {
+                throw new Error('Not a file')
+            }
+            return {token: jwt.sign({absPath: abs}, SECRET_KEY, {expiresIn: '5h'})}
         },
         fileInfo: async ({space, path: rel, dirSize}, {context}) => {
             await checkFileAccess(db, context)

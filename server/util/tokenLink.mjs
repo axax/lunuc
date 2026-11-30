@@ -21,7 +21,9 @@ export const verifyTokenAndResponse = (req, res, token, parsedUrl) => {
             if (decoded.mediaIds) {
                 zipAndSendMedias(res, decoded, req)
             } else if (!await sendFileFromDir(req, res, {
-                filename: path.join(ROOT_DIR, decoded.filePath),
+                // absPath: absolute path checked when the token was signed (fileTokenLink, api/resolver/files.mjs),
+                // filePath: relative to the application root (getTokenLink, e.g. backups)
+                filename: decoded.absPath || path.join(ROOT_DIR, decoded.filePath),
                 neverCompress: true, headers: {}, parsedUrl
             })) {
                 sendError(res, 404)
