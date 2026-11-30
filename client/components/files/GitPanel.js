@@ -24,7 +24,7 @@ import styled from '@emotion/styled'
 import {client} from '../../middleware/graphql'
 import {
     GIT_COMMIT_MUTATION, GIT_PUSH_MUTATION, GIT_PULL_MUTATION, GIT_DISCARD_MUTATION, GIT_RESTORE_MUTATION, MAX_DELETE_NAMES,
-    GIT_LOG_QUERY, GIT_BRANCHES_QUERY, GIT_CHECKOUT_MUTATION, GIT_DIFF_TEXT_QUERY,
+    GIT_LOG_QUERY, GIT_BRANCHES_QUERY, GIT_CHECKOUT_MUTATION, GIT_DIFF_TEXT_QUERY, GIT_IGNORE_MUTATION,
     tr, notify, showError, errorMessage, gitCode, splitPath
 } from './util'
 import {StyledRows, StyledEmpty, StyledDeleteList, gitMarkStyles} from './styles'
@@ -208,7 +208,8 @@ const formatTime = (time) => Util.formatDate(new Date(time), {year: undefined, s
 /*
  * onFilesChanged: files of the working tree changed (discard, branch switch, pull) -> the open editors reload
  */
-const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, onDiscarded, onFilesChanged}) => {
+// onInfo(path) / onReveal(path): context menu of a file (info dialog, show in the tree), path relative to the repository
+const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, onDiscarded, onFilesChanged, onInfo, onReveal}) => {
     const [excluded, setExcluded] = useState(() => new Set())
     const [message, setMessage] = useState(() => readMessage(space))
     const [busy, setBusy] = useState(null)
@@ -219,6 +220,8 @@ const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, o
     // amend: the commit replaces the last one
     const [amend, setAmend] = useState(false)
     const [branchMenu, setBranchMenu] = useState(null)
+    // context menu of a changed file {file, position}
+    const [fileMenu, setFileMenu] = useState(null)
     const [newBranch, setNewBranch] = useState(null)
     // changes after a commit / pull / branch switch: the history loads again
     const [revision, setRevision] = useState(0)
@@ -313,6 +316,29 @@ const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, o
             .then(text => changeMessage(text))
             .catch(e => showError(tr('git.aiError', {message: errorMessage(e)})))
             .finally(() => setBusy(null))
+    }
+
+    // adds the file or its folder to the .gitignore (untracked files only disappear from the list then)
+    const ignore = (pattern) => {
+        run('ignore', client.mutate({mutation: GIT_IGNORE_MUTATION, silent: true, variables: {space, pattern}})).then(response => {
+            const result = response.data.gitIgnore
+            notify(tr(result.status === 'exists' ? 'git.ignoreExists' : 'git.ignoreDone', {pattern}))
+        }).catch(e => showError(errorMessage(e)))
+    }
+
+    const fileMenuItems = (file) => {
+        const code = gitCode(file)
+        const {dir, name} = splitPath('/' + file.path)
+        const extension = name.lastIndexOf('.') > 0 ? '*' + name.substring(name.lastIndexOf('.')) : null
+        return [
+            {name: tr('info.title'), icon: 'view', onClick: () => onInfo && onInfo(file.path)},
+            code !== 'D' && {name: tr('git.showDiff'), icon: 'source', onClick: () => onOpenFile(file)},
+            code !== 'D' && {name: tr('revealInTree'), icon: 'tree', onClick: () => onReveal && onReveal(file.path)},
+            code === 'U' && {name: tr('git.ignoreFile'), icon: 'visibilityOff', divider: true, onClick: () => ignore('/' + file.path)},
+            code === 'U' && dir && {name: tr('git.ignoreFolder', {folder: dir.substring(1) + '/'}), icon: 'visibilityOff', onClick: () => ignore(dir + '/')},
+            code === 'U' && extension && {name: tr('git.ignoreExtension', {pattern: extension}), icon: 'visibilityOff', onClick: () => ignore(extension)},
+            {name: tr('git.discard'), icon: 'replay', danger: true, divider: true, onClick: () => setDiscard([file])}
+        ]
     }
 
     const openBranchMenu = (e) => {
@@ -437,7 +463,11 @@ const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, o
                                    data-selected={currentFile === '/' + file.path}
                                    data-deleted={deleted}
                                    title={file.origPath ? file.origPath + ' → ' + file.path : file.path}
-                                   onClick={() => !deleted && onOpenFile(file)}>
+                                   onClick={() => !deleted && onOpenFile(file)}
+                                   onContextMenu={(e) => {
+                                       e.preventDefault()
+                                       setFileMenu({file, position: {left: e.clientX + 2, top: e.clientY - 6}})
+                                   }}>
                     <Checkbox size="small" checked={!excluded.has(file.path)}
                               onClick={(e) => e.stopPropagation()}
                               onChange={() => toggle(file)}
@@ -508,6 +538,9 @@ const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, o
                 </SimpleButton>}
             </div>
         </StyledCommit>
+
+        {fileMenu && <SimpleMenu open={fileMenu.position} anchorReference="anchorPosition" anchorPosition={fileMenu.position}
+                                 onClose={() => setFileMenu(null)} noButton items={fileMenuItems(fileMenu.file)}/>}
 
         {branchMenu && <SimpleMenu open={branchMenu.position} anchorReference="anchorPosition" anchorPosition={branchMenu.position}
                                    onClose={() => setBranchMenu(null)} noButton

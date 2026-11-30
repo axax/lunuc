@@ -364,6 +364,22 @@ export const gitResolver = (db) => ({
             const output = await git(root, create ? ['checkout', '-b', branch] : ['checkout', branch, '--'])
             return {status: 'ok', output}
         },
+        // adds a line to the .gitignore of the repository (e.g. a file or "folder/"), if it is not there yet
+        gitIgnore: async ({space, pattern}, {context}) => {
+            await checkFileAccess(db, context)
+            const root = await gitRoot(space)
+            pattern = (pattern || '').trim()
+            if (!pattern || /[\r\n]/.test(pattern) || pattern.length > 500) {
+                throw new Error('Invalid pattern')
+            }
+            const file = path.join(root, '.gitignore')
+            const current = await fs.readFile(file, 'utf8').catch(() => '')
+            if (current.split(/\r?\n/).some(line => line.trim() === pattern)) {
+                return {status: 'exists', output: pattern}
+            }
+            await fs.appendFile(file, (current && !current.endsWith('\n') ? '\n' : '') + pattern + '\n')
+            return {status: 'ok', output: pattern}
+        },
         gitPush: async ({space}, {context}) => {
             await checkFileAccess(db, context)
             const root = await gitRoot(space)

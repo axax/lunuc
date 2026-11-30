@@ -4,7 +4,7 @@ import {CAPABILITY_RUN_COMMAND} from '../../util/capabilities.mjs'
 import {promises as fs, constants as fsConstants} from 'fs'
 import path from 'path'
 import {spawn} from 'child_process'
-import {git} from '../util/git.mjs'
+import {git, runGit, COMMIT_FORMAT, parseCommits} from '../util/git.mjs'
 
 /*
  * File browser of the admin (/admin/files, client/containers/FilesContainer.js).
@@ -269,6 +269,111 @@ const searchFiles = (base, absDir, text, isGitRepo) => new Promise((resolve, rej
     child.on('close', finish)
 })
 
+// rwxr-xr-x (with s/t bits) like ls -l
+const permissionString = (mode, type) => {
+    const chars = 'rwxrwxrwx'.split('').map((c, i) => (mode & (1 << (8 - i))) ? c : '-')
+    if (mode & 0o4000) chars[2] = chars[2] === 'x' ? 's' : 'S'
+    if (mode & 0o2000) chars[5] = chars[5] === 'x' ? 's' : 'S'
+    if (mode & 0o1000) chars[8] = chars[8] === 'x' ? 't' : 'T'
+    return ({dir: 'd', link: 'l', file: '-'}[type] || '?') + chars.join('')
+}
+
+const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'tif', 'tiff', 'svg']
+const MAX_IMAGE_INFO_SIZE = 100 * 1024 * 1024
+
+let mimeLookup
+const lookupMime = async (name) => {
+    if (mimeLookup === undefined) {
+        // mime-types comes with express; without it there is no mime type in the info
+        mimeLookup = await import('mime-types').then(m => (m.default || m).lookup, () => null)
+    }
+    return mimeLookup ? (mimeLookup(name) || null) : null
+}
+
+// git details of a file of a repository (errors -> fields stay empty)
+const gitFileInfo = async (root, rel) => {
+    const info = {}
+    const file = rel.split(path.sep).join('/')
+    const [tracked, ignored, status] = await Promise.all([
+        git(root, ['ls-files', '--error-unmatch', '--', file]).then(() => true, () => false),
+        git(root, ['check-ignore', '-q', '--', file]).then(() => true, () => false),
+        runGit(root, ['status', '--porcelain=v1', '-z', '--', file]).then(b => b.toString('utf8').substring(0, 2), () => '')
+    ])
+    Object.assign(info, {tracked, ignored, status: status.trim() ? status : null})
+    if (tracked) {
+        const [log, count] = await Promise.all([
+            git(root, ['log', '-1', `--pretty=format:${COMMIT_FORMAT}`, '--', file], {timeout: 10000}).catch(() => ''),
+            git(root, ['rev-list', '--count', 'HEAD', '--', file], {timeout: 10000}).catch(() => '')
+        ])
+        info.lastCommit = parseCommits(log)[0] || null
+        info.commits = parseInt(count) || 0
+    }
+    return info
+}
+
+// size of a folder with du (in bytes), null if not possible within the time limit
+const folderSize = (abs) => new Promise(resolve => {
+    const du = spawn('du', ['-sk', '--', abs])
+    let out = ''
+    const timer = setTimeout(() => du.kill(), 20000)
+    du.stdout.on('data', chunk => out += chunk)
+    du.on('error', () => resolve(null))
+    du.on('close', () => {
+        clearTimeout(timer)
+        const kb = parseInt(out)
+        resolve(isNaN(kb) ? null : kb * 1024)
+    })
+})
+
+const fileInfo = async (base, rel, abs, isGitRepo, withDirSize) => {
+    const lstat = await fs.lstat(abs)
+    const type = entryType(lstat)
+    const info = {
+        path: rel, absPath: abs, name: path.basename(abs), type,
+        size: lstat.size, mode: modeString(lstat.mode), permissions: permissionString(lstat.mode, type),
+        owner: await ownerString(lstat),
+        created: lstat.birthtimeMs || null, modified: lstat.mtimeMs, accessed: lstat.atimeMs, changed: lstat.ctimeMs
+    }
+    let stat = lstat
+    if (type === 'link') {
+        info.target = await fs.readlink(abs)
+        stat = await fs.stat(abs).catch(() => null)
+        info.targetType = stat ? entryType(stat) : 'broken'
+        if (stat) info.size = stat.size
+    }
+    if (stat && stat.isDirectory()) {
+        info.entries = (await fs.readdir(abs).catch(() => [])).length
+        if (withDirSize) info.dirSize = await folderSize(abs)
+    } else if (stat && stat.isFile()) {
+        info.mime = await lookupMime(info.name)
+        if (stat.size <= MAX_EDIT_SIZE) {
+            const buffer = await fs.readFile(abs)
+            if (!isBinary(buffer)) {
+                const text = buffer.toString('utf8')
+                info.encoding = text.indexOf('\uFFFD') >= 0 ? 'binary / not UTF-8' : (buffer[0] === 0xEF && buffer[1] === 0xBB ? 'UTF-8 (BOM)' : 'UTF-8')
+                info.lines = text ? text.split('\n').length - (text.endsWith('\n') ? 1 : 0) : 0
+                const crlf = text.indexOf('\r\n') >= 0, lf = /[^\r]\n/.test(text) || text[0] === '\n'
+                info.lineEnding = crlf && lf ? 'mixed' : crlf ? 'CRLF' : lf ? 'LF' : null
+            }
+        }
+        const ext = path.extname(info.name).substring(1).toLowerCase()
+        if (IMAGE_EXTENSIONS.indexOf(ext) >= 0 && stat.size <= MAX_IMAGE_INFO_SIZE) {
+            try {
+                const sharp = (await import('sharp')).default
+                const meta = await sharp(abs).metadata()
+                info.width = meta.width
+                info.height = meta.height
+            } catch (e) {
+                // no image or format not supported
+            }
+        }
+    }
+    if (isGitRepo && path.relative(base, abs)) {
+        info.git = await gitFileInfo(base, path.relative(base, abs)).catch(() => null)
+    }
+    return info
+}
+
 /*
  * all files of a space for the quick open (paths relative to the space).
  * git repositories: git ls-files (tracked + untracked, not ignored), otherwise a walk without SEARCH_EXCLUDE_DIRS
@@ -401,6 +506,12 @@ export const filesResolver = (db) => ({
             const {base} = resolvePath(space, '')
             const spaceInfo = (await getSpaces()).find(s => s.root === base)
             return indexFiles(base, !!(spaceInfo && spaceInfo.git))
+        },
+        fileInfo: async ({space, path: rel, dirSize}, {context}) => {
+            await checkFileAccess(db, context)
+            const {abs, base} = resolvePath(space, rel)
+            const spaceInfo = (await getSpaces()).find(s => s.root === base)
+            return fileInfo(base, rel, abs, !!(spaceInfo && spaceInfo.git), !!dirSize)
         },
         searchFiles: async ({space, dir, text}, {context}) => {
             await checkFileAccess(db, context)

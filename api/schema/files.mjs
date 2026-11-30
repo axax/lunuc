@@ -1,6 +1,41 @@
 // file browser of the admin (/admin/files, client/containers/FilesContainer.js), impl. api/resolver/files.mjs and api/resolver/git.mjs
 export const filesSchemaRaw = `
 
+    # details of a file / folder (context menu "Info"), git: only in spaces that are a repository
+    type FileGitInfo {
+        tracked: Boolean
+        ignored: Boolean
+        status: String
+        commits: Int
+        lastCommit: SystemUpdateCommit
+    }
+
+    type FileInfo {
+        path: String!
+        absPath: String
+        name: String
+        type: String
+        size: Float
+        mode: String
+        permissions: String
+        owner: String
+        created: Float
+        modified: Float
+        accessed: Float
+        changed: Float
+        target: String
+        targetType: String
+        entries: Int
+        dirSize: Float
+        mime: String
+        lines: Int
+        lineEnding: String
+        encoding: String
+        width: Int
+        height: Int
+        git: FileGitInfo
+    }
+
     # all files of a space (quick open), paths relative to the space
     type FileIndex {
         paths: [String]
@@ -160,6 +195,7 @@ export const filesSchemaRaw = `
         gitBranches(space: String!): [GitBranch]
         gitDiffText(space: String!, paths: [String]!): String
         fileIndex(space: String!): FileIndex
+        fileInfo(space: String!, path: String!, dirSize: Boolean): FileInfo
         fileSpaces: [FileSpace]
         listFiles(space: String!, dir: String): FileList
         readFile(space: String!, path: String!, backup: Boolean): FileContent
@@ -171,6 +207,7 @@ export const filesSchemaRaw = `
         gitCheckout(space: String!, branch: String!, create: Boolean): GitResult
         gitDiscard(space: String!, paths: [String]!): GitDiscardResult
         gitRestoreBackup(space: String!, files: [GitBackupFileInput]!): GitRestoreResult
+        gitIgnore(space: String!, pattern: String!): GitResult
         gitPush(space: String!): GitResult
         gitPull(space: String!): GitResult
         writeFile(space: String!, path: String!, content: String!, expectedMtime: Float, backup: Boolean, force: Boolean): FileWriteResult

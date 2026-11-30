@@ -101,3 +101,5 @@ server/RootCA.*
 server/fallback-selfsigned.*
 server/*.key
 server/localhost*.pem
+server/cache
+

@@ -42,6 +42,7 @@ import EditorTabs from '../components/files/EditorTabs'
 import RecentPanel from '../components/files/RecentPanel'
 import QuickOpen from '../components/files/QuickOpen'
 import ShortcutsDialog from '../components/files/ShortcutsDialog'
+import FileInfoDialog from '../components/files/FileInfoDialog'
 import KeyboardIcon from '@mui/icons-material/Keyboard'
 
 /*
@@ -111,6 +112,8 @@ const FilesContainer = (props) => {
     const [quickOpen, setQuickOpen] = useState(false)
     const [showShortcuts, setShowShortcuts] = useState(false)
     const [tabMenu, setTabMenu] = useState(null)
+    // file / folder of the info dialog {space, path}
+    const [infoTarget, setInfoTarget] = useState(null)
     // row of the tree to scroll to once it is rendered (reveal in tree)
     const [scrollTarget, setScrollTarget] = useState(null)
     const rowsRef = useRef(null)
@@ -394,7 +397,8 @@ const FilesContainer = (props) => {
     const tabMenuItems = (tab) => {
         const index = tabs.findIndex(t => tabKey(t) === tabKey(tab))
         return [
-            {name: tr('closeTab'), icon: 'delete', onClick: () => closeTab(tab)},
+            {name: tr('info.title'), icon: 'view', onClick: () => setInfoTarget({space: tab.space, path: tab.path})},
+            {name: tr('closeTab'), icon: 'delete', divider: true, onClick: () => closeTab(tab)},
             {name: tr('closeOtherTabs'), onClick: () => closeTabs(tabs.filter(t => tabKey(t) !== tabKey(tab)))},
             {name: tr('closeTabsRight'), onClick: () => closeTabs(tabs.slice(index + 1))},
             {name: tr('closeAllTabs'), onClick: () => closeTabs(tabs)},
@@ -528,6 +532,7 @@ const FilesContainer = (props) => {
     const onSort = (key) => setSort(s => ({key, desc: s.key === key ? !s.desc : key !== 'name'}))
 
     const menuItems = menu ? [
+        {name: tr('info.title'), icon: 'view', onClick: () => setInfoTarget({space, path: menu.entry.path})},
         {name: tr('renameFile'), icon: 'edit', onClick: () => setDialog({key: 'name', operation: 'rename', entry: menu.entry, value: menu.entry.name})},
         {name: tr('copyFile'), icon: 'contentCopy', onClick: () => {
             const n = menu.entry.name
@@ -774,7 +779,9 @@ const FilesContainer = (props) => {
                     {isGit && <Tab value="git" label={gitStatus && gitStatus.files.length ? tr('git.tabChangesCount', {count: gitStatus.files.length}) : tr('git.tabChanges')}/>}
                 </StyledTabs>
                 {showGitPanel ? <GitPanel space={space} status={gitStatus} loading={gitLoading} currentFile={file}
-                                          onRefresh={loadGitStatus} onOpenFile={openGitFile} onDiscarded={onDiscarded} onFilesChanged={onFilesChanged}/> :
+                                          onRefresh={loadGitStatus} onOpenFile={openGitFile} onDiscarded={onDiscarded} onFilesChanged={onFilesChanged}
+                                          onInfo={(p) => setInfoTarget({space, path: '/' + p})}
+                                          onReveal={(p) => revealFile(space, '/' + p)}/> :
                     listView === 'recent' ? recentPanel : <>
                 <StyledToolbar>
                     <Breadcrumb spaceName={spaceName} dir={dir} onNavigate={(d) => navigate(space, d, null)}/>
@@ -884,6 +891,7 @@ const FilesContainer = (props) => {
                                      navigate(space, dir, p)
                                  }}/>}
         {showShortcuts && <ShortcutsDialog onClose={() => setShowShortcuts(false)}/>}
+        {infoTarget && <FileInfoDialog space={infoTarget.space} path={infoTarget.path} onClose={() => setInfoTarget(null)}/>}
 
         {menu && <SimpleMenu open={menu.position} anchorReference="anchorPosition" anchorPosition={menu.position}
                              onClose={() => setMenu(null)} noButton items={menuItems}/>}
