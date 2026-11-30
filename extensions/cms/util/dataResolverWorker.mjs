@@ -72,7 +72,7 @@ const runSegments = async ({segments, scope, context, editmode, dynamic, startTi
         const debugLog = []
         const startTimeSegment = Date.now()
 
-        const segment = core.templateSegment(segments[i], {scope, resolvedData, context, editmode, dynamic})
+        const segment = core.templateSegment(segments[i], {scope, resolvedData, context, editmode, dynamic, index: i})
 
         if (segment.if === false || segment.if === 'false') {
             if (mark) timings.push(mark)

@@ -14,15 +14,28 @@ export const gitMarkStyles = (theme) => ({
     '& [data-git="R"]': {color: theme.palette.info.main}
 })
 
-// spaces (chips, scroll horizontally if there are many) and the buttons on the right (outside of the scroll area)
-export const StyledSpaces = styled('div')(() => ({
+// toolbar above the panels (like IntelliJ): project switcher, branch, buttons on the right
+export const StyledSpaces = styled('div')(({theme}) => ({
     display: 'flex',
     alignItems: 'center',
-    gap: '0.5rem',
-    marginBottom: '1rem',
-    '& > [data-chips]': {display: 'flex', gap: '0.5rem', overflowX: 'auto', flex: 1, minWidth: 0, scrollbarWidth: 'thin'},
-    // the theme gives chips a margin (themeBuilder.js) -> aligned by the gap only
-    '& .MuiChip-root': {margin: 0}
+    gap: '0.25rem',
+    marginBottom: '0.75rem',
+    minHeight: '2.25rem',
+    '& > [data-spacer]': {flex: 1},
+    '& [data-project], & [data-branch]': {
+        display: 'inline-flex', alignItems: 'center', gap: '0.5rem', minWidth: 0, maxWidth: '20rem',
+        border: 0, background: 'none', color: theme.palette.text.primary, font: 'inherit', fontSize: '0.875rem',
+        fontWeight: 600, cursor: 'pointer', padding: '0.25rem 0.25rem 0.25rem 0.5rem', borderRadius: '6px'
+    },
+    '& [data-project]:hover, & [data-branch]:hover': {background: theme.palette.action.hover},
+    '& [data-project] > span:not([data-project-icon]), & [data-branch] > span': {overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'},
+    '& [data-project] > svg, & [data-branch] > svg': {fontSize: '1.125rem', color: theme.palette.text.secondary, flexShrink: 0},
+    '& [data-branch]': {fontWeight: 500},
+    '& [data-branch] > svg:first-of-type': {fontSize: '1rem'},
+    '& [data-project-icon]': {
+        display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '5px', color: '#fff',
+        fontWeight: 700, flexShrink: 0
+    }
 }))
 
 export const StyledLayout = styled('div')(({theme}) => ({
@@ -31,6 +44,8 @@ export const StyledLayout = styled('div')(({theme}) => ({
     gridTemplateColumns: 'var(--files-list-width, 22rem) 0.75rem minmax(0, 1fr)',
     height: 'calc(100vh - 15rem)',
     minHeight: '32rem',
+    // only the spaces above it (blank layout, e.g. in a LunucOS window)
+    '&[data-fill="true"]': {height: 'calc(100vh - 4.5rem)', minHeight: '20rem'},
     '& .MuiChip-root': {margin: 0},
     [theme.breakpoints.down('md')]: {
         gridTemplateColumns: 'minmax(0, 1fr)',
@@ -39,6 +54,7 @@ export const StyledLayout = styled('div')(({theme}) => ({
         '& > [data-resizer]': {display: 'none'},
         '&[data-has-file="true"] > [data-panel="list"]': {display: 'none'},
         '&[data-has-file="false"] > [data-panel="editor"]': {display: 'none'},
+        '& [data-terminal], & [data-terminal-resizer]': {display: 'none'},
         '& > [data-panel]': {height: 'calc(100vh - 13rem)'}
     }
 }))
@@ -274,6 +290,30 @@ export const StyledResizer = styled('div')(({theme}) => ({
     '& > div:hover::after, & > div.dragging::after': {backgroundColor: theme.palette.primary.main}
 }))
 export {ResizeHandle}
+
+// right column: editor panel and (optional) terminal below it, height of the terminal: css variable
+export const StyledEditorColumn = styled('div')(() => ({
+    display: 'flex',
+    flexDirection: 'column',
+    minHeight: 0,
+    minWidth: 0,
+    '& > [data-editor]': {flex: 1, minHeight: 0},
+    '& > [data-terminal]': {height: 'var(--files-terminal-height, 280px)', flexShrink: 0}
+}))
+
+// horizontal drag handle between editor and terminal
+export const StyledTerminalResizer = styled('div')(({theme}) => ({
+    position: 'relative',
+    height: '0.75rem',
+    flexShrink: 0,
+    cursor: 'ns-resize',
+    touchAction: 'none',
+    '&::after': {
+        content: '""', position: 'absolute', left: 0, right: 0, top: 'calc(50% - 1px)', height: 2, borderRadius: 1,
+        transition: 'background-color .15s ease'
+    },
+    '&:hover::after, &.dragging::after': {backgroundColor: theme.palette.primary.main}
+}))
 
 // one editor of a tab inside the editor panel (inactive tabs stay mounted, hidden)
 export const StyledPane = styled('div')(() => ({

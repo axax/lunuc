@@ -47,7 +47,10 @@ class Routes extends React.Component {
         {private: true, path: ADMIN_BASE_URL + '/system', component: SystemContainer, layout: BaseLayout},
         // the backups are a tab of the system page now (/system/backup), the old url still works
         {private: true, path: ADMIN_BASE_URL + '/backup', component: SystemContainer, layout: BaseLayout},
-        {private: true, path: ADMIN_BASE_URL + '/files', component: FilesContainer, layout: BaseLayout}
+        {private: true, path: ADMIN_BASE_URL + '/files', component: FilesContainer, layout: BaseLayout},
+        // without the admin layout, filling the window (e.g. app "IDE" of LunucOS in an iframe)
+        {private: true, path: ADMIN_BASE_URL + '/filesblank', layout: BlankLayout, layoutProps: {style: {margin: '0.75rem'}},
+            render: ({match, location, history}) => <FilesContainer match={match} location={location} history={history} embedded fill/>}
     ]
 
     constructor(props) {

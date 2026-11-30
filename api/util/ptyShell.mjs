@@ -148,7 +148,19 @@ ${LU_FUNCTIONS}`)
     return rcDir
 }
 
-const spawnShell = ({cols, rows, backend}) => {
+// cwd: start directory of a new shell (e.g. the project of the file browser), home if missing / invalid
+const startDir = (cwd) => {
+    if (cwd && path.isAbsolute(cwd)) {
+        try {
+            if (fs.statSync(cwd).isDirectory()) return cwd
+        } catch (e) {
+            // not there -> home
+        }
+    }
+    return os.homedir()
+}
+
+const spawnShell = ({cols, rows, backend, cwd}) => {
     const shell = getShell()
     const env = {
         ...process.env, SHELL: shell.path, TERM: 'xterm-256color', COLORTERM: 'truecolor'
@@ -165,7 +177,7 @@ const spawnShell = ({cols, rows, backend}) => {
     if (env.PATH) env.PATH = env.PATH.split(':').filter(p => !/node_modules[\\/]\.bin|node-gyp-bin/.test(p)).join(':')
     // services often run without locale: readline would treat umlauts as meta keys
     if (!env.LANG && !env.LC_ALL && !env.LC_CTYPE) env.LANG = IS_MAC ? 'en_US.UTF-8' : 'C.UTF-8'
-    const options = {detached: true, env, cwd: os.homedir()}
+    const options = {detached: true, env, cwd: startDir(cwd)}
     const rc = getRcDir()
 
     if (backend === 'pipe') {
@@ -227,7 +239,7 @@ export const killPtySession = id => {
  * starts a shell or reattaches to a running one
  * publish(subscribeRunPayload) sends to the owner, luHandler(command) returns the answer of `lu`
  */
-export const startPtySession = ({id, owner, cols, rows, publish, luHandler}) => {
+export const startPtySession = ({id, owner, cols, rows, cwd, publish, luHandler}) => {
     publish = publish || (() => {})
     cols = clampSize(cols, 80, 1000)
     rows = clampSize(rows, 24, 500)
@@ -252,7 +264,7 @@ export const startPtySession = ({id, owner, cols, rows, publish, luHandler}) => 
         carry: '',
         decoder: new StringDecoder('utf8')
     }
-    session.proc = spawnShell({cols, rows, backend})
+    session.proc = spawnShell({cols, rows, backend, cwd})
     sessions[id] = session
 
     const onData = data => handleOutput(session, session.decoder.write(data))

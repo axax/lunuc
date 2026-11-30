@@ -485,17 +485,19 @@ export const fixAndParseJSON = (jsonString) => {
     }
 
     // fast path, no allocation beyond the result itself
+    let parseError
     try {
         return {json: JSON.parse(jsonString), errors: [], success: true}
     } catch (e) {
-        console.error('fixAndParseJSON', e)
-        // fall through to the lenient parser
+        // fall through to the lenient parser. Not logged here: the caller knows the context
+        // (which page / segment) and decides whether it is worth a log line
+        parseError = e.message
     }
 
     try {
         const parser = new LenientParser(jsonString)
         const json = parser.parse()
-        return {json, errors: parser.errors, success: true, fixed: parser.repaired}
+        return {json, errors: parser.errors, success: true, fixed: parser.repaired, parseError}
     } catch (e) {
         return {
             errors: [`Still invalid: ${e instanceof Error ? e.message : 'Unknown error'}`],

@@ -316,7 +316,10 @@ class JsonDom extends React.Component {
                                         poster={location.origin + imageData.posterSrc}/>
                 } else {
                     const Tag = tagName || 'img'
-                    media = <Tag {...imageData} data-smartimage={true} {...props}/>
+                    // decoding async: the image is decoded off the main thread. Before props, so a
+                    // single image can still set decoding="auto" / "sync" (e.g. when src is swapped)
+                    media = <Tag {...imageData} decoding={Tag === 'img' ? 'async' : undefined}
+                                 data-smartimage={true} {...props}/>
                 }
             }
 

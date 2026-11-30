@@ -13,6 +13,21 @@ const config = getDynamicConfig()
 const ROOT_DIR = path.resolve()
 const ABS_UPLOAD_DIR = path.join(ROOT_DIR, config.UPLOAD_DIR)
 
+/*
+ * files of the file browser can be anything (html of a cache, svg, ...): they must never run as a page on this
+ * origin (the admin's login is in the localStorage). Download unless the token allows inline (images),
+ * sandbox without scripts, no mime sniffing, not cached.
+ */
+const fileBrowserHeaders = (decoded) => {
+    const name = path.basename(decoded.absPath)
+    return {
+        'Content-Disposition': `${decoded.inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(name)}`,
+        'Content-Security-Policy': "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'",
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'private, no-store'
+    }
+}
+
 export const verifyTokenAndResponse = (req, res, token, parsedUrl) => {
 
     jwt.verify(token, SECRET_KEY, async (err, decoded) => {
@@ -24,7 +39,7 @@ export const verifyTokenAndResponse = (req, res, token, parsedUrl) => {
                 // absPath: absolute path checked when the token was signed (fileTokenLink, api/resolver/files.mjs),
                 // filePath: relative to the application root (getTokenLink, e.g. backups)
                 filename: decoded.absPath || path.join(ROOT_DIR, decoded.filePath),
-                neverCompress: true, headers: {}, parsedUrl
+                neverCompress: true, headers: decoded.absPath ? fileBrowserHeaders(decoded) : {}, parsedUrl
             })) {
                 sendError(res, 404)
             }

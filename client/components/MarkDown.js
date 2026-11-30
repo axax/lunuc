@@ -4,16 +4,17 @@ import markdown from 'util/markdown'
 //expose
 _app_.markdownParser = markdown
 
-function MarkDown({children, className, id}) {
+// options: see util/markdown (e.g. {strict: true} for files of unknown origin)
+function MarkDown({children, className, id, options}) {
 
 
     const html = useMemo(() => {
         if (!children) return null
         const startTime = new Date()
-        const result = markdown(children)
+        const result = markdown(children, options)
         console.info(`render markdown in ${new Date() - startTime}ms`)
         return result
-     }, [children])
+     }, [children, options])
 
     if (!html)
         return null

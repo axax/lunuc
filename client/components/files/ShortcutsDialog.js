@@ -15,6 +15,7 @@ export const SHORTCUT_GROUPS = [
         ['alt+shift+W', 'closeAllTabs'],
         ['ctrl+alt+right', 'nextTab'],
         ['ctrl+alt+left', 'previousTab'],
+        ['ctrl+`', 'toggleTerminal'],
         ['?', 'showShortcuts']
     ]},
     {key: 'editor', items: [

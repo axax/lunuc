@@ -1,4 +1,5 @@
 import {NO_SESSION_KEY_VALUES} from 'client/constants/index.mjs'
+import {useMemo} from 'react'
 import {client, useQuery} from '../middleware/graphql'
 import {parseOrElse} from './json.mjs'
 
@@ -9,17 +10,22 @@ export const QUERY_SET_KEY_VALUE_GLOBAL = 'mutation setKeyValueGlobal($key:Strin
 
 export const useKeyValues = (keys, options, keyName = 'keyValues') => {
     const {data, loading} = useQuery(keyName === 'keyValues' ? QUERY_KEY_VALUES : QUERY_KEY_VALUES_GLOBAL, {variables: {keys,...options}})
-    const enhancedData = {}
-    if (data) {
-        const keyData = data[keyName]
-        if (keyData && keyData.results) {
-            for (const i in keyData.results) {
-                const o = keyData.results[i]
+    // parsed once per result instead of on every render - and the same object as long as the
+    // result is the same, so callers can use it as useMemo dependency
+    const enhancedData = useMemo(() => {
+        const result = {}
+        if (data) {
+            const keyData = data[keyName]
+            if (keyData && keyData.results) {
+                for (const i in keyData.results) {
+                    const o = keyData.results[i]
 
-                enhancedData[o.key] = parseOrElse(o.value)
+                    result[o.key] = parseOrElse(o.value)
+                }
             }
         }
-    }
+        return result
+    }, [data, keyName])
     return {loading, data: enhancedData}
 }
 
@@ -27,7 +33,32 @@ export const useKeyValuesGlobal = (keys, options) => {
     return useKeyValues(keys,options, 'keyValueGlobals')
 }
 
-export const setKeyValue = ({key, value, clearCache, global}) => {
+// sets the value of key in an already cached keyValues query (nothing if the query is not cached).
+// New objects instead of mutating the cached ones, so components holding the old data see a change
+const updateCachedKeyValue = ({query, keyName, queryVariables, key, value}) => {
+    const existingData = client.readQuery({query, variables: queryVariables})
+    if (existingData && existingData[keyName] && existingData[keyName].results) {
+        const results = existingData[keyName].results.slice(0)
+        const index = results.findIndex(item => item.key == key)
+        if (index >= 0) {
+            results[index] = {...results[index], value}
+        } else {
+            results.push({key, value})
+        }
+        client.writeQuery({
+            query,
+            variables: queryVariables,
+            data: {...existingData, [keyName]: {...existingData[keyName], results}}
+        })
+    }
+}
+
+/**
+ * cacheVariables: variables of further cached keyValues queries that contain the key
+ * (e.g. a useKeyValues with several keys) - they are updated in place instead of
+ * clearing the whole keyValues cache with clearCache
+ */
+export const setKeyValue = ({key, value, clearCache, global, cacheVariables}) => {
 
     const variables = {
         key,
@@ -41,18 +72,11 @@ export const setKeyValue = ({key, value, clearCache, global}) => {
         client.clearCacheStartsWith(query)
     }else {
         // if there is a exact match update the value
-        const existingData = client.readQuery({query, variables: {keys: [key]}})
-        if (existingData && existingData[keyName] && existingData[keyName].results) {
-            let results = existingData[keyName].results
-            const resultItem = results.find(item=>item.key==key)
-            if(resultItem){
-                resultItem.value = variables.value
-            }else{
-                results.push({key,value:variables.value})
-            }
-            existingData[keyName].results = results
-            client.writeQuery({query, variables: {keys: [key]}, data: existingData})
-
+        updateCachedKeyValue({query, keyName, queryVariables: {keys: [key]}, key, value: variables.value})
+        if (cacheVariables) {
+            cacheVariables.forEach(queryVariables => {
+                updateCachedKeyValue({query, keyName, queryVariables, key, value: variables.value})
+            })
         }
     }
 

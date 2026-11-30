@@ -17,14 +17,14 @@ import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward'
 import UndoIcon from '@mui/icons-material/Undo'
 import RestoreIcon from '@mui/icons-material/Restore'
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome'
-import ArrowDropDownIcon from '@mui/icons-material/ArrowDropDown'
 import GitHistory from './GitHistory'
+import BranchSwitcher from './BranchSwitcher'
 import Util from 'client/util/index.mjs'
 import styled from '@emotion/styled'
 import {client} from '../../middleware/graphql'
 import {
     GIT_COMMIT_MUTATION, GIT_PUSH_MUTATION, GIT_PULL_MUTATION, GIT_DISCARD_MUTATION, GIT_RESTORE_MUTATION, MAX_DELETE_NAMES,
-    GIT_LOG_QUERY, GIT_BRANCHES_QUERY, GIT_CHECKOUT_MUTATION, GIT_DIFF_TEXT_QUERY, GIT_IGNORE_MUTATION,
+    GIT_LOG_QUERY, GIT_DIFF_TEXT_QUERY, GIT_IGNORE_MUTATION,
     tr, notify, showError, errorMessage, gitCode, splitPath
 } from './util'
 import {StyledRows, StyledEmpty, StyledDeleteList, gitMarkStyles} from './styles'
@@ -88,13 +88,14 @@ const StyledBranch = styled('div')(({theme}) => ({
     minHeight: '3rem',
     fontSize: '0.875rem',
     '& > svg': {fontSize: '1.125rem', color: theme.palette.text.secondary},
-    '& [data-name]': {
+    '& [data-branch]': {
         display: 'inline-flex', alignItems: 'center', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
         border: 0, background: 'none', color: theme.palette.text.primary, font: 'inherit', cursor: 'pointer', padding: '0 0 0 0.125rem',
         borderRadius: '4px', minWidth: 0, flexShrink: 1
     },
-    '& [data-name]:hover': {background: theme.palette.action.hover},
-    '& [data-name] svg': {fontSize: '1.125rem', color: theme.palette.text.secondary},
+    '& [data-branch]:hover': {background: theme.palette.action.hover},
+    '& [data-branch] > span': {overflow: 'hidden', textOverflow: 'ellipsis'},
+    '& [data-branch] svg': {fontSize: '1.125rem', color: theme.palette.text.secondary},
     '& [data-upstream]': {
         flex: 1, minWidth: 0, color: theme.palette.text.secondary, fontSize: '0.75rem',
         overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'
@@ -203,6 +204,9 @@ const suggestMessage = async (diff) => {
     return content.replace(/<think>[\s\S]*?<\/think>/g, '').replace(/^```[a-z]*\n?|```$/gm, '').trim()
 }
 
+// new folder: one entry "dir/" for all its files (git status --untracked-files=normal)
+const isFolder = (file) => file.path.endsWith('/')
+
 const formatTime = (time) => Util.formatDate(new Date(time), {year: undefined, second: undefined})
 
 /*
@@ -219,10 +223,8 @@ const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, o
     const [showDiscards, setShowDiscards] = useState(false)
     // amend: the commit replaces the last one
     const [amend, setAmend] = useState(false)
-    const [branchMenu, setBranchMenu] = useState(null)
     // context menu of a changed file {file, position}
     const [fileMenu, setFileMenu] = useState(null)
-    const [newBranch, setNewBranch] = useState(null)
     // changes after a commit / pull / branch switch: the history loads again
     const [revision, setRevision] = useState(0)
     const messageRef = useRef(message)
@@ -328,6 +330,16 @@ const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, o
 
     const fileMenuItems = (file) => {
         const code = gitCode(file)
+        // new folder (git status shows a folder with only new files as one entry "dir/")
+        if (isFolder(file)) {
+            const folder = file.path.replace(/\/$/, '')
+            return [
+                {name: tr('info.title'), icon: 'view', onClick: () => onInfo && onInfo(folder)},
+                {name: tr('revealInTree'), icon: 'tree', onClick: () => onReveal && onReveal(folder)},
+                {name: tr('git.ignoreFolder', {folder: file.path}), icon: 'visibilityOff', divider: true, onClick: () => ignore('/' + file.path)},
+                {name: tr('git.discard'), icon: 'replay', danger: true, divider: true, onClick: () => setDiscard([file])}
+            ]
+        }
         const {dir, name} = splitPath('/' + file.path)
         const extension = name.lastIndexOf('.') > 0 ? '*' + name.substring(name.lastIndexOf('.')) : null
         return [
@@ -339,22 +351,6 @@ const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, o
             code === 'U' && extension && {name: tr('git.ignoreExtension', {pattern: extension}), icon: 'visibilityOff', onClick: () => ignore(extension)},
             {name: tr('git.discard'), icon: 'replay', danger: true, divider: true, onClick: () => setDiscard([file])}
         ]
-    }
-
-    const openBranchMenu = (e) => {
-        const rect = e.currentTarget.getBoundingClientRect()
-        const position = {left: rect.left, top: rect.bottom}
-        client.query({query: GIT_BRANCHES_QUERY, fetchPolicy: 'no-cache', variables: {space}})
-            .then(response => setBranchMenu({position, branches: response.data.gitBranches}))
-            .catch(e2 => showError(errorMessage(e2)))
-    }
-
-    const checkout = (branch, create) => {
-        run('checkout', client.mutate({mutation: GIT_CHECKOUT_MUTATION, silent: true, variables: {space, branch, create: !!create}})).then(() => {
-            notify(tr(create ? 'git.branchCreated' : 'git.branchSwitched', {branch}))
-            setRevision(r => r + 1)
-            if (onFilesChanged) onFilesChanged()
-        }).catch(e => showError(tr('git.checkoutError', {message: errorMessage(e)})))
     }
 
     const runDiscard = (toDiscard) => {
@@ -419,9 +415,11 @@ const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, o
     return <>
         <StyledBranch>
             <CallSplitIcon/>
-            <button type="button" data-name title={tr('git.switchBranch')} disabled={!!busy} onClick={openBranchMenu}>
-                {status.detached ? tr('git.detached') : status.branch}<ArrowDropDownIcon/>
-            </button>
+            <BranchSwitcher space={space} status={status} disabled={!!busy} onSwitched={() => {
+                setRevision(r => r + 1)
+                onRefresh()
+                if (onFilesChanged) onFilesChanged()
+            }}/>
             <span data-upstream title={status.upstream || ''}>{status.upstream ? '→ ' + status.upstream : tr('git.noUpstream')}</span>
             {status.behind > 0 && <span data-count title={tr('git.behind', {count: status.behind})}><ArrowDownwardIcon/>{status.behind}</span>}
             {status.ahead > 0 && <span data-count title={tr('git.ahead', {count: status.ahead})}><ArrowUpwardIcon/>{status.ahead}</span>}
@@ -458,12 +456,17 @@ const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, o
             {files.length ? files.map(file => {
                 const code = gitCode(file)
                 const deleted = code === 'D'
-                const {dir, name} = splitPath(file.path)
+                const folder = isFolder(file)
+                const {dir, name} = splitPath(file.path.replace(/\/$/, ''))
                 return <StyledFile key={file.path}
                                    data-selected={currentFile === '/' + file.path}
                                    data-deleted={deleted}
-                                   title={file.origPath ? file.origPath + ' → ' + file.path : file.path}
-                                   onClick={() => !deleted && onOpenFile(file)}
+                                   title={folder ? tr('git.newFolder', {folder: file.path}) : file.origPath ? file.origPath + ' → ' + file.path : file.path}
+                                   onClick={() => {
+                                       // a new folder has no diff: it is shown in the tree
+                                       if (folder) onReveal && onReveal(file.path.replace(/\/$/, ''))
+                                       else if (!deleted) onOpenFile(file)
+                                   }}
                                    onContextMenu={(e) => {
                                        e.preventDefault()
                                        setFileMenu({file, position: {left: e.clientX + 2, top: e.clientY - 6}})
@@ -473,7 +476,7 @@ const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, o
                               onChange={() => toggle(file)}
                               inputProps={{'aria-label': tr('select')}}/>
                     <div data-text>
-                        <div>{name}</div>
+                        <div>{name}{folder ? '/' : ''}</div>
                         {dir && <small>{'‎' + dir.substring(1)}</small>}
                     </div>
                     <Tooltip title={tr('git.discard')}>
@@ -541,35 +544,6 @@ const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, o
 
         {fileMenu && <SimpleMenu open={fileMenu.position} anchorReference="anchorPosition" anchorPosition={fileMenu.position}
                                  onClose={() => setFileMenu(null)} noButton items={fileMenuItems(fileMenu.file)}/>}
-
-        {branchMenu && <SimpleMenu open={branchMenu.position} anchorReference="anchorPosition" anchorPosition={branchMenu.position}
-                                   onClose={() => setBranchMenu(null)} noButton
-                                   items={[
-                                       ...branchMenu.branches.map(b => ({
-                                           name: b.name + (b.current ? ' ✓' : ''),
-                                           onClick: () => !b.current && checkout(b.name)
-                                       })),
-                                       {name: tr('git.newBranch'), icon: 'add', divider: true, onClick: () => setNewBranch('')}
-                                   ]}/>}
-
-        {newBranch !== null && <SimpleDialog open title={tr('git.newBranch')}
-                                             onClose={(e) => {
-                                                 const name = newBranch.trim()
-                                                 setNewBranch(null)
-                                                 if (e.key === 'create' && name) checkout(name, true)
-                                             }}
-                                             actions={[{key: 'cancel', label: _t('core.cancel')}, {key: 'create', label: tr('git.createBranch'), type: 'primary'}]}>
-            <TextField autoFocus fullWidth size="small" placeholder="feature/..." value={newBranch}
-                       helperText={tr('git.newBranchHelp', {branch: status.branch || 'HEAD'})}
-                       onChange={(e) => setNewBranch(e.target.value)}
-                       onKeyDown={(e) => {
-                           if (e.key === 'Enter' && newBranch.trim()) {
-                               const name = newBranch.trim()
-                               setNewBranch(null)
-                               checkout(name, true)
-                           }
-                       }}/>
-        </SimpleDialog>}
 
         {discard && <SimpleDialog open title={tr('git.discardTitle')}
                                   onClose={(e) => {

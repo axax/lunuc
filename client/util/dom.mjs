@@ -78,6 +78,10 @@ const DomUtil = {
                         tag.setAttribute('data-' + dataKey.replace(/([A-Z])/g, "-$1").toLowerCase(), attrs[key][dataKey])
                     }*/
                 }
+            } else if (key === 'async') {
+                // as property: setAttribute can't turn it off, and a script created with
+                // createElement is async by default. async=false -> executed in insertion order
+                tag.async = !!attrs[key]
             } else if (key === 'style' && attrs[key].constructor === Object) {
                 tag[key] = DomUtil.styleObjectToString(attrs[key])
             } else if (attrs[key]) {

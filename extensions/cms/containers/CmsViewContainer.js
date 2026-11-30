@@ -176,37 +176,34 @@ class CmsViewContainer extends React.Component {
                 try {
                     const resourceList = JSON.parse(Util.replacePlaceholders(resources,{_app_}))
 
-                    const loadNext = (index) =>{
-                        if( index>=resourceList.length){
-                            return
-                        }
+                    // All tags are inserted right away, so the browser downloads them in parallel.
+                    // Order: a script with async:false is added as ordered script (script.async = false).
+                    // The browser executes ordered scripts in insertion order, no matter which one is
+                    // downloaded first. Every script after the first ordered one is ordered as well -
+                    // that keeps the old rule "everything after an async:false script runs after it"
+                    // (before, the following resources were only added in its onload).
+                    let ordered = false
+                    for (let index = 0; index < resourceList.length; index++) {
                         let resource = resourceList[index], fileType, params, attrs
 
-                        if(resource.constructor === Object){
-                            attrs = resource
+                        if (resource.constructor === Object) {
+                            attrs = {...resource}
                             resource = resource.src
                             delete attrs.src
-                        }else if (resource.startsWith('[')) {
+                        } else if (resource.startsWith('[')) {
                             params = resource.substring(1, resource.indexOf(']'))
                             resource = resource.substring(resource.indexOf(']') + 1)
                             fileType = params
                         }
-                        if(!resource){
-                            return
+                        if (!resource) {
+                            // same as before: an entry without src ends the list
+                            break
                         }
                         if (!fileType) {
                             const temp = resource.split('?')[0]
                             fileType = temp.substring(temp.lastIndexOf('.') + 1)
                         }
 
-                        /*if (!params) {
-                            if (resource.indexOf('?') >= 0) {
-                                resource += '&'
-                            } else {
-                                resource += '?'
-                            }
-                            resource += 'v=' + config.BUILD_NUMBER
-                        }*/
                         const finalAttrs = {
                             data: {cmsView: true},
                             id: resource.replace(/[^A-Za-z0-9]/g, '-'),
@@ -215,21 +212,16 @@ class CmsViewContainer extends React.Component {
 
                         if (fileType.startsWith('css')) {
                             DomUtil.addStyle(resource, finalAttrs)
-                            loadNext(index+1)
                         } else if (fileType.startsWith('js') || fileType.startsWith('mjs')) {
-                            if(finalAttrs.async === false){
-                                finalAttrs.onload = ()=>{
-                                    loadNext(index+1)
-                                }
-                            }else{
-                                loadNext(index+1)
+                            if (finalAttrs.async === false) {
+                                ordered = true
+                            }
+                            if (ordered) {
+                                finalAttrs.async = false
                             }
                             DomUtil.addScript(resource, finalAttrs)
                         }
-
                     }
-
-                    loadNext(0)
                 } catch (e) {
                     console.error('Error in resources', e)
                 }

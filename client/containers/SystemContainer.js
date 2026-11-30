@@ -1,4 +1,5 @@
 import React from 'react'
+import {getLocalSetting, setLocalSetting} from '../util/localSettings.mjs'
 import extensions from 'gen/extensions.mjs'
 import {Typography, ExpansionPanel, Button, SimpleSwitch, ContentBlock,
     SimpleTab,
@@ -66,7 +67,7 @@ class SystemContainer extends React.Component {
     constructor(props) {
         super(props)
 
-        const fromStorage = (_app_.localSettings && _app_.localSettings.extensions) || {}
+        const fromStorage = getLocalSetting('extensions') || {}
 
         const extensionStates = {}
         Object.keys(extensions).map(k => {
@@ -156,10 +157,7 @@ class SystemContainer extends React.Component {
                 [k]: {enabled: !this.state.extensionStates[k].enabled}
             }
         }, () => {
-            const ls = Object.assign({}, _app_.localSettings)
-            ls.extensions = this.state.extensionStates
-            _app_.localSettings = ls
-            localStorage.setItem('localSettings', JSON.stringify(ls))
+            setLocalSetting('extensions', this.state.extensionStates)
             location.reload()
         })
     }

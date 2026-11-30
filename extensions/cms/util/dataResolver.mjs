@@ -103,7 +103,7 @@ export const resolveData = async ({db, context, dataResolver, scope, nosession, 
                 // a segment the worker already templated (and handed back) is not templated again
                 const segment = (pendingSegment && i === startIndex)
                     ? pendingSegment
-                    : templateSegment(segments[i], {scope, resolvedData, context, editmode, dynamic})
+                    : templateSegment(segments[i], {scope, resolvedData, context, editmode, dynamic, index: i})
 
                 if (segment.if === false || segment.if === 'false') {
                     if(segment.debug){

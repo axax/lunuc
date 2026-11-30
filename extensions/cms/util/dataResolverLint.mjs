@@ -11,6 +11,7 @@
  * looked at in detail. Runs in the editor only (debounced by the CodeMirror linter).
  *
  * Returns [{from, to, name}] - from/to are offsets in the text, name is e.g. "params.q"
+ * (plus [{from, to, kind: 'quote'}] of lintEscapedQuotes below)
  */
 
 // calls whose result is safe to insert (escaped, converted to a number/boolean or encoded)
@@ -182,9 +183,60 @@ const lintExpression = (expr, offset, results) => {
     }
 }
 
+/*
+ Second rule: an escaped quote in a JSON string outside of ${...}, e.g. "value.x in \"A\"".
+ The data resolver resolves the backslash sequences of a segment once (template string in
+ templateSegment, UNESCAPE_RE for segments without ${...}). n backslashes in the editor text
+ are k = (n-1)/2 backslashes in the value and k backslashes in the resolved JSON text - with
+ an even k (n = 1, 5, 9 ...) the quote ends the JSON string there and the segment breaks.
+ For a quote in the resolved value \\\" (n = 3) is needed. Inside ${...} it is JS code -> ignored.
+ Returns [{from, to, kind: 'quote'}]
+ */
+const lintEscapedQuotes = (text, results) => {
+    if (text.indexOf('\\"') < 0) {
+        return
+    }
+    let inString = false
+    for (let i = 0; i < text.length; i++) {
+        const c = text[i]
+        if (!inString) {
+            if (c === '"') {
+                inString = true
+            }
+            continue
+        }
+        if (c === '$' && text[i + 1] === '{') {
+            const end = findExpressionEnd(text, i + 2)
+            if (end < 0) {
+                return
+            }
+            i = end
+            continue
+        }
+        if (c === '\\') {
+            let j = i
+            while (j < text.length && text[j] === '\\') j++
+            const n = j - i
+            if (text[j] === '"' && n % 4 === 1) {
+                results.push({from: i, to: j + 1, kind: 'quote'})
+            }
+            // an odd number escapes the next character, an even number does not
+            i = n % 2 === 1 ? j : j - 1
+            continue
+        }
+        if (c === '"') {
+            inString = false
+        }
+    }
+}
+
 export const lintDataResolver = (text) => {
     const results = []
-    if (!text || (text.indexOf('params') < 0 && text.indexOf('props') < 0)) {
+    if (!text) {
+        return results
+    }
+    lintEscapedQuotes(text, results)
+    if (text.indexOf('params') < 0 && text.indexOf('props') < 0) {
         return results
     }
     let pos = text.indexOf('${')

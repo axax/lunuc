@@ -175,8 +175,11 @@ const BaseLayout = props => {
         }
         setOpenMenuEditor(false)
     }
-    let settings = getSettingsFromKeys(userKeys)
+    // BaseLayout re-renders on every navigation (same layout for all admin routes) - settings,
+    // menu and header only change with the key values, the user or the theme, so they are memoized
+    const settings = React.useMemo(() => getSettingsFromKeys(userKeys), [userKeys.loading, userKeys.data])
 
+    const menuItems = React.useMemo(() => {
     const menuItems = [
         {
             name: 'Home',
@@ -264,13 +267,17 @@ const BaseLayout = props => {
         }
     }
 
+        return menuItems
+    }, [settings, user])
+
+    const headerRight = React.useMemo(() => {
     const username = user.username || ''
 
     const headerRight = []
 
     if(Util.hasCapability(_app_.user, CAPABILITY_EXTRA_OPTIONS)) {
 
-        headerRight.push(<GlobalSearch/>)
+        headerRight.push(<GlobalSearch key="globalSearch"/>)
     }
 
     if (!settings.headerActions) {
@@ -338,7 +345,7 @@ const BaseLayout = props => {
 
         Hook.call('UserMenu', {menuItems: userMenuItems})
 
-        headerRight.push(<Box sx={{ flexGrow: 0 }}>
+        headerRight.push(<Box key="userMenu" sx={{ flexGrow: 0 }}>
             <SimpleMenu
                 icon={<Avatar alt={username} src={user.picture?getImageSrc(user.picture,'avatar'):''} />}
                 items={userMenuItems}/>
@@ -355,7 +362,41 @@ const BaseLayout = props => {
                                  }}>Login</Button>)
     }
 
-    console.log('Render BaseLayout')
+        return headerRight
+    }, [settings, user, themeName])
+
+    const onMenuChange = React.useCallback((item, open) => {
+        if (item.path) {
+            const oriItem = propertyByPath(item.path, settings.menu)
+            if (oriItem) {
+                oriItem.open = open
+                // update only the cached query of this layout - clearCache would make
+                // every keyValues query of the page load again (and the menu re-render)
+                setKeyValue({
+                    key: 'BaseLayoutSettings',
+                    value: settings,
+                    cacheVariables: [{keys, ...useKeySettings}]
+                })
+            }
+        }
+    }, [settings])
+
+    const headerLeft = React.useMemo(() => <SimpleMenu key="menu" mini items={[
+        {
+            name: _t('BaseLayout.editMenu'),
+            onClick: handleOpenMenuEditor,
+            icon: <EditIcon/>
+        },
+        {
+            name: _t('BaseLayout.resetMenu'),
+            onClick: () => {
+                setKeyValue({key: 'BaseLayoutSettings', value: '', clearCache: true}).then(() => {
+                    location.href = location.href
+                })
+            },
+            icon: <DoneIcon/>
+        }
+    ]}/>, [])
 
     return <UIProvider>
         <ResponsiveDrawerLayout title={settings.title || ''}
@@ -365,15 +406,7 @@ const BaseLayout = props => {
                                 loading={userKeys.loading}
                                 contentStyle={props.contentStyle}
                                 menuItems={menuItems}
-                                onMenuChange={(item, open) => {
-                                    if (item.path) {
-                                        const oriItem = propertyByPath(item.path, settings.menu)
-                                        if (oriItem) {
-                                            oriItem.open = open
-                                            setKeyValue({key: 'BaseLayoutSettings', value: settings, clearCache:true})
-                                        }
-                                    }
-                                }}
+                                onMenuChange={onMenuChange}
                                 extra={!userKeys.loading && settings.history === true && _app_.history._urlStack && _app_.history._urlStack.length > 0 &&
                                 <div style={{
                                     padding: '1rem',
@@ -387,23 +420,7 @@ const BaseLayout = props => {
                                     }} to={u}>{u}</Link>
                                 })}</div>}
 
-                                headerLeft={<SimpleMenu key="menu" mini items={[
-                                    {
-                                        name: _t('BaseLayout.editMenu'),
-                                        onClick: handleOpenMenuEditor,
-                                        icon: <EditIcon/>
-                                    },
-                                    {
-                                        name: _t('BaseLayout.resetMenu'),
-                                        onClick: ()=>{
-
-                                            setKeyValue({key: 'BaseLayoutSettings', value: '', clearCache:true}).then(() => {
-                                                location.href = location.href
-                                            })
-                                        },
-                                        icon: <DoneIcon/>
-                                    }
-                                ]}/>}
+                                headerLeft={headerLeft}
                                 headerRight={headerRight}>
 
             {user && <UserThemeSync/>}

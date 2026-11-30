@@ -249,7 +249,7 @@ export const systemSchemaRaw = `
       
     type Mutation {   	
     	createDbIndexes: GenericResult
-    	ptyStart(id: String, cols: Int, rows: Int): RunResult
+    	ptyStart(id: String, cols: Int, rows: Int, cwd: String): RunResult
     	ptyWrite(id: String!, data: String!): RunResult
     	ptyResize(id: String!, cols: Int!, rows: Int!): RunResult
     	startSystemUpdate(restart: String, force: Boolean): SystemUpdateStatus

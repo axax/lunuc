@@ -730,13 +730,14 @@ export const systemResolver = (db) => ({
     },
     Mutation: {
         // interactive shell of the console page (see api/util/ptyShell.mjs)
-        ptyStart: async ({id, cols, rows}, {context}) => {
+        // cwd: start directory of a new shell (ignored when an existing session is reattached)
+        ptyStart: async ({id, cols, rows, cwd}, {context}) => {
             await Util.checkIfUserHasCapability(db, context, CAPABILITY_RUN_COMMAND)
             const currentId = id || (context.id + String(Date.now()))
             await checkExecOwner(db, context, currentId)
             const userId = context.id
             const {mode, replay} = startPtySession({
-                id: currentId, owner: execOwner(context), cols, rows,
+                id: currentId, owner: execOwner(context), cols, rows, cwd,
                 publish: subscribeRun => pubsub.publish('subscribeRun', {userId, subscribeRun}),
                 luHandler: luCommand
             })

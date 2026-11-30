@@ -17,6 +17,11 @@
  * @param options   { escapeHtml: true } – escapeHtml:false restores the old
  *                  behaviour (raw HTML passes through). Needed for callers that
  *                  intentionally put HTML into markdown fields.
+ *                  { strict: true } – for files of unknown origin (e.g. preview in the file browser):
+ *                  no <safe_html> blocks and no {:attribute} syntax on links.
+ *
+ * Urls of links and images are always made safe: quotes can not leave the attribute and
+ * javascript: / vbscript: / data: urls are replaced (data:image is allowed as image source).
  */
 
 // 0️⃣ Pre-processing Regex
@@ -58,20 +63,34 @@ const RX_CLEAN_GT_BR = />\s*<br\s*\/>/g;
 const RX_CLEAN_NEWLINES = /\n+/g;
 const RX_RESTORE_URL = /%%URL(\d+)%%/g;
 const RX_RESTORE_HTML = /\u0000H(\d+)\u0000/g;
+const RX_CONTROL_CHARS = /[\u0000-\u001F\u007F]/g;
+const RX_BAD_PROTOCOL = /^\s*(javascript|vbscript|data)\s*:/i;
+const RX_DATA_IMAGE = /^\s*data:image\//i;
+
+// value for an attribute in single quotes
+const attr = (value) => String(value).replace(/'/g, '&#39;').replace(/"/g, '&quot;');
+// "java\tscript:" is a javascript url for the browser -> control characters are removed first
+const safeUrl = (url, image) => {
+    const u = String(url == null ? '' : url).replace(RX_CONTROL_CHARS, '');
+    return attr(RX_BAD_PROTOCOL.test(u) && !(image && RX_DATA_IMAGE.test(u)) ? '#' : u);
+};
 
 
 const parser = (md, options = {}) => {
     const escapeHtml = options.escapeHtml !== false;
+    const strict = !!options.strict;
     md = String(md == null ? '' : md);
 
     // -----------------------------------------------------------------
     // 0️⃣ Pull out <safe_html> blocks (now using the global Regex variables)
     // -----------------------------------------------------------------
     const trusted = [];
-    md = md.replace(RX_SAFE_HTML, (m, inner) => {
-        trusted.push(inner);
-        return `\u0000H${trusted.length - 1}\u0000`;
-    });
+    if (!strict) {
+        md = md.replace(RX_SAFE_HTML, (m, inner) => {
+            trusted.push(inner);
+            return `\u0000H${trusted.length - 1}\u0000`;
+        });
+    }
     md = md.replace(RX_SAFE_HTML_ORPHAN, '');
 
     if (escapeHtml) {
@@ -239,10 +258,11 @@ const parser = (md, options = {}) => {
     // 3️⃣ Array of markdown rules (now using the global Regex variables)
     // -----------------------------------------------------------------
     const mdRules = [
-        [RX_IMG_LINK, (m, alt, img, lnk) => `<a target='_blank' href='${urlPlaceholders[+lnk]}'><img src='${urlPlaceholders[+img]}' alt='${alt}' /></a>`],
-        [RX_IMG_ALONE, (m, alt, i) => `<img src='${urlPlaceholders[+i]}' alt='${alt}' />`],
-        [RX_LINK_ATTR, (m, t, i, a) => `<a href='${urlPlaceholders[+i]}' ${a}>${t}</a>`],
-        [RX_LINK_PLAIN, (m, t, i) => `<a href='${urlPlaceholders[+i]}'>${t}</a>`],
+        [RX_IMG_LINK, (m, alt, img, lnk) => `<a target='_blank' href='${safeUrl(urlPlaceholders[+lnk])}'><img src='${safeUrl(urlPlaceholders[+img], true)}' alt='${attr(alt)}' /></a>`],
+        [RX_IMG_ALONE, (m, alt, i) => `<img src='${safeUrl(urlPlaceholders[+i], true)}' alt='${attr(alt)}' />`],
+        // {:attributes} only for trusted content (strict: the attributes are dropped)
+        [RX_LINK_ATTR, (m, t, i, a) => `<a href='${safeUrl(urlPlaceholders[+i])}'${strict ? '' : ' ' + a}>${t}</a>`],
+        [RX_LINK_PLAIN, (m, t, i) => `<a href='${safeUrl(urlPlaceholders[+i])}'>${t}</a>`],
         [RX_FENCED_CODE, "<pre>$1</pre>"],
 
         parseInlineCode,

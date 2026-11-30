@@ -6,6 +6,9 @@ import Typography from '@mui/material/Typography'
 import IconButton from '@mui/material/IconButton'
 import Divider from '@mui/material/Divider'
 import MenuIcon from '@mui/icons-material/Menu'
+import MenuOpenIcon from '@mui/icons-material/MenuOpen'
+import Tooltip from '@mui/material/Tooltip'
+import useMediaQuery from '@mui/material/useMediaQuery'
 import List from '@mui/material/List'
 import ListItem from '@mui/material/ListItem'
 import ListItemButton from '@mui/material/ListItemButton'
@@ -13,6 +16,7 @@ import ListItemText from '@mui/material/ListItemText'
 import ListItemIcon from '@mui/material/ListItemIcon'
 import React, {useCallback, useState} from 'react'
 import Util from '../../../../../util/index.mjs'
+import {getLocalSetting, setLocalSetting} from '../../../../../util/localSettings.mjs'
 import ExpandLess from '@mui/icons-material/ExpandLess'
 import ExpandMore from '@mui/icons-material/ExpandMore'
 import Collapse from '@mui/material/Collapse'
@@ -20,7 +24,10 @@ import styled from '@emotion/styled'
 import Box from '@mui/material/Box'
 import {useTheme} from '@mui/material/styles'
 
-const drawerWidth = 300;
+const drawerWidth = 300
+// width of the collapsed (icons only) drawer on desktop
+const miniDrawerWidth = 64
+const LOCAL_SETTING_COLLAPSED = 'drawerCollapsed'
 
 
 const StyledDrawerRoot = styled.div`
@@ -39,11 +46,13 @@ const StyledAppFrame = styled.div`
     height: 100%;
 `
 
+// --drawer-width is set on StyledDrawerRoot: collapsing the drawer only changes that one
+// inline variable instead of generating new emotion classes
 const StyledAppBar = styled(AppBar)(({ theme }) => ({
     position: 'fixed',
-    marginLeft: `${drawerWidth}px`,
     [theme.breakpoints.up('lg')]: {
-        width: `calc(100% - ${drawerWidth}px)`,
+        width: 'calc(100% - var(--drawer-width))',
+        transition: 'width 0.2s'
     }
 }))
 
@@ -61,8 +70,9 @@ const StyledDrawerContent = styled('main')(({ theme }) => ({
         marginTop: '64px'
     },
     [theme.breakpoints.up('lg')]: {
-        marginLeft: `${drawerWidth}px`,
-        width: `calc(100% - ${drawerWidth}px)`
+        marginLeft: 'var(--drawer-width)',
+        width: 'calc(100% - var(--drawer-width))',
+        transition: 'margin-left 0.2s, width 0.2s'
     }
 }))
 
@@ -109,19 +119,30 @@ const findActiveItem = (props) => {
     return maybeItem
 }
 
+// styles of the collapsed drawer - module level, so they are the same objects on every render
+const miniItemSx = {px: 1}
+const miniButtonSx = {justifyContent: 'center', px: 1}
+const miniIconSx = {minWidth: 0, justifyContent: 'center'}
+const miniSubListStyle = {backgroundColor: 'rgba(127,127,127,0.08)'}
+
 const MenuList = (props) => {
-    const {items, depth, onMenuChange, onNavigate} = props
+    const {items, depth, onMenuChange, onNavigate, mini} = props
     const activeItem = findActiveItem(props)
 
     const [open, setOpen] = React.useState({})
 
-    return <List disablePadding={depth > 0} style={{paddingLeft: (depth * 16) + 'px'}}>
+    return <List disablePadding={depth > 0}
+                 style={mini ? (depth > 0 ? miniSubListStyle : undefined) : {paddingLeft: (depth * 16) + 'px'}}>
         {items.map((item, i) => {
             if (item.auth && _app_.user.isAuthenticated || !item.auth) {
                 if (item.divider) {
                     return <Divider key={i}/>
                 }
                 if(item.subheader){
+                    if (mini) {
+                        // no room for the text in the collapsed drawer
+                        return <Divider key={i}/>
+                    }
                     return <Box key={i} sx={{ pl: 3, mb: 1.5, mt: 1.5}}>
                         <Typography variant="subtitle2" color="textSecondary" align="center">
                             {item.name}
@@ -130,8 +151,7 @@ const MenuList = (props) => {
                 }
                 const isOpen = open[i] || (open[i]==undefined && item.open)
                 const isGroupToggle = !!item.items && !item.to
-                return <React.Fragment key={i}><ListItem>
-                    <ListItemButton selected={activeItem === item } onClick={() => {
+                const button = <ListItemButton selected={activeItem === item} sx={mini ? miniButtonSx : undefined} onClick={() => {
                         if(item.onClick) {
                             item.onClick()
                         }
@@ -149,22 +169,27 @@ const MenuList = (props) => {
                         }
                     }}>
                         {
-                            item.icon && <ListItemIcon>
+                            item.icon ? <ListItemIcon sx={mini ? miniIconSx : undefined}>
                                 {item.icon.constructor === String ?
                                     <div dangerouslySetInnerHTML={{__html: item.icon}}/> : item.icon}
-                            </ListItemIcon>
+                            </ListItemIcon> : (mini && <ListItemIcon sx={miniIconSx}>
+                                <Typography variant="subtitle1" component="span">{(item.name || '?').charAt(0)}</Typography>
+                            </ListItemIcon>)
                         }
-                        <ListItemText disableTypography
+                        {!mini && <ListItemText disableTypography
                                       primary={<Typography variant="subtitle1"
-                                                           component="h3">{item.name}</Typography>}/>
+                                                           component="h3">{item.name}</Typography>}/>}
 
-                        {item.actions}
-                        {item.items && (isOpen ? <ExpandLess /> : <ExpandMore />)}
+                        {!mini && item.actions}
+                        {!mini && item.items && (isOpen ? <ExpandLess /> : <ExpandMore />)}
 
-                    </ListItemButton></ListItem>
+                    </ListItemButton>
+                return <React.Fragment key={i}><ListItem sx={mini ? miniItemSx : undefined}>
+                    {mini ? <Tooltip title={item.name || ''} placement="right" disableInteractive>{button}</Tooltip> : button}
+                    </ListItem>
                     {item.items?<Collapse in={isOpen} timeout="auto" unmountOnExit>
                         <MenuList items={item.items} onMenuChange={onMenuChange}
-                                  onNavigate={onNavigate} depth={depth + 1}/>
+                                  onNavigate={onNavigate} depth={depth + 1} mini={mini}/>
                     </Collapse>:null}
                 </React.Fragment>
             }
@@ -174,12 +199,40 @@ const MenuList = (props) => {
 }
 
 
+const temporaryDrawerSx = {
+    '& .MuiDrawer-paper': {boxSizing: 'border-box', width: drawerWidth}
+}
+const permanentDrawerSx = {
+    '& .MuiDrawer-paper': {
+        boxSizing: 'border-box',
+        width: 'var(--drawer-width)',
+        overflowX: 'hidden',
+        transition: 'width 0.2s'
+    }
+}
+
 const ResponsiveDrawer = React.memo((props) => {
 
+    const theme = useTheme()
+    // noSsr: the real value right away, otherwise the first render would be the mobile variant
+    const isDesktop = useMediaQuery(theme.breakpoints.up('lg'), {noSsr: true})
+
     const [mobileOpen, setMobileOpen] = useState(false)
+    // desktop only: drawer reduced to the icons (stored per browser)
+    const [collapsed, setCollapsed] = useState(() => getLocalSetting(LOCAL_SETTING_COLLAPSED) === true)
 
     const handleDrawerToggle = () => {
         setMobileOpen(!mobileOpen)
+    }
+
+    const handleMenuButton = () => {
+        if (isDesktop) {
+            const newCollapsed = !collapsed
+            setCollapsed(newCollapsed)
+            setLocalSetting(LOCAL_SETTING_COLLAPSED, newCollapsed)
+        } else {
+            setMobileOpen(!mobileOpen)
+        }
     }
 
     // stable reference so MenuList does not re-render unnecessarily
@@ -188,36 +241,36 @@ const ResponsiveDrawer = React.memo((props) => {
     }, [])
 
     const {onMenuChange, menuItems, children, headerLeft, headerRight, title, loading, logo, logoDark, toolbarStyle, headerStyle, extra} = props
-    const isDark = useTheme()?.palette?.mode === 'dark'
+    const isDark = theme?.palette?.mode === 'dark'
+    const mini = isDesktop && collapsed
+    const currentDrawerWidth = mini ? miniDrawerWidth : drawerWidth
 
     const drawer = (
         <div key="drawer">
             <Toolbar sx={{ padding: '0.5rem !important'}}>
-                {!loading && <img style={{maxHeight:'2.1rem', maxWidth:'calc(100% - 2rem)', height:'auto',
+                {!mini && !loading && <img style={{maxHeight:'2.1rem', maxWidth:'calc(100% - 2rem)', height:'auto',
                     ...(isDark && !logoDark && {filter: 'invert(1) hue-rotate(180deg)'})}}
                                   src={(isDark && logoDark) || logo || 'https://www.lunuc.com/lunuc-logo.svg'}/>}
-                <div style={{marginLeft:'auto'}}>{headerLeft}</div>
+                {!mini && <div style={{marginLeft:'auto'}}>{headerLeft}</div>}
             </Toolbar>
             <Divider/>
             <MenuList key="mainMenu" depth={0} onMenuChange={onMenuChange}
-                      onNavigate={handleNavigate} items={menuItems} />
+                      onNavigate={handleNavigate} items={menuItems} mini={mini}/>
             <Divider/>
-            {extra}
+            {!mini && extra}
         </div>
     )
-    console.log('render ResponsiveDrawer')
     return (
-        <StyledDrawerRoot>
+        <StyledDrawerRoot style={{'--drawer-width': currentDrawerWidth + 'px'}}>
             <StyledAppFrame>
                 <StyledAppBar style={headerStyle}>
                     <Toolbar style={toolbarStyle}>
 
                         <IconButton
                             color="inherit"
-                            aria-label="open drawer"
-                            onClick={handleDrawerToggle}
-                            sx={{display: { xs: 'block', lg: 'none' } }}
-                        ><MenuIcon />
+                            aria-label={isDesktop ? (collapsed ? 'expand menu' : 'collapse menu') : 'open drawer'}
+                            onClick={handleMenuButton}
+                        >{isDesktop && !collapsed ? <MenuOpenIcon/> : <MenuIcon/>}
                         </IconButton>
                         <Typography sx={theme => ({display: {flex: 1}, color: theme.lunuc?.headerAccentColor || 'inherit'})} variant="subtitle" noWrap>
                             {title}
@@ -225,29 +278,24 @@ const ResponsiveDrawer = React.memo((props) => {
                         {headerRight}
                     </Toolbar>
                 </StyledAppBar>
-                <Drawer
+                {/* one drawer only: before, a temporary (mobile) and a permanent (desktop) drawer were
+                    both mounted all the time and the whole menu was rendered twice */}
+                {isDesktop ? <Drawer
+                    variant="permanent"
+                    open
+                    sx={permanentDrawerSx}>
+                    {drawer}
+                </Drawer> : <Drawer
                     variant="temporary"
                     open={mobileOpen}
-                    sx={{
-                        display: { xs: 'block', lg: 'none' },
-                        '& .MuiDrawer-paper': { boxSizing: 'border-box', width: drawerWidth },
-                    }}
+                    sx={temporaryDrawerSx}
                     onClose={handleDrawerToggle}
                     ModalProps={{
                         keepMounted: true, // Better open performance on mobile.
                     }}
                 >
                     {drawer}
-                </Drawer>
-                <Drawer
-                    variant="permanent"
-                    open
-                    sx={{
-                        display: { xs: 'none', lg: 'block' },
-                        '& .MuiDrawer-paper': { boxSizing: 'border-box', width: drawerWidth },
-                    }}>
-                    {drawer}
-                </Drawer>
+                </Drawer>}
                 <StyledDrawerContent style={props.contentStyle}>
                     {children}
                 </StyledDrawerContent>
@@ -256,9 +304,13 @@ const ResponsiveDrawer = React.memo((props) => {
     )
 
 }, (prev, next) => {
-    let equal = prev.menuItems.map(f=>f.key).join('-') === next.menuItems.map(f=>f.key).join('-') &&
+    // menuItems and headerRight are memoized in BaseLayout -> identity is enough (and, unlike
+    // comparing the keys, also sees changed names, icons or badges)
+    let equal = prev.menuItems === next.menuItems &&
+        prev.headerRight === next.headerRight &&
         prev.children[prev.children.length-1] === next.children[next.children.length-1] &&
         prev.logo === next.logo && prev.logoDark === next.logoDark && prev.title === next.title &&
+        prev.loading === next.loading &&
         prev.themeName === next.themeName
 
     return equal

@@ -7,13 +7,14 @@ import GenericForm from '../../../client/components/GenericForm'
 import {getType} from '../../../util/types.mjs'
 import {lintDataResolver} from '../util/dataResolverLint.mjs'
 
-// editor warning for params/props that are inserted into ${...} without escaping
-const lintUnescapedValues = (text) => lintDataResolver(text).map(({from, to, name}) => ({
+// editor warnings: params/props that are inserted into ${...} without escaping and
+// escaped quotes (\") that break the JSON of the segment when it is resolved
+const lintUnescapedValues = (text) => lintDataResolver(text).map(({from, to, name, kind}) => ({
     from,
     to,
     severity: 'warning',
     source: 'lunuc',
-    message: _t('DataResolverEditor.unescapedValue', {name})
+    message: kind === 'quote' ? _t('DataResolverEditor.escapedQuote') : _t('DataResolverEditor.unescapedValue', {name})
 }))
 
 const CodeEditor = (props) => <Async {...props} load={() =>import(/* webpackChunkName: "codeeditor" */ '../../../client/components/CodeEditor')}/>

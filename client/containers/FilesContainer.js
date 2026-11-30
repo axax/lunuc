@@ -29,11 +29,13 @@ import {
     SPACES_QUERY, LIST_QUERY, SEARCH_QUERY, OPERATION_MUTATION, DELETE_MUTATION, GIT_STATUS_QUERY, MAX_DELETE_NAMES,
     tr, notify, errorMessage, joinPath, splitPath, isValidName, isDir, readRecent, addRecent, updateUrl, download, gitCode,
     MAX_TABS, tabKey, readTabs, storeTabs, readExpanded, storeExpanded, readEdited, addEdited, createStatusStore,
-    readListWidth, storeListWidth, DEFAULT_LIST_WIDTH, MIN_LIST_WIDTH, isMod, shortcut
+    readListWidth, storeListWidth, DEFAULT_LIST_WIDTH, MIN_LIST_WIDTH, isMod, shortcut,
+    readTerminal, storeTerminal, DEFAULT_TERMINAL_HEIGHT, MIN_TERMINAL_HEIGHT
 } from '../components/files/util'
 import {
     StyledSpaces, StyledLayout, StyledPanel, StyledToolbar, StyledHeader, StyledRows, StyledSelectionBar,
-    StyledDeleteList, StyledSearchRow, StyledEmpty, StyledDropOverlay, StyledTabs, StyledResizer, ResizeHandle, StyledPane
+    StyledDeleteList, StyledSearchRow, StyledEmpty, StyledDropOverlay, StyledTabs, StyledResizer, ResizeHandle, StyledPane,
+    StyledEditorColumn, StyledTerminalResizer
 } from '../components/files/styles'
 import {Breadcrumb, SortButton, EntryRow, sortEntries} from '../components/files/FileList'
 import FileEditor from '../components/files/FileEditor'
@@ -43,6 +45,11 @@ import RecentPanel from '../components/files/RecentPanel'
 import QuickOpen from '../components/files/QuickOpen'
 import ShortcutsDialog from '../components/files/ShortcutsDialog'
 import FileInfoDialog from '../components/files/FileInfoDialog'
+import TerminalPanel from '../components/files/TerminalPanel'
+import ProjectSwitcher from '../components/files/ProjectSwitcher'
+import BranchSwitcher from '../components/files/BranchSwitcher'
+import CallSplitIcon from '@mui/icons-material/CallSplit'
+import TerminalIcon from '@mui/icons-material/Terminal'
 import KeyboardIcon from '@mui/icons-material/Keyboard'
 
 /*
@@ -57,6 +64,9 @@ import KeyboardIcon from '@mui/icons-material/Keyboard'
  * Parts: client/components/files/ (util, styles, FileList, FileEditor, EditorTabs, RecentPanel, GitPanel).
  */
 
+
+// pause after the last save before the list and the git status are refreshed (autosave while typing)
+const SAVE_REFRESH_DELAY = 2000
 
 const FilesContainer = (props) => {
     const {embedded, editOnly, history} = props
@@ -112,6 +122,9 @@ const FilesContainer = (props) => {
     const [quickOpen, setQuickOpen] = useState(false)
     const [showShortcuts, setShowShortcuts] = useState(false)
     const [tabMenu, setTabMenu] = useState(null)
+    // terminal below the editor {open, height}, kept in the browser
+    const [terminal, setTerminalState] = useState(readTerminal)
+    const editorColumnRef = useRef(null)
     // file / folder of the info dialog {space, path}
     const [infoTarget, setInfoTarget] = useState(null)
     // row of the tree to scroll to once it is rendered (reveal in tree)
@@ -221,12 +234,14 @@ const FilesContainer = (props) => {
         const marks = new Map()
         if (!gitStatus) return marks
         gitStatus.files.forEach(f => {
-            const parts = f.path.split('/')
+            // a new folder comes as "dir/": the folder itself gets the letter
+            const filePath = f.path.replace(/\/$/, '')
+            const parts = filePath.split('/')
             for (let i = 1; i < parts.length; i++) {
                 const d = '/' + parts.slice(0, i).join('/')
                 if (!marks.has(d)) marks.set(d, 'dir')
             }
-            marks.set('/' + f.path, gitCode(f))
+            marks.set('/' + filePath, gitCode(f))
         })
         return marks
     }, [gitStatus])
@@ -238,7 +253,8 @@ const FilesContainer = (props) => {
         storeExpanded(space, next)
     }
 
-    const loadDir = (d) => client.query({query: LIST_QUERY, fetchPolicy: 'no-cache', variables: {space, dir: d}})
+    // silent: errors are shown by the list itself (no error dialog)
+    const loadDir = (d) => client.query({query: LIST_QUERY, fetchPolicy: 'no-cache', silent: true, variables: {space, dir: d}})
         .then(response => response.data.listFiles)
 
     // root of the list and every expanded folder below it, in parallel
@@ -249,10 +265,16 @@ const FilesContainer = (props) => {
         const below = [...expandedRef.current].filter(d => d.indexOf(dir + '/') === 0)
         Promise.all([loadDir(dir), ...below.map(d => loadDir(d).catch(() => null))]).then(([root, ...children]) => {
             const next = {[dir]: root}
+            const gone = []
             below.forEach((d, i) => {
                 if (children[i]) next[d] = children[i]
+                else gone.push(d)
             })
             setTree(next)
+            // expanded folders that no longer exist (deleted outside, e.g. in a terminal) are forgotten
+            if (gone.length) {
+                setExpanded(new Set([...expandedRef.current].filter(d => gone.indexOf(d) < 0)))
+            }
             // selected entries that are gone (deleted, renamed) are deselected
             setChecked(c => {
                 if (!c.size) return c
@@ -295,13 +317,38 @@ const FilesContainer = (props) => {
         loadList()
     }, [loadList])
 
+    /*
+     * after a save (autosave while typing: every 1.5s) the list and the git status are refreshed once the
+     * saving stopped for a moment, and only the folders of the saved files (not the whole tree)
+     */
+    const savedRef = useRef({timer: null, space: null, dirs: new Set()})
+    const refreshAfterSaveRef = useRef(null)
     const onSaved = useCallback((tabSpace, path) => {
         setEdited(addEdited(tabSpace, path))
-        if (tabSpace === space) {
-            loadList()
-            loadGitStatus()
-        }
-    }, [space, loadList, loadGitStatus])
+        if (tabSpace !== space) return
+        const pending = savedRef.current
+        if (pending.space !== tabSpace) pending.dirs.clear()
+        pending.space = tabSpace
+        pending.dirs.add(splitPath(path).dir)
+        clearTimeout(pending.timer)
+        pending.timer = setTimeout(() => {
+            const dirs = [...pending.dirs]
+            pending.dirs.clear()
+            if (refreshAfterSaveRef.current) refreshAfterSaveRef.current(pending.space, dirs)
+        }, SAVE_REFRESH_DELAY)
+    }, [space])
+    useEffect(() => () => clearTimeout(savedRef.current.timer), [])
+    // latest render: tree / space / loadGitStatus of now, not of the save
+    refreshAfterSaveRef.current = (savedSpace, dirs) => {
+        if (savedSpace !== space) return
+        dirs.forEach(d => {
+            // only folders that are loaded (visible or expanded once)
+            if (tree[d]) {
+                loadDir(d).then(result => setTree(t => t[d] ? {...t, [d]: result} : t)).catch(() => {})
+            }
+        })
+        loadGitStatus()
+    }
 
     useEffect(() => {
         if (!search || !search.text) return
@@ -451,6 +498,37 @@ const FilesContainer = (props) => {
         handle.addEventListener('pointerup', end)
         handle.addEventListener('pointercancel', end)
     }
+    const setTerminal = (next) => {
+        setTerminalState(next)
+        storeTerminal(next)
+    }
+    const toggleTerminal = () => setTerminal({...terminal, open: !terminal.open})
+    // drag handle above the terminal (like the one of the list): only the css variable changes while dragging
+    const startTerminalResize = (e) => {
+        if (e.button !== 0 || !editorColumnRef.current) return
+        e.preventDefault()
+        const handle = e.currentTarget, column = editorColumnRef.current
+        const startY = e.clientY, startHeight = terminal.height
+        const max = Math.max(MIN_TERMINAL_HEIGHT, column.getBoundingClientRect().height - 160)
+        let height = startHeight
+        handle.setPointerCapture(e.pointerId)
+        handle.classList.add('dragging')
+        const move = (ev) => {
+            height = Math.round(Math.min(max, Math.max(MIN_TERMINAL_HEIGHT, startHeight - (ev.clientY - startY))))
+            column.style.setProperty('--files-terminal-height', height + 'px')
+        }
+        const end = () => {
+            handle.removeEventListener('pointermove', move)
+            handle.removeEventListener('pointerup', end)
+            handle.removeEventListener('pointercancel', end)
+            handle.classList.remove('dragging')
+            setTerminal({...terminal, height})
+        }
+        handle.addEventListener('pointermove', move)
+        handle.addEventListener('pointerup', end)
+        handle.addEventListener('pointercancel', end)
+    }
+
     const resetWidth = () => {
         setListWidth(DEFAULT_LIST_WIDTH)
         storeListWidth(DEFAULT_LIST_WIDTH)
@@ -523,6 +601,11 @@ const FilesContainer = (props) => {
     const deleteEntries = (toDelete) => {
         const paths = toDelete.map(e => e.path)
         return client.mutate({mutation: DELETE_MUTATION, variables: {space, paths}}).then(() => {
+            // deleted folders (and folders inside them) are no longer expanded
+            const expandedLeft = [...expandedRef.current].filter(d => !paths.some(p => d === p || d.indexOf(p + '/') === 0))
+            if (expandedLeft.length !== expandedRef.current.size) {
+                setExpanded(new Set(expandedLeft))
+            }
             loadList()
             notify(toDelete.length === 1 ? tr('done.delete', {name: toDelete[0].name}) : tr('done.deleteMulti', {count: toDelete.length}))
             removeTabs(t => t.space === space && paths.some(p => t.path === p || t.path.indexOf(p + '/') === 0))
@@ -634,7 +717,7 @@ const FilesContainer = (props) => {
     }
 
     // changed files of the repository that can be opened (F8 / arrows in the diff)
-    const changedFiles = gitStatus ? gitStatus.files.filter(f => gitCode(f) !== 'D') : []
+    const changedFiles = gitStatus ? gitStatus.files.filter(f => gitCode(f) !== 'D' && !f.path.endsWith('/')) : []
     const gotoChangedFile = (delta) => {
         if (!changedFiles.length) return
         const index = changedFiles.findIndex(f => '/' + f.path === file)
@@ -666,6 +749,9 @@ const FilesContainer = (props) => {
             const index = tabs.findIndex(t => tabKey(t) === activeKey)
             const delta = e.key === 'ArrowRight' ? 1 : -1
             selectTab(tabs[index < 0 ? 0 : (index + delta + tabs.length) % tabs.length])
+        } else if (e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'Backquote') {
+            e.preventDefault()
+            toggleTerminal()
         } else if (e.key === 'F8' && isGit) {
             e.preventDefault()
             gotoChangedFile(e.shiftKey ? -1 : 1)
@@ -745,20 +831,27 @@ const FilesContainer = (props) => {
 
     const content = <>
         <StyledSpaces>
-            <div data-chips>
-                {spaces.map(s => <Chip key={s.value} label={s.name} clickable
-                                       color={s.value === space ? 'primary' : 'default'}
-                                       variant={s.value === space ? 'filled' : 'outlined'}
-                                       onClick={() => navigate(s.value, '', null)}/>)}
-            </div>
+            <ProjectSwitcher spaces={spaces} current={space} onSelect={(value) => navigate(value, '', null)}
+                             recentSpaces={[...new Set([...edited, ...recent].map(r => r.space))]}/>
+            {isGit && gitStatus && <BranchSwitcher space={space} status={gitStatus} icon={<CallSplitIcon/>}
+                                                   onSwitched={() => {
+                                                       loadGitStatus()
+                                                       onFilesChanged()
+                                                   }}/>}
+            <span data-spacer/>
             <Tooltip title={tr('quickOpen') + ' (' + shortcut('mod+P') + ')'}>
                 <IconButton size="small" aria-label={tr('quickOpen')} onClick={() => setQuickOpen(true)}><SearchIcon fontSize="small"/></IconButton>
+            </Tooltip>
+            <Tooltip title={tr(terminal.open ? 'terminal.hide' : 'terminal.show') + ' (' + shortcut('ctrl+`') + ')'}>
+                <IconButton size="small" aria-label={tr('terminal.show')} color={terminal.open ? 'primary' : 'default'}
+                            onClick={toggleTerminal}><TerminalIcon fontSize="small"/></IconButton>
             </Tooltip>
             <Tooltip title={tr('shortcuts.title') + ' (?)'}>
                 <IconButton size="small" aria-label={tr('shortcuts.title')} onClick={() => setShowShortcuts(true)}><KeyboardIcon fontSize="small"/></IconButton>
             </Tooltip>
         </StyledSpaces>
-        <StyledLayout ref={layoutRef} data-has-file={file ? 'true' : 'false'} style={{'--files-list-width': listWidth + 'px'}}>
+        <StyledLayout ref={layoutRef} data-has-file={file ? 'true' : 'false'} data-fill={props.fill ? 'true' : undefined}
+                      style={{'--files-list-width': listWidth + 'px'}}>
             <StyledPanel data-panel="list" tabIndex={-1} style={{outline: 'none'}}
                          onKeyDown={(e) => {
                              if (e.key === 'Escape' && checked.size) {
@@ -872,15 +965,25 @@ const FilesContainer = (props) => {
                 <ResizeHandle title={tr('resizeHint')} onPointerDown={startResize} onDoubleClick={resetWidth}/>
             </StyledResizer>
 
-            <StyledPanel data-panel="editor">
-                <EditorTabs tabs={tabs} activeKey={activeKey} spaces={spaces} statusStore={statusStore}
-                            gitMark={(tab) => tab.space === space ? gitMarks.get(tab.path) : undefined}
-                            onSelect={selectTab} onClose={closeTab}
-                            onMenu={(tab, position) => setTabMenu({tab, position})}
-                            onCloseAll={() => closeTabs(tabs)}/>
-                {editors}
-                {!activeKey && recentPanel}
-            </StyledPanel>
+            <StyledEditorColumn data-panel="editor" ref={editorColumnRef}
+                                style={{'--files-terminal-height': terminal.height + 'px'}}>
+                <StyledPanel data-editor>
+                    <EditorTabs tabs={tabs} activeKey={activeKey} spaces={spaces} statusStore={statusStore}
+                                gitMark={(tab) => tab.space === space ? gitMarks.get(tab.path) : undefined}
+                                onSelect={selectTab} onClose={closeTab}
+                                onMenu={(tab, position) => setTabMenu({tab, position})}
+                                onCloseAll={() => closeTabs(tabs)}/>
+                    {editors}
+                    {!activeKey && recentPanel}
+                </StyledPanel>
+                {/* only with the absolute root of the space (known when the spaces are loaded) */}
+                {terminal.open && currentSpace && <>
+                    <StyledTerminalResizer data-terminal-resizer title={tr('terminal.resizeHint')}
+                                           onPointerDown={startTerminalResize}
+                                           onDoubleClick={() => setTerminal({...terminal, height: DEFAULT_TERMINAL_HEIGHT})}/>
+                    <TerminalPanel cwd={spaceRoot} onClose={toggleTerminal}/>
+                </>}
+            </StyledEditorColumn>
         </StyledLayout>
 
         {quickOpen && <QuickOpen space={space} spaceName={spaceName} recent={[...edited, ...recent]}
@@ -960,6 +1063,8 @@ FilesContainer.propTypes = {
     file: PropTypes.string,
     space: PropTypes.string,
     embedded: PropTypes.bool,
+    // fills the window (no admin layout around it, e.g. /admin/filesblank)
+    fill: PropTypes.bool,
     editOnly: PropTypes.bool
 }
 

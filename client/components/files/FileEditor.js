@@ -68,6 +68,8 @@ const StyledPreview = styled('div')(({theme}) => ({
     }
 }))
 
+const MARKDOWN_OPTIONS = {strict: true}
+
 const DIFF_LAYOUT_KEY = 'lunucFilesDiffLayout'
 // default: two columns, one column on small screens
 const readDiffLayout = () => {
@@ -347,7 +349,8 @@ const FileEditor = ({space, spaceRoot, explicitSave, filePath, editOnly, onClose
                                mergeValue={contentRef.current} type={editorType(name)}>{base.content || ''}</CodeEditor>
         }
     } else if (preview && isMarkdown(name)) {
-        body = <StyledPreview><MarkDown>{contentRef.current}</MarkDown></StyledPreview>
+        // strict: files of a project are of unknown origin (no raw html, no attributes, safe urls)
+        body = <StyledPreview><MarkDown options={MARKDOWN_OPTIONS}>{contentRef.current}</MarkDown></StyledPreview>
     } else {
         // contentRef: the editor is uncontrolled, when coming back from the diff it starts with the latest text
         body = <CodeEditor key={filePath + ':' + version} identifier={filePath} lineNumbers

@@ -172,6 +172,16 @@ export const readListWidth = () => {
 }
 export const storeListWidth = (width) => writeJson(LIST_WIDTH_KEY, width)
 
+// terminal below the editor: {open, height}
+const TERMINAL_KEY = 'lunucFilesTerminal'
+export const DEFAULT_TERMINAL_HEIGHT = 280
+export const MIN_TERMINAL_HEIGHT = 120
+export const readTerminal = () => {
+    const value = readJson(TERMINAL_KEY, {})
+    return {open: !!value.open, height: value.height >= MIN_TERMINAL_HEIGHT ? value.height : DEFAULT_TERMINAL_HEIGHT}
+}
+export const storeTerminal = (terminal) => writeJson(TERMINAL_KEY, terminal)
+
 // "vor 5 Minuten" in the language of the admin
 export const formatAgo = (time) => {
     const seconds = Math.round((Date.now() - time) / 1000)

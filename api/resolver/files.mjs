@@ -19,6 +19,8 @@ export const MAX_EDIT_SIZE = 1024 * 1024 // bigger files are offered as download
 const MAX_LIST_ENTRIES = 5000
 const MAX_SEARCH_HITS = 500
 const MAX_INDEX_FILES = 50000
+// lifetime of a download / preview link of the file browser
+const FILE_TOKEN_EXPIRES = '2m'
 const INDEX_MAX_DEPTH = 12
 const SEARCH_TIMEOUT = 20000
 // only for spaces that are no git repository (git grep respects .gitignore)
@@ -509,15 +511,25 @@ export const filesResolver = (db) => ({
             const spaceInfo = (await getSpaces()).find(s => s.root === base)
             return indexFiles(base, !!(spaceInfo && spaceInfo.git))
         },
-        // link to download / show a file of a space without login (5 hours), see server/util/tokenLink.mjs
+        /*
+         * link to download / show a file of a space without login, see server/util/tokenLink.mjs.
+         * Short lived (the link is used right away). inline only for images (preview), everything else is
+         * sent as download, so an html file never runs on the origin of the admin.
+         */
         fileTokenLink: async ({space, path: rel}, {context}) => {
             await checkFileAccess(db, context)
-            const {abs} = resolvePath(space, rel)
+            const {abs, root} = resolvePath(space, rel)
             const stat = await fs.stat(abs)
             if (!stat.isFile()) {
                 throw new Error('Not a file')
             }
-            return {token: jwt.sign({absPath: abs}, SECRET_KEY, {expiresIn: '5h'})}
+            // a symlink must not lead out of the space
+            const [real, realRoot] = await Promise.all([fs.realpath(abs), fs.realpath(root)])
+            if (!isInside(realRoot, real)) {
+                throw new Error('Path is not inside an allowed space')
+            }
+            const inline = IMAGE_EXTENSIONS.indexOf(path.extname(abs).substring(1).toLowerCase()) >= 0
+            return {token: jwt.sign({absPath: real, inline}, SECRET_KEY, {expiresIn: FILE_TOKEN_EXPIRES})}
         },
         fileInfo: async ({space, path: rel, dirSize}, {context}) => {
             await checkFileAccess(db, context)

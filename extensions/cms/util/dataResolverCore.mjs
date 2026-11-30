@@ -128,7 +128,37 @@ export const findSegmentStructureChange = (raw, templated) => {
  * Replaces the template expressions of one (raw) segment and returns the
  * resulting segment object. Moved 1:1 from resolveData.
  */
-export const templateSegment = (rawSegment, {scope, resolvedData, context, editmode, dynamic}) => {
+// segment strings whose repaired JSON was already reported - one log line per segment, not per request
+const REPORTED_REPAIRS_MAX = 500
+const reportedRepairs = new Set()
+
+const reportRepairedSegment = (segmentStr, parseError, {scope, index}) => {
+    if (reportedRepairs.has(segmentStr)) {
+        return
+    }
+    if (reportedRepairs.size >= REPORTED_REPAIRS_MAX) {
+        reportedRepairs.clear()
+    }
+    reportedRepairs.add(segmentStr)
+    console.warn(`dataResolver ${scope?.page?.slug || '?'} segment ${index ?? '?'}: invalid JSON after templating, ` +
+        `repaired (${parseError}). Most likely an escaped quote - backslashes are resolved once, ` +
+        `write \\\\\\" for a quote (the data resolver editor marks such places)`)
+}
+
+// "if" that is false without any template expression
+const isStaticFalse = (value) => value === false || value === 'false' || value === '${false}'
+
+export const templateSegment = (rawSegment, {scope, resolvedData, context, editmode, dynamic, index}) => {
+    // switched off segment (e.g. "if": "${false}" for debugging): skipped by the caller anyway,
+    // no need to template it. Only a static debug key is kept, a templated one is not evaluated
+    if (isStaticFalse(rawSegment.if)) {
+        const skipped = {if: false}
+        if (rawSegment.debug && !isDynamicValue(rawSegment.debug)) {
+            skipped.debug = rawSegment.debug
+        }
+        return skipped
+    }
+
     let tempBrowser
     if (rawSegment.website) {
         // exclude pipline from replacements
@@ -168,6 +198,9 @@ export const templateSegment = (rawSegment, {scope, resolvedData, context, editm
         const parsedJson = fixAndParseJSON(replacedSegmentStr)
         if(!parsedJson.fixed && parsedJson.errors.length > 0) {
             throw new Error(parsedJson.errors[0])
+        }
+        if (parsedJson.parseError) {
+            reportRepairedSegment(segmentStr, parsedJson.parseError, {scope, index})
         }
         segment = parsedJson.json
 

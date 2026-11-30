@@ -57,7 +57,9 @@ const parseBranch = (line) => {
 }
 
 const readStatus = async (root) => {
-    const out = (await runGit(root, ['status', '--porcelain=v1', '-z', '--branch', '--untracked-files=all'])).toString('utf8')
+    // normal: a folder that only contains new files is one entry ("logs/") instead of every file in it
+    // (much faster with many untracked files, e.g. logs or caches)
+    const out = (await runGit(root, ['status', '--porcelain=v1', '-z', '--branch', '--untracked-files=normal'])).toString('utf8')
     const parts = out.split('\0')
     const result = parts[0].startsWith('## ') ? parseBranch(parts[0]) : {}
     const files = []
@@ -94,11 +96,39 @@ const checkRef = (ref) => {
 }
 
 // diff of the selected files (base of the ai commit message), shortened
-const diffText = async (root, files) => {
+/*
+ * folders -> the changed files in them (modified / deleted against HEAD and new, not ignored files).
+ * Folders appear as "dir/" in the status (new folder) or can be passed as path; files stay as they are.
+ */
+const expandFolders = async (root, paths) => {
+    const result = []
+    for (const p of paths) {
+        const stat = await fs.lstat(path.join(root, p)).catch(() => null)
+        if (!stat || !stat.isDirectory()) {
+            result.push(p)
+            continue
+        }
+        const [changed, untracked] = await Promise.all([
+            runGit(root, ['--literal-pathspecs', 'diff', '--name-only', '-z', 'HEAD', '--', p]).then(b => b.toString('utf8'), () => ''),
+            runGit(root, ['--literal-pathspecs', 'ls-files', '-z', '--others', '--exclude-standard', '--', p]).then(b => b.toString('utf8'), () => '')
+        ])
+        result.push(...(changed + '\0' + untracked).split('\0').filter(f => f))
+    }
+    return [...new Set(result)]
+}
+
+const diffText = async (root, paths) => {
     const status = await readStatus(root)
-    const byPath = new Map(status.files.map(f => [f.path, f]))
-    const tracked = files.filter(f => byPath.has(f) && byPath.get(f).index !== '?')
-    const untracked = files.filter(f => byPath.has(f) && byPath.get(f).index === '?')
+    const byPath = new Map(status.files.map(f => [f.path.replace(/\/$/, ''), f]))
+    // a new folder: all files in it count as new
+    const files = await expandFolders(root, paths)
+    const isNew = (f) => {
+        const entry = byPath.get(f)
+        if (entry) return entry.index === '?'
+        return [...byPath.keys()].some(k => byPath.get(k).index === '?' && f.indexOf(k + '/') === 0)
+    }
+    const tracked = files.filter(f => byPath.has(f) && !isNew(f))
+    const untracked = files.filter(f => isNew(f))
     let text = ''
     if (tracked.length) {
         const base = status.initial ? ['diff', '--cached'] : ['diff', 'HEAD']
@@ -288,7 +318,17 @@ export const gitResolver = (db) => ({
             if (!paths || !paths.length) {
                 throw new Error('No files selected')
             }
-            const files = [...new Set(paths.map(p => repoPath(root, p)))]
+            // folders: every changed / new file in it (each one gets a copy, ignored files stay)
+            const folders = new Set()
+            const given = [...new Set(paths.map(p => repoPath(root, p)))]
+            await Promise.all(given.map(async p => {
+                const stat = await fs.lstat(path.join(root, p)).catch(() => null)
+                if (stat && stat.isDirectory()) folders.add(p)
+            }))
+            const files = await expandFolders(root, given)
+            if (!files.length) {
+                return {restored: [], removed: [], backup: []}
+            }
             // nothing is discarded without a copy to undo it (also new files that were never committed)
             const backup = await backupFiles(root, files)
             const inHead = await Promise.all(files.map(f => runGit(root, ['cat-file', '-e', 'HEAD:./' + f]).then(() => true, () => false)))
@@ -308,6 +348,18 @@ export const gitResolver = (db) => ({
                         await fs.unlink(abs)
                     }
                 }))
+                // folders that are empty now are removed too (deepest first; rmdir fails if something is left)
+                const dirs = new Set()
+                removed.forEach(f => {
+                    let d = path.dirname(f)
+                    while (d && d !== '.' && [...folders].some(folder => d === folder || d.indexOf(folder + '/') === 0)) {
+                        dirs.add(d)
+                        d = path.dirname(d)
+                    }
+                })
+                for (const d of [...dirs].sort((a, b) => b.length - a.length)) {
+                    await fs.rmdir(path.join(root, d)).catch(() => {})
+                }
             }
             return {restored, removed, backup}
         },
