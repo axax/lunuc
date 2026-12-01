@@ -167,9 +167,10 @@ class SimpleSelect extends React.Component {
         if (this.props.freeSolo && !this.props.multi) {
             return this.renderFreeSolo()
         }
-        const {onChange, slotProps = {}, items, label, readOnly, className, multi, disabled, hint, fullWidth, error, style, sx, searchable, searchPlaceholder} = this.props
+        const {onChange, slotProps = {}, items, label, readOnly, className, multi, disabled, hint, fullWidth, error, style, sx, searchable, searchPlaceholder, size} = this.props
         const name = this.props.name || ('name_' + Math.random())
-        let value = this.props.value===undefined?'':this.props.value
+        // null (e.g. an unset property in a form) like undefined: mui warns about an out-of-range value otherwise
+        let value = this.props.value===undefined || this.props.value===null?'':this.props.value
         if (value) {
             if (multi && value.constructor !== Array) {
                 value = [value]
@@ -182,6 +183,7 @@ class SimpleSelect extends React.Component {
         const SearchIcon = searchable ? getIconByKey('search') : null
         return <FormControl className={className}
                             sx={sx}
+                            size={size}
                             disabled={disabled}
                             fullWidth={fullWidth}
                             style={style}

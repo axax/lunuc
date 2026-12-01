@@ -1,7 +1,6 @@
 import React from 'react'
 import PropTypes from 'prop-types'
-import JsonDomEditor from './JsonDomEditor'
-import {Tabs, Tab, CodeIcon, WebIcon, SubjectIcon} from 'ui/admin'
+import {Tabs, Tab, CodeIcon, SubjectIcon} from 'ui/admin'
 import {getComponentByKey} from '../util/jsonDomUtil'
 import {jsonPropertyTemplates, jsonTemplates} from './templates/template'
 import Async from '../../../client/components/Async'
@@ -121,23 +120,21 @@ class TemplateEditor extends React.Component {
     render() {
         const {component, fabButtonStyle, onScroll, scrollPosition, onFullSize, identifier} = this.props
         const {data, type, error} = this.state
-        const currentTab = (!component && this.state.tab === 2 ? 0 : this.state.tab) || 0
+        // tabs: 0 = code, 2 = scope (only when editing a component); old stored value 1 (visual editor, removed) -> code
+        const currentTab = component && this.state.tab === 2 ? 2 : 0
 
         return <>
-            <StyledTabs
+            {component && <StyledTabs
                 value={currentTab}
                 onChange={this.handleTabChange.bind(this)}
                 variant="fullWidth"
                 indicatorColor="primary"
                 textColor="primary"
-                is50Percentage={component ? false : true}
+                is50Percentage={true}
             >
-                <StyledTab icon={<CodeIcon/>}/>
-                {type === 'json' &&
-                <StyledTab icon={<WebIcon/>}/>}
-                {component &&
-                <StyledTab icon={<SubjectIcon/>}/>}
-            </StyledTabs>
+                <StyledTab value={0} icon={<CodeIcon/>}/>
+                <StyledTab value={2} icon={<SubjectIcon/>}/>
+            </StyledTabs>}
             {currentTab === 0 && <TabContainer>
                 <CodeEditor onScroll={onScroll}
                             controlled={this.props.controlled}
@@ -160,10 +157,7 @@ class TemplateEditor extends React.Component {
                             type={type}>{data}</CodeEditor>
 
             </TabContainer>}
-            {currentTab === 1 && <TabContainer>
-                <JsonDomEditor onChange={this.handleChange.bind(this)}>{data}</JsonDomEditor>
-            </TabContainer>}
-            {component && currentTab === 2 && <TabContainer>
+            {currentTab === 2 && <TabContainer>
                 <CodeEditor showFab fabButtonStyle={fabButtonStyle} lineNumbers type="json" readOnly>
                     {JSON.stringify(component.scope, (key, val) => {
                         if (['root', 'parent'].indexOf(key) >= 0) {

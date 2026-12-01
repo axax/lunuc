@@ -494,6 +494,14 @@ export const htmlToBlocks = (html, {baseUrl} = {}) => {
         if (h) blocks.push({type: 'html', html: h})
         buf = []
     }
+    // only links that can't run code: http(s), mailto, tel and relative ones (no javascript:, data:, vbscript: -
+    // also not in upper case or with whitespace / control characters in front, which browsers ignore)
+    const safeHref = u => {
+        if (!u) return ''
+        const clean = String(u).replace(/[\u0000-\u0020\u007f-\u009f]/g, '')
+        if (/^[a-z][a-z0-9+.-]*:/i.test(clean) && !/^(https?|mailto|tel):/i.test(clean)) return ''
+        return String(u).trim()
+    }
     const absUrl = u => {
         if (!u) return ''
         try {
@@ -518,8 +526,8 @@ export const htmlToBlocks = (html, {baseUrl} = {}) => {
                 const inner = inline(c)
                 if (tag === 'br') out += '<br>'
                 else if (tag === 'a') {
-                    const href = absUrl(c.attribs.href)
-                    out += href && !href.startsWith('javascript:') ? `<a href="${esc(href)}"${/^https?:/.test(href) ? ' target="_blank" rel="noopener"' : ''}>${inner}</a>` : inner
+                    const href = safeHref(absUrl(c.attribs.href))
+                    out += href ? `<a href="${esc(href)}"${/^https?:/.test(href) ? ' target="_blank" rel="noopener"' : ''}>${inner}</a>` : inner
                 } else if (['strong', 'b'].includes(tag)) out += inner.trim() ? `<strong>${inner}</strong>` : inner
                 else if (['em', 'i'].includes(tag)) out += inner.trim() ? `<em>${inner}</em>` : inner
                 else if (['u', 'sup', 'sub'].includes(tag)) out += `<${tag}>${inner}</${tag}>`
@@ -1418,11 +1426,12 @@ const typeOf = (fileName, mimeType) => {
  * converts a file (buffer + fileName/mimeType), a web page (url), html or text into blocks
  * ({type: 'html', html} / {type: 'image', media}), neighbouring text blocks are merged
  * options: {importImages: true, uploadDir, resolver, allowPrivateUrls: false,
+ *           sourceMedia ({_id, name, mimeType}: the input is this existing media - a picture is used as it is, no copy),
  *           maxPages (pdf, default all), formatting: true (false: no LibreOffice round trip only for bold cells)}
  */
 const contentToBlocks = async ({db, context, buffer, fileName = '', mimeType = '', url, html, text, options = {}}) => {
     const warnings = [], medias = []
-    const {importImages = true, uploadDir, resolver, allowPrivateUrls = false, maxPages, formatting = true} = options
+    const {importImages = true, uploadDir, resolver, allowPrivateUrls = false, maxPages, formatting = true, sourceMedia} = options
     const mediaOpts = {db, context, uploadDir, resolver, warnings}
     let type, title = ''
 
@@ -1548,9 +1557,14 @@ const contentToBlocks = async ({db, context, buffer, fileName = '', mimeType = '
             }
         }
     } else if (type === 'image') {
-        const m = await createImageMedia({...mediaOpts, buffer, name: fileName || 'bild.jpg'})
-        medias.push(m)
-        blocks.push({type: 'image', media: m})
+        if (sourceMedia && sourceMedia._id) {
+            // a picture of the media library: used as it is (no copy)
+            blocks.push({type: 'image', media: sourceMedia})
+        } else {
+            const m = await createImageMedia({...mediaOpts, buffer, name: fileName || 'bild.jpg'})
+            medias.push(m)
+            blocks.push({type: 'image', media: m})
+        }
     }
 
     // neighbouring text blocks into one rich text

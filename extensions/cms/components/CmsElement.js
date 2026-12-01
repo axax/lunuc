@@ -4,12 +4,10 @@ import {
     SimpleDialog
 } from 'ui/admin'
 import {getJsonDomElements, createElementByKeyFromList, replaceUidPlaceholder} from '../util/elements'
-import InputBase from '@mui/material/InputBase'
+import SidebarSearch from './SidebarSearch'
 import IconButton from '@mui/material/IconButton'
 import Tooltip from '@mui/material/Tooltip'
 import {styled, alpha} from '@mui/material/styles'
-import SearchIcon from '@mui/icons-material/Search'
-import CloseIcon from '@mui/icons-material/Close'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator'
 import AddIcon from '@mui/icons-material/Add'
@@ -51,27 +49,6 @@ const StyledRoot = styled('div')(({theme}) => ({
     display: 'flex',
     flexDirection: 'column',
     gap: theme.spacing(1)
-}))
-
-const StyledSearch = styled('div')(({theme, dense}) => ({
-    display: 'flex',
-    alignItems: 'center',
-    gap: '4px',
-    padding: dense ? '2px 4px 2px 8px' : '4px 6px 4px 10px',
-    borderRadius: '8px',
-    border: `1px solid ${theme.palette.divider}`,
-    backgroundColor: theme.palette.background.paper,
-    color: theme.palette.text.secondary,
-    transition: 'border-color .15s, box-shadow .15s',
-    '&:focus-within': {
-        borderColor: theme.palette.primary.main,
-        boxShadow: `0 0 0 3px ${alpha(theme.palette.primary.main, 0.15)}`
-    },
-    ...(dense && {
-        position: 'sticky',
-        top: 0,
-        zIndex: 1
-    })
 }))
 
 const StyledHint = styled('div')(({theme}) => ({
@@ -138,8 +115,8 @@ const StyledGrid = styled('div')(({dense}) => ({
 }))
 
 const StyledTile = styled('div', {
-    shouldForwardProp: (prop) => prop !== 'dense' && prop !== 'disabled' && prop !== 'dragging' && prop !== 'variant'
-})(({theme, dense, disabled, dragging, variant}) => ({
+    shouldForwardProp: (prop) => prop !== 'dense' && prop !== 'disabled' && prop !== 'dragging' && prop !== 'variant' && prop !== 'selectable'
+})(({theme, dense, disabled, dragging, variant, selectable}) => ({
     position: 'relative',
     display: 'flex',
     flexDirection: 'column',
@@ -156,7 +133,7 @@ const StyledTile = styled('div', {
     outline: 'none',
     transition: 'border-color .15s, box-shadow .15s, transform .15s, color .15s, opacity .15s',
     opacity: dragging ? 0.4 : 1,
-    cursor: disabled ? 'not-allowed' : variant === 'add' ? 'pointer' : 'grab',
+    cursor: disabled ? 'not-allowed' : variant === 'add' || selectable ? 'pointer' : 'grab',
     ...(disabled && {
         opacity: 0.45
     }),
@@ -226,7 +203,9 @@ const StyledEmpty = styled('div')(({theme}) => ({
 // - dense: smaller tiles, e.g. when used inside a GenericForm
 // - hideAddCustom: hide the button to create / edit custom elements
 export default function CmsElement(props) {
-    const {dense, disabled, hideAddCustom} = props
+    // onSelect: selection mode (e.g. the dialog "add element"): a click selects the element, no drag & drop,
+    // only the built-in elements (custom elements are inserted by drag & drop)
+    const {dense, disabled, hideAddCustom, onSelect} = props
 
     // preact calls function components with the component instance as `this`;
     // the drag util needs it to find the dom node of the drag source
@@ -284,7 +263,7 @@ export default function CmsElement(props) {
     customElements.forEach(element => {
         customGroup.items.push({element, isCustom: true})
     })
-    if (customGroup.items.length > 0 || !hideAddCustom) {
+    if (!onSelect && (customGroup.items.length > 0 || !hideAddCustom)) {
         groups.push(customGroup)
     }
 
@@ -301,6 +280,11 @@ export default function CmsElement(props) {
     const searchTerm = search.trim().toLowerCase()
     const matches = (item) => !searchTerm || (item.element.name || '').toLowerCase().indexOf(searchTerm) >= 0
 
+
+    const selectElement = (element, id) => {
+        rememberRecent(id)
+        onSelect(createElementByKeyFromList(element.defaults.$inlineEditor.elementKey, allElements))
+    }
 
     const renderTile = ({element, isCustom}, groupKey) => {
         const id = getElementId(element, isCustom)
@@ -320,9 +304,18 @@ export default function CmsElement(props) {
                 tabIndex={disabled ? -1 : 0}
                 aria-label={element.name}
                 aria-disabled={disabled}
-                draggable={!disabled}
-                onDrag={onJsonDomDrag}
+                selectable={!!onSelect}
+                onClick={onSelect && !disabled ? () => selectElement(element, id) : undefined}
+                onKeyDown={onSelect && !disabled ? (e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        selectElement(element, id)
+                    }
+                } : undefined}
+                draggable={!disabled && !onSelect}
+                onDrag={onSelect ? undefined : onJsonDomDrag}
                 onDragStart={(e) => {
+                    if (onSelect) return
                     e.stopPropagation()
                     if (!JsonDomDraggable.element) {
                         JsonDomDraggable.element = self
@@ -337,6 +330,7 @@ export default function CmsElement(props) {
                     setTimeout(() => setDraggingId(id), 0)
                 }}
                 onDragEnd={(e) => {
+                    if (onSelect) return
                     onJsonDomDragEnd(e)
                     setDraggingId(null)
                     rememberRecent(id)
@@ -574,26 +568,15 @@ export default function CmsElement(props) {
     })
 
     return <StyledRoot>
-        <StyledSearch dense={dense}>
-            <SearchIcon sx={{fontSize: 18}}/>
-            <InputBase value={search}
+        <SidebarSearch value={search}
                        placeholder={_t('CmsElement.search')}
-                       inputProps={{'aria-label': _t('CmsElement.search')}}
-                       sx={{flex: 1, fontSize: '0.85rem'}}
-                       onKeyDown={(e) => {
-                           if (e.key === 'Escape') {
-                               setSearch('')
-                           }
-                       }}
-                       onChange={(e) => setSearch(e.target.value)}/>
-            {search && <IconButton size="small"
-                                   aria-label={_t('CmsElement.clearSearch')}
-                                   onClick={() => setSearch('')}><CloseIcon sx={{fontSize: 16}}/></IconButton>}
-        </StyledSearch>
+                       clearLabel={_t('CmsElement.clearSearch')}
+                       onChange={setSearch}
+                       sx={dense ? {position: 'sticky', top: 0, zIndex: 1} : undefined}/>
 
         <StyledHint>
-            <DragIndicatorIcon sx={{fontSize: 16}}/>
-            <span>{disabled ? _t('CmsElement.disabledHint') : _t('CmsElement.dragHint')}</span>
+            {!onSelect && <DragIndicatorIcon sx={{fontSize: 16}}/>}
+            <span>{disabled ? _t('CmsElement.disabledHint') : onSelect ? _t('CmsElement.selectHint') : _t('CmsElement.dragHint')}</span>
         </StyledHint>
 
         {content}

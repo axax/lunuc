@@ -40,6 +40,22 @@ if (fs.existsSync('/etc/lunuc/buildconfig.json')) {
 const PACKAGE_JSON = require('./package.json')
 
 
+// Inline script util/ssrFallbackScript.html, minified: it is part of every index html, the
+// comments stay in the source file only. ie8: the output must stay ES3 (runs in every browser
+// that runs javascript at all). Terser not available or failing -> the script as it is
+const readSsrFallbackScript = () => {
+    const html = fs.readFileSync(path.join(__dirname, 'util/ssrFallbackScript.html'), 'utf8')
+        .replace(/^<!--[\s\S]*?-->\s*/, '').trim()
+    try {
+        const code = /^<script>([\s\S]*)<\/script>$/.exec(html)[1]
+        const result = require('terser').minify_sync(code, {ie8: true, ecma: 5, format: {comments: false}})
+        return '<script>' + result.code + '</script>'
+    } catch (e) {
+        console.warn('ssrFallbackScript not minified', e.message)
+        return html
+    }
+}
+
 const APP_VALUES = {
     DEV_MODE,
     BUILD_NUMBER,
@@ -49,6 +65,9 @@ const APP_VALUES = {
     APP_COLOR: '#2196f3',
     HTML_HEAD: '',
     BASE_POLYFILL: '!window.Promise || !Promise.prototype.finally || !window.URL || !Object.values || !Object.assign || !window.Map || !window.Set || !window.Symbol',
+    // fallback to the server side rendered page (see util/browserSupport.mjs). One source for
+    // index.html, index.min.html and the hostrule templates: ${SSR_FALLBACK_SCRIPT}
+    SSR_FALLBACK_SCRIPT: readSsrFallbackScript(),
     ...APP_CONFIG.options
 }
 

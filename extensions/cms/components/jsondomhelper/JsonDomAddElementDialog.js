@@ -1,25 +1,20 @@
 import React from 'react'
 import {
-    TextField,
-    InputAdornment,
-    AutoAwesomeIconButton,
     SimpleDialog,
-    SimpleSelect
+    Box,
+    Button
 } from 'ui/admin'
-import {createElementByKeyFromList, getJsonDomElements} from '../../util/elements'
+import CmsElement from '../CmsElement'
+import {getIconByKey} from '../../../../client/components/ui/impl/material/icon'
 import GenericForm from '../../../../client/components/GenericForm'
 import Util from '../../../../client/util/index.mjs'
 import {CAPABILITY_MANAGE_CMS_TEMPLATE} from '../../constants/index.mjs'
 import {_t} from '../../../../util/i18n.mjs'
-import Async from '../../../../client/components/Async'
-import {openWindow} from "../../../../client/util/window";
+import CmsContentImport from '../CmsContentImport'
 
-const CodeEditor = (props) => <Async {...props} load={() =>import(/* webpackChunkName: "codeeditor" */ '../../../../client/components/CodeEditor')}/>
 
 
 export default function JsonDomAddElementDialog(props){
-
-    const availableJsonElements = getJsonDomElements(null, {advanced: Util.hasCapability(_app_.user, CAPABILITY_MANAGE_CMS_TEMPLATE)})
 
     const [currentElement, setCurrentElement] = React.useState(props.currentElement)
     React.useEffect(() => {
@@ -27,44 +22,17 @@ export default function JsonDomAddElementDialog(props){
     }, [props.currentElement])
 
     const [form, setForm] = React.useState(null)
-    const [aiAssistent, setAiAssistent] = React.useState({promt:''})
 
     return <SimpleDialog fullWidth={true}
                          maxWidth="lg"
                          key="dialogProps"
                          open={true}
                          onClose={(event)=>{
-                             if(event.key==='fromHtml'){
-                                 const win = openWindow({url:`/system/converter/html2json?preview=true`})
-                                 setTimeout(()=>{
-                                     win.addEventListener('beforeunload', (e) => {
-                                         if (win.returnValue) {
-                                             props.onClose({key:'save'}, JSON.parse(win.returnValue),null,props.payload)
-                                         }
-                                     })
-                                 },500)
-                             }else if(event.key==='editParent'){
+                             if(event.key==='editParent'){
                                  props.onSelectParent(props.payload)
-                             }else if(event.key==='save' && aiAssistent.answer){
-
-                                 fetch(`/lunucapi/system/html2json?html=${encodeURIComponent(aiAssistent.answer)}`).then(response => response.json())
-                                .then(data => {
-                                    const newElement = {
-                                        tagName:'div',
-                                        defaults: {
-                                            $inlineEditor: {
-                                                allowDrop: true,
-                                                elementKey: 'custom'
-                                            },
-                                            p: {
-                                                'data-element-key': 'custom'
-                                            },
-                                            c: data.json
-                                        }
-                                    }
-                                    props.onClose(event, newElement, form, props.payload)
-                                 })
-
+                             }else if(event.key==='Escape'){
+                                 // escape: like cancel (also while no element is chosen yet)
+                                 props.onClose({key: 'cancel'}, currentElement, form, props.payload)
                              }else if(event.key==='cancel' || currentElement){
                                  props.onClose(event, currentElement, form, props.payload)
                              }
@@ -75,11 +43,6 @@ export default function JsonDomAddElementDialog(props){
                                  label:_t('CmsViewEditorContainer.editParentComponent'),
                                  type: 'secondary'
                              },
-                             props.showElementSelector && {
-                                 key: 'fromHtml',
-                                 label: _t('TemplateEditor.insertFromHtml'),
-                                 type: 'secondary'
-                             },
                              {
                                  divider:true,
                                  key: 'cancel',
@@ -88,63 +51,38 @@ export default function JsonDomAddElementDialog(props){
                              },
                              {
                                  key: 'save',
-                                 label: currentElement?_t('core.save'):_t('core.add'),
+                                 // adding (selection step before) -> "add", editing an existing element -> "save"
+                                 label: currentElement && !props.showElementSelector ? _t('core.save') : _t('core.add'),
+                                 // nothing chosen yet
+                                 disabled: props.showElementSelector && !currentElement,
                                  type: 'primary'
                              }]}
-                         title={_t('JsonDomAddElementDialog.editElement',{name: `${currentElement && currentElement.name? '(' + currentElement.name + ')' : ''}`})}>
+                         title={props.showElementSelector ? _t('JsonDomAddElementDialog.addElement') + (currentElement && currentElement.name ? ' (' + currentElement.name + ')' : '') :
+                             _t('JsonDomAddElementDialog.editElement',{name: `${currentElement && currentElement.name? '(' + currentElement.name + ')' : ''}`})}>
 
-        {props.showElementSelector && <SimpleSelect
-            sx={{width: 'calc(50% - 16px)' }}
-            label={_t('JsonDomAddElementDialog.selectElement')}
-            value={currentElement && currentElement.defaults && currentElement.defaults.$inlineEditor.elementKey}
-            onChange={(e) => {
-                const value = e.target.value
-                const item = createElementByKeyFromList(value, availableJsonElements)
-                setAiAssistent({promt:''})
+        {/* selection: the element palette (search, recently used, groups) - a click selects the element */}
+        {/* content from a file, web page, text or the AI: inserted at this place (not when wrapping an element) */}
+        {props.showElementSelector && !currentElement && props.onInsertElements && !(props.payload && props.payload.wrap) &&
+            <CmsContentImport onApply={(elements) => props.onInsertElements(elements)}/>}
+
+        {props.showElementSelector && !currentElement &&
+            <CmsElement onSelect={(item) => {
                 setCurrentElement(item)
-            }}
-            items={availableJsonElements}
-        />}
+            }} hideAddCustom advanced={Util.hasCapability(_app_.user, CAPABILITY_MANAGE_CMS_TEMPLATE)}/>}
 
+        {/* selected element: name and icon, back to the selection */}
+        {props.showElementSelector && currentElement && (() => {
+            const Icon = getIconByKey(currentElement.icon)
+            return <Box sx={{
+                display: 'flex', alignItems: 'center', gap: 1.5, mb: 2, px: 1.5, py: 1,
+                borderRadius: 2, border: '1px solid', borderColor: 'divider'
+            }}>
+                {Icon && <Box sx={{display: 'flex', color: 'primary.main'}}><Icon/></Box>}
+                <Box sx={{flex: 1, fontWeight: 600}}>{currentElement.name}</Box>
+                <Button size="small" onClick={() => setCurrentElement(null)}>{_t('JsonDomAddElementDialog.changeElement')}</Button>
+            </Box>
+        })()}
 
-        {props.showElementSelector &&  Util.hasCapability(_app_.user, CAPABILITY_MANAGE_CMS_TEMPLATE) && <TextField placeholder={_t('JsonDomAddElementDialog.createElementAiPlaceholder')}
-                   label={_t('JsonDomAddElementDialog.createElementAi')}
-                   sx={{width: 'calc(50% - 16px)' }}
-                   value={aiAssistent.promt}
-                   onChange={(e)=>{
-                       setCurrentElement(null)
-                       setAiAssistent({...aiAssistent,promt: e.target.value})
-                   }}
-                   slotProps={{
-                       input: {
-                           endAdornment: (
-                               <InputAdornment position="end">
-                                   <AutoAwesomeIconButton disabled={aiAssistent.running || !aiAssistent.promt}
-                                                          color="primary" onClick={() => {
-                                       setAiAssistent({...aiAssistent, running: true})
-                                       const contextInstructions = `the answer must be plain html code without code marker and instructions`
-                                       fetch(`/lunucapi/system/llm?stream=true&contextInstructions=${encodeURIComponent(contextInstructions)}&content=${encodeURIComponent(aiAssistent.promt)}`).then(async response => {
-                                           const reader = response.body.getReader()
-                                           let answer = ''
-                                           while (true) {
-                                               const chunk = await reader.read()
-                                               answer += new TextDecoder().decode(chunk.value)
-                                               setAiAssistent({...aiAssistent, running: !chunk.done, answer: answer})
-                                               if (chunk.done) {
-                                                   break
-                                               }
-                                           }
-                                       })
-                                   }}>
-                                   </AutoAwesomeIconButton>
-                               </InputAdornment>
-                           )
-                       }
-                   }}/>}
-
-        {aiAssistent.answer && <CodeEditor lineNumbers type="html" height="auto" identifier={`aiAnswer${aiAssistent.answer.length}`}>
-            {aiAssistent.answer}
-        </CodeEditor>}
 
         {currentElement && currentElement.options &&
             <GenericForm primaryButton={false}

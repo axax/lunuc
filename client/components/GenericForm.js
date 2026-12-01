@@ -1596,6 +1596,20 @@ class GenericForm extends React.Component {
     createInputField(params) {
         // hook must be called on every render in the same order
         const theme = useTheme()
+        // readOnlyWhen: {field: 'otherFieldKey', props: {label, helperText}} - read-only (with the given props)
+        // as long as the other field of the form is set, e.g. a text with a global translation.
+        // One cached variant per field, so the render cache below works as usual (it changes with the switch)
+        if (params.field && params.field.readOnlyWhen && this.state.fields && this.state.fields[params.field.readOnlyWhen.field]) {
+            if (!this._readOnlyVariants) {
+                this._readOnlyVariants = new WeakMap()
+            }
+            let variant = this._readOnlyVariants.get(params.field)
+            if (!variant) {
+                variant = {...params.field, ...params.field.readOnlyWhen.props, readOnly: true, readOnlyWhen: undefined}
+                this._readOnlyVariants.set(params.field, variant)
+            }
+            params = {...params, field: variant}
+        }
         const {field, value, currentFormFields, fieldKey, languageCode, cacheExtra} = params
         const {state, props} = this
 

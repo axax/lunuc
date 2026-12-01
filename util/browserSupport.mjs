@@ -8,8 +8,9 @@
 //  2. server side rendered page: browsers below MIN_JS_VERSION can't run the bundle at all and
 //     get the prerendered html without scripts (server/server.mjs sendIndexFile). Browsers that
 //     slip through the user agent check (unknown agents, missing ES5 basics, errors while the
-//     bundle starts) switch to it on their own: the inline script in index.html / index.min.html
-//     sets the SSR_FALLBACK_COOKIE and reloads the page
+//     bundle starts) switch to it on their own: the inline script util/ssrFallbackScript.html
+//     (in index.html, index.min.html and the hostrule templates as ${SSR_FALLBACK_SCRIPT}, see
+//     webpack.config.js) sets the SSR_FALLBACK_COOKIE and reloads the page
 //  3. http instead of https: browsers below MIN_TLS_VERSION can't open the https site (no TLS 1.2,
 //     root certificate of the current certificates unknown) and are not redirected to https.
 //     The same for operating systems below MIN_OS_VERSION_FOR_TLS (see there)

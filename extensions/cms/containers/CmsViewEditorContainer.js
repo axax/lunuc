@@ -40,6 +40,7 @@ import Drawer from '@mui/material/Drawer'
 import DisplaySettingsIcon from '@mui/icons-material/DisplaySettings'
 import AppsIcon from '@mui/icons-material/Apps'
 import CodeIcon from '@mui/icons-material/Code'
+import AccountTreeIcon from '@mui/icons-material/AccountTree'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import BottomNavigation from '@mui/material/BottomNavigation'
 import BottomNavigationAction from '@mui/material/BottomNavigationAction'
@@ -73,14 +74,13 @@ import JsonDomHelper from '../components/JsonDomHelper'
 import CmsRelatedPages from '../components/CmsRelatedPages'
 import CmsPageOptions from '../components/CmsPageOptions'
 import CmsPageSeo from '../components/CmsPageSeo'
+import CmsTranslationsDialog from '../components/CmsTranslationsDialog'
+import CmsStructureTree from '../components/CmsStructureTree'
 import styled from '@emotion/styled'
 import PrettyErrorMessage from '../components/PrettyErrorMessage'
-import {useKeyValuesGlobal, setKeyValue} from '../../../client/util/keyvalue'
-import {downloadAs} from '../../../client/util/download'
+import {setKeyValue} from '../../../client/util/keyvalue'
 import {exportCmsPagesAsZip, pickZipFile, importCmsPagesFromZip, formatImportResult} from '../util/cmsPageFilesClient'
 import TypeFilesResult from '../../../client/components/TypeFilesResult'
-import FileDrop from '../../../client/components/FileDrop'
-import {csvToJson, toCsv} from '../../../util/csv.mjs'
 import GenericSettings from '../../../client/components/GenericSettings'
 import {DEFAULT_STYLE} from '../constants/cmsDefaults.mjs'
 import CmsPageTools from '../components/CmsPageTools'
@@ -161,21 +161,6 @@ const formatDiff = (diff, unit) => {
         return `~ ${unit}`
     }
     return `${diff > 0 ? '+' : ''}${diff} ${unit}`
-}
-
-
-function saveTrsAsCsv(data) {
-    const json = JSON.parse(data)
-    if (json.tr && json.tr[config.DEFAULT_LANGUAGE]) {
-        const rows = Object.keys(json.tr[config.DEFAULT_LANGUAGE]).map(key => {
-            const row = {key}
-            config.LANGUAGES.forEach(lang => {
-                row[lang] = json.tr[lang] && json.tr[lang][key] ? json.tr[lang][key] : ''
-            })
-            return row
-        })
-        downloadAs('\ufeff' + toCsv(rows, {header: ['key', ...config.LANGUAGES], quoteAll: true}), 'export.csv')
-    }
 }
 
 
@@ -1141,6 +1126,7 @@ class CmsViewEditorContainer extends React.Component {
             state.cmsConflict !== this.state.cmsConflict ||
             state.cmsDraft !== this.state.cmsDraft ||
             state.copyToVersion !== this.state.copyToVersion ||
+            state.translationsDialog !== this.state.translationsDialog ||
             state.manual !== this.state.manual ||
             state.EditorOptions !== this.state.EditorOptions ||
             state.liveDevToolsBoxHeight !== this.state.liveDevToolsBoxHeight ||
@@ -1243,6 +1229,13 @@ class CmsViewEditorContainer extends React.Component {
             this.state.cmsConflict && this.renderConflictDialog(),
             this.state.cmsDraft && !this.state.cmsConflict && this.renderDraftDialog(),
             this.state.copyToVersion && this.renderCopyToVersionDialog(),
+            this.state.translationsDialog && cmsPage && <CmsTranslationsDialog key="translationsDialog"
+                                                                    tab={this.state.translationsDialog}
+                                                                    slug={cmsPage.slug}
+                                                                    dataResolver={dataResolver}
+                                                                    onDataResolverChange={(str, instantSave) => this.handleDataResolverChange(str, instantSave)}
+                                                                    onTabChange={tab => this.setState({translationsDialog: tab})}
+                                                                    onClose={() => this.setState({translationsDialog: null})}/>,
             simpleDialog && <SimpleDialog open={true}
                                           fullWidth={true}
                                           maxWidth={simpleDialog.maxWidth || 'md'}
@@ -1323,8 +1316,8 @@ class CmsViewEditorContainer extends React.Component {
                                                        disableGutters
                                                        icon="google"
                                                        className="accordion-flat"
-                                                       onChange={this.handleSettingChange.bind(this, 'seoExpanded', true)}
-                                                       expanded={EditorPageOptions.seoExpanded}>
+                                                       onChange={this.handleSettingChange.bind(this, 'seoExpanded', false)}
+                                                       expanded={this.isSectionExpanded('seoExpanded')}>
 
                         <CmsPageSeo cmsPage={cmsPage}
                                     values={this.state}
@@ -1337,8 +1330,8 @@ class CmsViewEditorContainer extends React.Component {
                     {canMangeCmsContent && <Expandable title={_t('CmsViewEditorContainer.settings')}
                                                        disableGutters
                                                        icon="displaySetting" className="accordion-flat"
-                                                       onChange={this.handleSettingChange.bind(this, 'settingsExpanded', true)}
-                                                       expanded={EditorPageOptions.settingsExpanded}>
+                                                       onChange={this.handleSettingChange.bind(this, 'settingsExpanded', false)}
+                                                       expanded={this.isSectionExpanded('settingsExpanded')}>
 
                         <CmsPageOptions cmsPage={cmsPage}
                                         values={this.state}
@@ -1351,8 +1344,8 @@ class CmsViewEditorContainer extends React.Component {
                     {canMangeCmsContent && !loadingState && !this.isLocal && <Expandable title={_t('CmsViewEditorContainer.revisions')}
                                                                                          disableGutters
                                                                                          icon="history" className="accordion-flat"
-                                                                                         onChange={this.handleSettingChange.bind(this, 'revisionsExpanded', true)}
-                                                                                         expanded={EditorPageOptions.revisionsExpanded}>
+                                                                                         onChange={this.handleSettingChange.bind(this, 'revisionsExpanded', false)}
+                                                                                         expanded={this.isSectionExpanded('revisionsExpanded')}>
 
                         <CmsRevision historyLimit={10}
                                      cmsPage={cmsPage}
@@ -1368,27 +1361,34 @@ class CmsViewEditorContainer extends React.Component {
                     <Expandable title={_t('CmsViewEditorContainer.pages')}
                                 disableGutters
                                 icon="web" className="accordion-flat"
-                                onChange={this.handleSettingChange.bind(this, 'relatedPagesExpanded', true)}
-                                expanded={EditorPageOptions.relatedPagesExpanded}>
+                                onChange={this.handleSettingChange.bind(this, 'relatedPagesExpanded', false)}
+                                expanded={this.isSectionExpanded('relatedPagesExpanded')}>
                         <CmsRelatedPages _version={_version} slug={slug} history={props.history} cmsPage={cmsPage}/>
                     </Expandable>
                 </StyledBox>}
                 {EditorOptions.bottomNavigation===1 && <StyledBox style={{padding: '10px'}}>
                     {/* documents, web pages, text -> elements of the template (Api system/content2json) */}
-                    <CmsContentImport hasContent={!!this.state.template && this.state.template.replace(/\s/g, '').length > 2}
+                    <CmsContentImport pageTitle={cmsPage && cmsPage.name ? _t(cmsPage.name) : ''}
+                                      hasContent={!!this.state.template && this.state.template.replace(/\s/g, '').length > 2}
                                       onApply={(elements, mode) => {
                                           this.handleTemplateChange(addElementsToTemplate(this.state.template, elements, mode), true)
                                       }}/>
                     <CmsElement disabled={!EditorOptions.inlineEditor}
                                 advanced={canMangeCmsTemplate}/>
                 </StyledBox>}
+                {/* own tab: only mounted while selected, so it costs nothing otherwise */}
+                {EditorOptions.bottomNavigation===3 && <StyledBox style={{padding: '10px'}}>
+                    <CmsStructureTree key={cmsPage && cmsPage._id} storageKey={cmsPage && cmsPage._id}
+                                      onEditJson={canMangeCmsTemplate ? this.handleStructureEditJson : null}
+                                      template={template} onTemplateChange={this.handleInlineTemplateChange}/>
+                </StyledBox>}
                 {EditorOptions.bottomNavigation===2 && canMangeCmsTemplate && <StyledBox data-layout-expandable="true">
                     <Expandable title="Data resolver"
                                 icon="storage" className="accordion-flat"
                                 id="dataResolverExpandable"
                                 disableGutters
-                                onChange={this.handleSettingChange.bind(this, 'dataResolverExpanded', true)}
-                                expanded={EditorPageOptions.dataResolverExpanded}>
+                                onChange={this.handleSettingChange.bind(this, 'dataResolverExpanded', false)}
+                                expanded={this.isSectionExpanded('dataResolverExpanded')}>
                         <DataResolverEditor onScroll={this.handleSettingChange.bind(this, 'dataResolverScroll', true)}
                                             scrollPosition={EditorPageOptions.dataResolverScroll}
                             /*height={EditorPageOptions.dataResolverHeight}*/
@@ -1403,8 +1403,8 @@ class CmsViewEditorContainer extends React.Component {
                                 icon="code" className="accordion-flat"
                                 disableGutters
                                 id="serverScriptExpandable"
-                                onChange={this.handleSettingChange.bind(this, 'serverScriptExpanded', true)}
-                                expanded={EditorPageOptions.serverScriptExpanded}>
+                                onChange={this.handleSettingChange.bind(this, 'serverScriptExpanded', false)}
+                                expanded={this.isSectionExpanded('serverScriptExpanded')}>
                         <ScriptEditor
                             key={'script' + slug}
                             identifier={`serverScript-${cmsPage._id}-${this.state.serverScriptChangeCount}`}
@@ -1418,8 +1418,8 @@ class CmsViewEditorContainer extends React.Component {
                                 icon="html" className="accordion-flat"
                                 disableGutters
                                 id="templateExpandable"
-                                onChange={this.handleSettingChange.bind(this, 'templateExpanded', true)}
-                                expanded={EditorPageOptions.templateExpanded}>
+                                onChange={this.handleSettingChange.bind(this, 'templateExpanded', false)}
+                                expanded={this.isSectionExpanded('templateExpanded')}>
                         <TemplateEditor
                             onScroll={this.handleSettingChange.bind(this, 'templateScroll', true)}
                             scrollPosition={EditorPageOptions.templateScroll}
@@ -1440,10 +1440,10 @@ class CmsViewEditorContainer extends React.Component {
                                 icon="js" className="accordion-flat"
                                 disableGutters
                                 id="scriptExpandable"
-                                onChange={this.handleSettingChange.bind(this, 'scriptExpanded', true)}
-                                expanded={EditorPageOptions.scriptExpanded}>
+                                onChange={this.handleSettingChange.bind(this, 'scriptExpanded', false)}
+                                expanded={this.isSectionExpanded('scriptExpanded')}>
                         <ScriptEditor
-                            identifier={`style-${cmsPage._id}-${this.state.scriptChangeCount}`}
+                            identifier={`script-${cmsPage._id}-${this.state.scriptChangeCount}`}
                             onScroll={this.handleSettingChange.bind(this, 'scriptScroll', true)}
                             fileIndex={EditorPageOptions.scriptFileIndex}
                             onFileChange={this.handleSettingChange.bind(this, 'scriptFileIndex', true)}
@@ -1458,8 +1458,8 @@ class CmsViewEditorContainer extends React.Component {
                                 icon="css" className="accordion-flat"
                                 disableGutters
                                 id="styleExpandable"
-                                onChange={this.handleSettingChange.bind(this, 'styleExpanded', true)}
-                                expanded={EditorPageOptions.styleExpanded}>
+                                onChange={this.handleSettingChange.bind(this, 'styleExpanded', false)}
+                                expanded={this.isSectionExpanded('styleExpanded')}>
                         <CodeEditor showFab
                                     lineNumbers
                                     fileSplit
@@ -1497,8 +1497,8 @@ class CmsViewEditorContainer extends React.Component {
                     <Expandable title={_t('CmsViewEditorContainer.staticAssets')}
                                 disableGutters
                                 icon="link" className="accordion-flat"
-                                onChange={this.handleSettingChange.bind(this, 'resourceExpanded', true)}
-                                expanded={EditorPageOptions.resourceExpanded}>
+                                onChange={this.handleSettingChange.bind(this, 'resourceExpanded', false)}
+                                expanded={this.isSectionExpanded('resourceExpanded')}>
                         <ResourceEditor resources={resources}
                                         onChange={this.setCmsPageValue.bind(this, {key:'resources', timeoutSetState: 0, timeoutUpdate: 50})}></ResourceEditor>
                     </Expandable>
@@ -1506,12 +1506,12 @@ class CmsViewEditorContainer extends React.Component {
                     <Expandable title="Manual Page"
                                 icon="support" className="accordion-flat"
                                 disableGutters
-                                onChange={this.handleSettingChange.bind(this, 'manualExpanded', true)}
-                                expanded={EditorPageOptions.manualExpanded}>
+                                onChange={this.handleSettingChange.bind(this, 'manualExpanded', false)}
+                                expanded={this.isSectionExpanded('manualExpanded')}>
                         <CodeEditor showFab
                                     lineNumbers
-                                    identifier={slug}
-                                    type="json"
+                                    identifier={`manual-${slug}-${this.getManualType(cmsPage._id, manual)}`}
+                                    type={this.getManualType(cmsPage._id, manual)}
                                     onScroll={this.handleSettingChange.bind(this, 'manualScroll', true)}
                                     scrollPosition={EditorPageOptions.manualScroll}
                                     onChange={this.setCmsPageValue.bind(this, {key:'manual', timeoutSetState: 500, timeoutUpdate: 5000})}>{manual}</CodeEditor>
@@ -1523,13 +1523,14 @@ class CmsViewEditorContainer extends React.Component {
                     <Paper elevation={3}>
                         <BottomNavigation
                             showLabels
-                            value={EditorOptions.bottomNavigation}
+                            value={EditorOptions.bottomNavigation || 0}
                             onChange={(event, newValue) => {
                                 this.handleSettingChange('bottomNavigation', false, newValue)
                             }}>
-                            <BottomNavigationAction label={_t('CmsViewEditorContainer.pageOptions')} icon={<DisplaySettingsIcon />} />
-                            <BottomNavigationAction label={_t('CmsViewEditorContainer.pageElements')} icon={<AppsIcon />} />
-                            {canMangeCmsTemplate && <BottomNavigationAction label={_t('CmsViewEditorContainer.pageDevelopment')} icon={<CodeIcon />} />}
+                            <BottomNavigationAction value={0} label={_t('CmsViewEditorContainer.pageOptions')} icon={<DisplaySettingsIcon />} />
+                            <BottomNavigationAction value={1} label={_t('CmsViewEditorContainer.pageElements')} icon={<AppsIcon />} />
+                            <BottomNavigationAction value={3} label={_t('CmsStructureTree.title')} icon={<AccountTreeIcon />} />
+                            {canMangeCmsTemplate && <BottomNavigationAction value={2} label={_t('CmsViewEditorContainer.pageDevelopment')} icon={<CodeIcon />} />}
                         </BottomNavigation>
                     </Paper>
                 </Box>}
@@ -1620,88 +1621,10 @@ class CmsViewEditorContainer extends React.Component {
 
                 moreMenu.push({
                     icon:'language',
-                    name: _t('CmsViewEditorContainer.globalTranslation'),
-                    onClick: () =>{
-                        const key ='GlobalTranslations-'+slug.split('/')[0]
-                        let editedData, editorRef
-                        const GlobalEditor = ()=>{
-                            const keyValues = useKeyValuesGlobal([key], {})
-                            if(!keyValues.loading){
-                                return <CodeEditor onChange={(e)=>{
-                                    editedData = e
-                                }} onForwardRef={(e) => {
-                                    editorRef = e
-                                }} type="json">{keyValues.data[key]}</CodeEditor>
-                            }
-                            return 'loading...'
-                        }
-                        this.setState({
-                            simpleDialog: {
-                                title: _t('CmsViewEditorContainer.globalTranslation'),
-                                text: <><GlobalEditor /><FileDrop maxSize={100000} style={{width: '100%'}} accept="text/csv"
-                                                                  onFileContent={(files,content)=>{
-                                                                      const json = csvToJson(content)
-                                                                      if(json && json.length>0){
-                                                                          const trs = {}
-                                                                          json.forEach(entry=>{
-                                                                              config.LANGUAGES.forEach(lang => {
-                                                                                  if(entry[lang]) {
-                                                                                      if (!trs[lang]) {
-                                                                                          trs[lang] = {}
-                                                                                      }
-                                                                                      trs[lang][entry.key] = entry[lang]
-                                                                                  }
-                                                                              })
-                                                                          })
-                                                                          editorRef.setValue(JSON.stringify({tr:trs},null,4))
-                                                                      }
-                                                                  }} label={_t('CmsViewEditorContainer.importCsv')}/></>,
-                                actions: [
-                                    {
-                                        key: 'cancel',
-                                        label: _t('core.cancel'),
-                                        type: 'secondary'
-                                    },
-                                    {
-                                        key: 'translate',
-                                        label: _t('CmsViewEditorContainer.translate'),
-                                        type: 'primary'
-                                    },
-                                    {
-                                        key: 'export',
-                                        label: _t('CmsViewEditorContainer.exportCsv'),
-                                        type: 'primary'
-                                    },
-                                    {
-                                        key: 'save',
-                                        label: _t('core.save'),
-                                        type: 'primary',
-                                        variant:'contained'
-                                    }
-                                ],
-                                onClose: (e) => {
-                                    if (e.key === 'translate') {
-                                        const json = JSON.parse(editorRef.getValue())
-                                        if(json && json.tr){
-                                            translateInDataResolver({source:json.tr[config.DEFAULT_LANGUAGE],
-                                                base: json.tr,
-                                                onChange:()=>{
-                                                    editorRef.setValue(JSON.stringify(json,null,4))
-                                                }})
-                                        }
-                                        return true
-                                    }else if (e.key === 'export') {
-                                        saveTrsAsCsv(editorRef.getValue())
-                                        return
-                                    }else if(e.key==='save' && editedData) {
-                                        setKeyValue({key,value:editedData,clearCache:true, global:true}).then(()=>{
-                                            location.href = location.href
-                                        })
-                                    }
-                                    this.setState({simpleDialog: true})
-                                }
-                            }
-                        })
+                    name: _t('CmsViewEditorContainer.translations'),
+                    onClick: () => {
+                        // page and global translations in one dialog (CmsTranslationsDialog)
+                        this.setState({translationsDialog: 'page'})
                     }
                 })
                 if(canMangeCmsContent) {
@@ -1930,10 +1853,10 @@ class CmsViewEditorContainer extends React.Component {
                               toolbarRight={toolbarRight}
                               title={Util.hasCapability(props.user, CAPABILITY_MANAGE_COLLECTION) ?
                                   // version of the page (live or not) with a switch to the other versions
-                                  <>{`${_t('CmsViewEditorContainer.editPage')} "${getSlugVersion(props.slug).slug}"`}
+                                  <>{`${_t('CmsViewEditorContainer.editPage')} "${getSlugVersion(props.slug).slug || '/'}"`}
                                       <CmsVersionSwitcher slug={props.slug} history={props.history} user={props.user}
                                                           notPublic={!!cmsPage._id && !this.state.public}/></> :
-                                  `${_t('CmsViewEditorContainer.editPage')} "${props.slug}"${cmsPage.online ? ' - Online' : ''}`}>
+                                  `${_t('CmsViewEditorContainer.editPage')} "${props.slug || '/'}"${cmsPage.online ? ' - Online' : ''}`}>
                     {inner}
                     {!loadingState && this.state.addNewSite && <CmsAddNewSite onClose={() => {
                         this.setState({addNewSite: false})
@@ -2215,7 +2138,11 @@ class CmsViewEditorContainer extends React.Component {
     }
 
 
-    handleDataResolverPropertySave({value, path, key, instantSave}) {
+    handleDataResolverPropertySave({value, path, key, instantSave, remove}) {
+        if (remove && path) {
+            this.removeDataResolverPath(path, instantSave)
+            return
+        }
         const {segment, index, dataResolver} = this.findSegmentInDataResolverByKeyOrPath({path, key})
 
         if (segment) {
@@ -2231,6 +2158,46 @@ class CmsViewEditorContainer extends React.Component {
             } else {
                 setPropertyByPath(value, forcedLanguagePath(path, segment), segment)
             }
+            this.handleDataResolverChange(JSON.stringify(dataResolver, null, 2), instantSave)
+        }
+    }
+
+    /*
+     * Removes a property from all segments of the data resolver, '*' matches every key of a level
+     * (e.g. 'tr.*.myKey': the translation in all languages). Nothing is created, saved only if something was removed
+     */
+    removeDataResolverPath(path, instantSave) {
+        if (!this._tmpDataResolver) {
+            try {
+                this._tmpDataResolver = this.state.dataResolver ? JSON.parse(this.state.dataResolver) : []
+            } catch (e) {
+                console.log(e)
+                return
+            }
+        }
+        const dataResolver = this._tmpDataResolver
+        if (!Array.isArray(dataResolver)) {
+            return
+        }
+        const parts = path.split('.')
+        let removed = false
+        const removeRec = (obj, i) => {
+            if (!obj || typeof obj !== 'object') return
+            const part = parts[i]
+            const keys = part === '*' ? Object.keys(obj) : [part]
+            keys.forEach(k => {
+                if (i === parts.length - 1) {
+                    if (Object.prototype.hasOwnProperty.call(obj, k)) {
+                        delete obj[k]
+                        removed = true
+                    }
+                } else {
+                    removeRec(obj[k], i + 1)
+                }
+            })
+        }
+        dataResolver.forEach(segment => removeRec(segment, 0))
+        if (removed) {
             this.handleDataResolverChange(JSON.stringify(dataResolver, null, 2), instantSave)
         }
     }
@@ -2287,6 +2254,15 @@ class CmsViewEditorContainer extends React.Component {
         this._keyValueMapState[key] = value
         clearTimeout(this._setCmsPageStateTimeout)
         clearTimeout(this._saveCmsPageTimeout)
+        // one timer for all values: the earliest pending deadline wins. Before, the timeout of the last change
+        // replaced it - a flag (500ms) waited 5s if style was typed right after (a deadline that is already
+        // over belongs to a timer that was cleared elsewhere and is ignored)
+        const now = Date.now()
+        let deadline = now + (timeoutUpdate || 50)
+        if (this._saveDeadline && this._saveDeadline > now && this._saveDeadline < deadline) {
+            deadline = this._saveDeadline
+        }
+        this._saveDeadline = deadline
 
         const finalSetState =()=>{
             this.setState(this._keyValueMapState, setStateCallback)
@@ -2305,7 +2281,7 @@ class CmsViewEditorContainer extends React.Component {
 
         this._saveCmsPageTimeout = setTimeout(()=>{
             this.saveCmsPage()
-        },timeoutUpdate || 50)
+        }, deadline - now)
     }
 
     /* automatic retry of a save that failed without an answer of the server (see util/saveRetry.mjs) */
@@ -2460,6 +2436,7 @@ class CmsViewEditorContainer extends React.Component {
     }
 
     saveCmsPage(){
+        this._saveDeadline = null
         if (this._saveSettings)
             this._saveSettings()
         const keys = Object.keys(this._keyValueMap)
@@ -2642,11 +2619,38 @@ class CmsViewEditorContainer extends React.Component {
     }
 
     /*
+     * the manual of a page is either JSON ({description, fields}) or markdown (see parseManualFields).
+     * Detected once per page from the loaded value: switching while typing would rebuild the editor
+     * (cursor lost). A manual changed from one to the other gets its new type on the next load
+     */
+    getManualType(pageId, manual) {
+        if (!this._manualType || this._manualType.pageId !== pageId) {
+            const value = (manual || '').trim()
+            let type = 'markdown'
+            if (value.startsWith('{') || value.startsWith('[')) {
+                try {
+                    JSON.parse(value)
+                    type = 'json'
+                } catch (e) {
+                    // not valid json: markdown (no json errors in the editor)
+                }
+            }
+            this._manualType = {pageId, type}
+        }
+        return this._manualType.type
+    }
+
+    /*
      * changes made in the page itself (inline editing, drag & drop, element settings). The template editor of
      * the sidebar takes them over as it is (controlled="whenBlurred") - before it was rebuilt for every change
      * (new identifier: the whole template in a new CodeMirror instance). Only when the editor has the focus it is
      * still rebuilt, it does not take over values then
      */
+    // structure tree: json editor of an element that is not in the page (same dialog as "edit template")
+    handleStructureEditJson = (key, json) => {
+        this.editTemplate(key, json, {})
+    }
+
     handleInlineTemplateChange = (json, instantSave) => {
         const active = document.activeElement,
             editorFocused = !!(active && active.closest && active.closest('#templateExpandable'))
@@ -2711,6 +2715,18 @@ class CmsViewEditorContainer extends React.Component {
             el.scrollIntoView({behavior: 'smooth'})
             //this.handleSettingChange(`${key}Height`)
         }
+    }
+
+    /*
+     * Which sections (Expandable) are open is a setting of the user (EditorOptions), the same for all pages.
+     * Until the user opens/closes a section, the old value of the page is used (stored per page before)
+     */
+    isSectionExpanded(key) {
+        const {EditorOptions, EditorPageOptions} = this.state
+        if (EditorOptions && EditorOptions[key] !== undefined) {
+            return !!EditorOptions[key]
+        }
+        return !!(EditorPageOptions && EditorPageOptions[key])
     }
 
     handleSettingChange(key, pageSetting = false, any, callback) {

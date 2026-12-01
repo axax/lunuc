@@ -38,7 +38,8 @@ import {
     recalculatePixelValue, highlighterHandler, scheduleHighlighterUpdate, getHighlightPosition, getVisibleRect, checkIfElementOrParentHasDataKey,
     highlighterScrollHandler,
     getParentKey,
-    isEditableTarget
+    isEditableTarget,
+    getCmsComponentSlug
 } from '../util/jsonDomUtil'
 import {ALLOW_DROP, JsonDomDraggable, onJsonDomDrag, onJsonDomDragEnd} from '../util/jsonDomDragUtil'
 import config from 'gen/config-client'
@@ -46,6 +47,7 @@ import {getJsonDomElements, MEDIA_PROJECTION, replaceUidPlaceholder, tabRank} fr
 import {EXTENDED_TAB} from '../util/elements/optionHelpers.mjs'
 import {deepMergeOptional, deepMerge} from '../../../util/deepMerge.mjs'
 import {CAPABILITY_MANAGE_CMS_TEMPLATE} from '../constants/index.mjs'
+import {registerJsonDomHelper, unregisterJsonDomHelper} from '../util/jsonDomHelperRegistry'
 import {getCustomElementCmsSlug, fetchManualFields, syncOptionsFromManual} from '../util/customElements.mjs'
 import {isSourceSortable, moveSourceEntry, registerSourceSort} from '../util/sourceSort'
 import {client} from '../../../client/middleware/graphql'
@@ -199,26 +201,6 @@ document.addEventListener('scroll', highlighterScrollHandler, {capture: true, pa
 
 
 // slug of the component that is referenced by a Cms element ({t:'Cms', p:{component:[{slug}]}} or {p:{slug}})
-const getCmsComponentSlug = (json) => {
-    if (!json || !json.p) {
-        return null
-    }
-    let component = json.p.component
-    if (isString(component)) {
-        try {
-            component = JSON.parse(component)
-        } catch (e) {
-            return component.trim() || null
-        }
-    }
-    if (Array.isArray(component)) {
-        component = component[0]
-    }
-    if (component && component.slug) {
-        return component.slug
-    }
-    return isString(json.p.slug) && json.p.slug.indexOf('${') < 0 ? json.p.slug : null
-}
 
 let helperUidCounter = 0
 
@@ -442,6 +424,7 @@ class JsonDomHelper extends React.Component {
     }
 
     componentDidMount() {
+        registerJsonDomHelper(this)
         installColumnResize(JsonDomHelper)
         // the editor chrome is portaled to body - remember whether this element lives inside a dialog
         // (e.g. the cms editor field of a GenericForm), so the overlay is not hidden by its own dialog
@@ -1027,6 +1010,7 @@ class JsonDomHelper extends React.Component {
     }
 
     componentWillUnmount() {
+        unregisterJsonDomHelper(this)
         if (JsonDomHelper.hoveredHelper === this) {
             JsonDomHelper.hoveredHelper = null
         }
@@ -1311,6 +1295,114 @@ class JsonDomHelper extends React.Component {
         this.setState({toolbarHovered: false, hovered: false, dragging: false})
     }
 
+
+    getDomNode() {
+        try {
+            return ReactDOM.findDOMNode(this)
+        } catch (e) {
+            return null
+        }
+    }
+
+    /*
+     * Edit the element from outside of the page (structure tree): same dialog and same conditions as
+     * the double click / the menu of the element (element settings, otherwise the json of the element)
+     */
+    editFromOutside() {
+        const {_json, _key, _tagName, _dynamic, _forceInlineEditor, _cmsActions, _scope} = this.props
+        const _options = this.props._options || {}
+        const menu = _options.menu || {}
+        if (!_json || !_key || (_dynamic && !_forceInlineEditor)) {
+            return false
+        }
+        const subJson = getComponentByKey(_key, _json)
+        if (!subJson) {
+            return false
+        }
+        const isCms = _tagName === 'Cms'
+        if (menu.edit !== false && _options.elementKey) {
+            const jsonElement = getJsonDomElements(_options.elementKey)
+            if (jsonElement && (isCms || jsonElement.options || jsonElement.groupOptions || (subJson.$inlineEditor && subJson.$inlineEditor.options))) {
+                this.handleEditElement({jsonElement, subJson, isCms, json: _json, key: _key})
+                return true
+            }
+        }
+        if (menu.editTemplate !== false && _cmsActions && Util.hasCapability(_app_.user, CAPABILITY_MANAGE_CMS_TEMPLATE)) {
+            _cmsActions.editTemplate(_key, _json, _scope)
+            return true
+        }
+        return false
+    }
+
+    /*
+     * The items of the context menu for use outside of the page (structure tree).
+     * Same values as in render, so the menu has the same items, rules and dialogs
+     */
+    getContextMenuItems() {
+        const {_json, _tagName, _dynamic, _forceInlineEditor, _onDataResolverPropertyChange, onChange} = this.props
+        const rest = this.props
+        const _options = this.props._options
+        if (!rest._key || !_json || !_options) {
+            return []
+        }
+        if (!_options.menu) {
+            _options.menu = {}
+        }
+        if (!_options.menuTitle) {
+            _options.menuTitle = {}
+        }
+        const isCms = _tagName === 'Cms',
+            isInLoop = rest._key.indexOf('$loop') >= 0 && !Util.hasCapability(_app_.user, CAPABILITY_MANAGE_CMS_TEMPLATE),
+            isSelected = JsonDomHelper.selected.indexOf(this) >= 0
+        const subJson = getComponentByKey(rest._key, _json)
+        const hasJsonToEdit = !!subJson
+        const parsedSource = this.parseDataSource(_options.source)
+        if (!parsedSource && _dynamic && !_forceInlineEditor) {
+            return []
+        }
+        const hasRichTextBar = !!_options.richText
+        const directField = hasJsonToEdit && isString(subJson.$c) ? '$c' : 'c'
+        const directValue = hasJsonToEdit ? subJson[directField] : null
+        const directTr = getInlineTrOption(subJson, directField)
+        const isDirectlyEditable = !hasRichTextBar && !_options.contentEditable && !!rest.contentEditable &&
+            hasJsonToEdit && !isInLoop && rest._key.indexOf('$loop') < 0 &&
+            (directValue === undefined || directValue === null || !!directTr ||
+                (isString(directValue) && directValue.indexOf('${') < 0 && directValue.indexOf('$.') < 0))
+        const isContentEditable = hasRichTextBar || _options.contentEditable || isDirectlyEditable
+        return this.createContextMenu({
+            isCms, subJson, hasJsonToEdit, parsedSource, _onDataResolverPropertyChange, _forceInlineEditor,
+            overrideEvents: {}, onChange, _options, _dynamic, rest, _json, isInLoop, isSelected, hasRichTextBar, isContentEditable
+        })
+    }
+
+    /*
+     * Settings of another element of the same page that has no helper of its own because it is not rendered
+     * (e.g. condition not met). This helper only hosts the dialog: the dialog works with the json of the
+     * element and the page data (scope, data resolver), which are the same for all helpers of the page
+     */
+    editKeyFromOutside(key) {
+        const {_json, _dynamic, _forceInlineEditor} = this.props
+        if (!_json || !key || (_dynamic && !_forceInlineEditor)) {
+            return false
+        }
+        const subJson = getComponentByKey(key, _json)
+        if (!subJson || subJson.$inlineEditor === false) {
+            return false
+        }
+        const options = subJson.$inlineEditor && subJson.$inlineEditor.constructor === Object ? subJson.$inlineEditor : {}
+        const menu = options.menu || {}
+        const isCms = typeof subJson.t === 'string' && subJson.t.split('.')[0] === 'Cms'
+        // Cms components of older templates have no elementKey
+        const elementKey = options.elementKey || (isCms ? 'Cms' : null)
+        if (menu.edit !== false && elementKey) {
+            const jsonElement = getJsonDomElements(elementKey)
+            if (jsonElement && (isCms || jsonElement.options || jsonElement.groupOptions || options.options)) {
+                this.handleEditElement({jsonElement, subJson, isCms, json: _json, key})
+                return true
+            }
+        }
+        return false
+    }
 
     handleTemplateEditClick(e) {
         e.stopPropagation()
@@ -2372,7 +2464,9 @@ class JsonDomHelper extends React.Component {
                                                                          key: parentKey
                                                                      })
                                                                  }
-                                                             }} onClose={this.onAddChildDialogClose.bind(this)}/>)}</React.Fragment>
+                                                             }}
+                                                             onInsertElements={(elements) => this.onAddChildDialogInsertElements(elements, addChildDialog.payload)}
+                                                             onClose={this.onAddChildDialogClose.bind(this)}/>)}</React.Fragment>
         }
     }
 
@@ -3169,12 +3263,32 @@ class JsonDomHelper extends React.Component {
             if (newJsonElement.options[key].tr && newJsonElement.options[key].trKey) {
                 const trData = this.props._scope && this.props._scope.data && this.props._scope.data.tr
                 const trEl = trData ? trData[newJsonElement.options[key].trKey] : null
-                if (trEl) {
+                const opt = newJsonElement.options[key]
+                // global translation: the text is not stored with the page (saving does not write it),
+                // so the field is read-only while the switch "global translation" (tab translations) is on,
+                // it follows the switch right away
+                const globalSwitch = '$inlineEditor_options_' + key + '_trGlobal'
+                if (newJsonElement.options[globalSwitch]) {
+                    opt.readOnlyWhen = {
+                        field: globalSwitch,
+                        props: {
+                            label: _t('elements.tr.globalLabel', {label: _t(opt.label || key), key: opt.trKey}),
+                            helperText: _t('elements.tr.globalHint')
+                        }
+                    }
+                }
+                if (opt.trGlobal) {
+                    // shows the global text (after switching off it is the start value of the page translation)
+                    const globalText = trEl || (_app_.tr && _app_.tr[opt.trKey]) || ''
+                    opt.value = isString(globalText) ? globalText.replace(/\\"/g, '"').replace(/\\n/g, '\n') : ''
+                } else if (trEl) {
                     newJsonElement.options[key].value = trEl.replace(/\\"/g, '"').replace(/\\n/g, '\n')
                 } else {
                     // no translation yet (e.g. translation was just switched on): show the text of the template,
-                    // unless it is already the _t placeholder - saving moves it into the translation
-                    newJsonElement.options[key].value = isString(val) && val.indexOf('_t(') < 0 ? val : ''
+                    // unless it is already the _t placeholder - saving moves it into the translation.
+                    // A placeholder without page translation shows the global text (like _t in the page)
+                    newJsonElement.options[key].value = isString(val) && val.indexOf('_t(') < 0 ? val :
+                        (_app_.tr && isString(_app_.tr[opt.trKey]) ? _app_.tr[opt.trKey] : '')
                 }
             } else {
                 newJsonElement.options[key].value = val
@@ -3264,6 +3378,35 @@ class JsonDomHelper extends React.Component {
             dragging: false,
             addChildDialog: {currentElement: newJsonElement, payload: {json, subJson, jsonDom, key, edit: true}}
         })
+    }
+
+    /*
+     * content from "add content" (file, web page, text, AI) in the dialog "add element": the elements are inserted
+     * at the place the dialog was opened for (inside / above / below), one after the other
+     */
+    onAddChildDialogInsertElements(elements, payload = {}) {
+        try {
+            if (elements && elements.length) {
+                let pos
+                if (payload.addbelow) {
+                    pos = parseInt(this.props._key.substring(this.props._key.lastIndexOf('.') + 1)) + 1
+                } else if (payload.addabove) {
+                    pos = parseInt(this.props._key.substring(this.props._key.lastIndexOf('.') + 1))
+                }
+                this.handleAddChildClick(elements, {index: pos, dropIndex: payload.dropIndex})
+            }
+        } catch (e) {
+            console.error(e)
+            _app_.dispatcher.addNotification({
+                horizontal: 'right',
+                autoHideDuration: 6000,
+                closeButton: true,
+                message: _t('JsonDomHelper.element.saveError', {message: e.message})
+            })
+        } finally {
+            JsonDomHelper.disableEvents = false
+            this.setState({addChildDialog: null})
+        }
     }
 
     onAddChildDialogClose(event, currentElement, form, payload = {}){
@@ -3373,6 +3516,15 @@ class JsonDomHelper extends React.Component {
                             currentElement.options && currentElement.options[key],
                             comp.$inlineEditor && comp.$inlineEditor.options && comp.$inlineEditor.options[key])
 
+                        // the switches "translation" / "global translation" of the field as they are now in the form
+                        // (the values above are the ones from opening the dialog, or not yet applied - order of the fields)
+                        const trSwitchPrefix = '$inlineEditor_options_' + key + '_'
+                        ;['tr', 'trGlobal'].forEach(prop => {
+                            if (Object.prototype.hasOwnProperty.call(fields, trSwitchPrefix + prop) && fields[trSwitchPrefix + prop] !== null) {
+                                currentOpt[prop] = !!fields[trSwitchPrefix + prop]
+                            }
+                        })
+
                         const hasValue = (val !== undefined && val !== null)
 
                         if (currentOpt.template && (currentOpt.invisible || hasValue)) {
@@ -3392,7 +3544,11 @@ class JsonDomHelper extends React.Component {
                                 }
 
                                 if(currentOpt.trGlobal) {
-                                    // handle global tr
+                                    // global translation: a translation of the page with the same key would hide it
+                                    // (_t reads the translations of the page first) -> removed in all languages
+                                    if (_onDataResolverPropertyChange) {
+                                        _onDataResolverPropertyChange({path: 'tr.*.' + currentOpt.trKey, remove: true, instantSave: true})
+                                    }
                                 }else{
                                     writeTranslation(_onDataResolverPropertyChange, currentOpt.trKey, val, true)
                                 }

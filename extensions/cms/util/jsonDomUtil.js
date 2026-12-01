@@ -551,3 +551,27 @@ export const checkIfElementOrParentHasDataKey = (el, attrKeys = [], value) => {
     }
     return false
 }
+/*
+ * Slug of the component of a Cms element: p.component (json string, object or array with slug)
+ * or p.slug (not if it is a placeholder)
+ */
+export const getCmsComponentSlug = (json) => {
+    if (!json || !json.p) {
+        return null
+    }
+    let component = json.p.component
+    if (typeof component === 'string') {
+        try {
+            component = JSON.parse(component)
+        } catch (e) {
+            return component.trim() || null
+        }
+    }
+    if (Array.isArray(component)) {
+        component = component[0]
+    }
+    if (component && component.slug) {
+        return component.slug
+    }
+    return typeof json.p.slug === 'string' && json.p.slug.indexOf('${') < 0 ? json.p.slug : null
+}

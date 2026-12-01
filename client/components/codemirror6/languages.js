@@ -15,6 +15,9 @@ export const languageKey = (type) => {
     if (type === 'css' || type === 'json' || type === 'html') {
         return type
     }
+    if (type === 'markdown' || type === 'text') {
+        return type
+    }
     return 'js'
 }
 
@@ -26,7 +29,11 @@ const loaders = {
     json: () => import(/* webpackChunkName: "cm-lang-json" */ '@codemirror/lang-json')
         .then(lang => [lang.json()]),
     html: () => import(/* webpackChunkName: "cm-lang-html" */ '@codemirror/lang-html')
-        .then(lang => [lang.html()])
+        .then(lang => [lang.html()]),
+    markdown: () => import(/* webpackChunkName: "cm-lang-markdown" */ '@codemirror/lang-markdown')
+        .then(lang => [lang.markdown()]),
+    // plain text, no language
+    text: () => Promise.resolve([])
 }
 
 // key -> extensions (once loaded)

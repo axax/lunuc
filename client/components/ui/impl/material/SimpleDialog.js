@@ -50,6 +50,7 @@ export const SimpleDialog = ({
                                  fullScreenMobile,
                                  overflowVisible,
                                  maximizable = true,
+                                 contentSx,
                                  ...rest
                              }) => {
     const theme = useTheme()
@@ -116,7 +117,7 @@ export const SimpleDialog = ({
         </DialogTitle>
         <DialogContent
             dividers={fullScreenFinal}
-            sx={overflowVisible ? {overflow: 'visible'} : {overflowY: 'auto', WebkitOverflowScrolling: 'touch'}}>
+            sx={overflowVisible ? {overflow: 'visible', ...contentSx} : {overflowY: 'auto', WebkitOverflowScrolling: 'touch', ...contentSx}}>
             {!children || children.constructor === String ?
                 <DialogContentText>
                     {children || 'Content missing'}
