@@ -30,6 +30,11 @@ const emotionCache = createCache({
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect
 
+// set inside a UIProvider: nested providers (e.g. every included Cms component in the editor gets its
+// own UIProvider) must not render the CssBaseline again - each copy inserted the global styles again,
+// and emotion complained about the @import of the theme font after other rules
+const UIProviderNested = React.createContext(false)
+
 // Theme provider
 // adminContext={false}: MUI is used outside of the admin (e.g. public inline editing) -> no admin theme for CmsPages
 export const UIProvider = ({children, adminContext = true, ...rest}) => {
@@ -40,11 +45,14 @@ export const UIProvider = ({children, adminContext = true, ...rest}) => {
         enterAdminContext()
         return leaveAdminContext
     }, [adminContext])
+    const isNested = React.useContext(UIProviderNested)
     return <ThemeProvider theme={getTheme(themeName)} {...rest}>
         <CacheProvider value={emotionCache}>
-            {children}
+            <UIProviderNested.Provider value={true}>
+                {children}
+            </UIProviderNested.Provider>
         </CacheProvider>
-        <CssBaseline/>
+        {!isNested && <CssBaseline/>}
     </ThemeProvider>
 }
 

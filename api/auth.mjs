@@ -18,12 +18,32 @@ import HookAsync from '../util/hookAsync.mjs'
 const TWO_FACTOR_SECRET = crypto.createHash('sha256').update('lunuc-2fa:' + SECRET_KEY).digest()
 const TWO_FACTOR_EXPIRES_IN = '5m'
 
+const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/*
+ Finds the account for a login or a password reset - same domain rules for both.
+ Exact match first (username or email). Email addresses are case-insensitive in practice
+ (mobile keyboards capitalize the first letter), so for an email a case-insensitive match
+ is used as fallback. Usernames stay case-sensitive.
+ */
+export const findUserForLogin = async (db, {username, domain}) => {
+    const domainMatch = domain ? {$in: [domain, '$ALL']} : {$in: [null, '', '$ALL']}
+    const userCollection = db.collection('User')
+
+    let user = await userCollection.findOne({domain: domainMatch, $or: [{'email': username}, {'username': username}]})
+
+    if (!user && typeof username === 'string' && username.indexOf('@') > 0) {
+        user = await userCollection.findOne({domain: domainMatch, email: {$regex: `^${escapeRegex(username)}$`, $options: 'i'}})
+    }
+    return user
+}
+
 export const auth = {
     createToken: async ({username, password, domain, db, context}) => {
 
         // lastLogin is only written after a successful login (before: on every attempt, also with a
         // wrong password). The returned user is the document before the update, as before.
-        const user = await db.collection('User').findOne({domain: domain?{ $in: [ domain, "$ALL" ] }:{ $in: [ null, "", "$ALL" ] }, $or: [{'email': username}, {'username': username}]})
+        const user = await findUserForLogin(db, {username, domain})
 
 
         // "anonymous" is the shared identity of all visitors that are not logged in - never a login

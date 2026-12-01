@@ -5,10 +5,10 @@ const {DEFAULT_LANGUAGE} = config
 export const translations = {}
 
 export const _t = function (key, lang=DEFAULT_LANGUAGE, replacements) {
-    const tr = translations[lang]
-    let str
-    if (tr && tr[key]) {
-        str = tr[key]
+    // missing language or key (e.g. "fr" while only de/en exist): default language, then english,
+    // and only then the key itself - users should never see a raw key
+    let str = translations[lang]?.[key] || translations[DEFAULT_LANGUAGE]?.[key] || translations.en?.[key]
+    if (str) {
         if (replacements) {
             str = str.replace(/%(\w+)%/g, (all, k) => {
                 return replacements[k] !== undefined ? replacements[k] : all

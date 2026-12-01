@@ -108,7 +108,7 @@ const FileInfoDialog = ({space, path, onClose}) => {
             {row(tr('info.changed'), formatDate(info.changed))}
 
             {git && <>
-                <div data-section>Git</div>
+                <div data-section>{tr('info.vcs')}</div>
                 {row(tr('info.git.status'), git.ignored ? tr('info.git.ignored') : !git.tracked && git.status === '??' ? tr('git.code.U') :
                     statusText(git.status))}
                 {git.tracked && row(tr('info.git.commits'), git.commits)}

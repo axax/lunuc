@@ -140,6 +140,7 @@ class TemplateEditor extends React.Component {
             </StyledTabs>
             {currentTab === 0 && <TabContainer>
                 <CodeEditor onScroll={onScroll}
+                            controlled={this.props.controlled}
                             scrollPosition={scrollPosition}
                             fabButtonStyle={fabButtonStyle}
                             onFullSize={onFullSize}

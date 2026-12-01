@@ -1,0 +1,261 @@
+/*
+ * Git adapter of the version control layer (api/util/vcs/index.mjs). Paths are relative to the repository
+ * root with "/" and checked by the caller (api/resolver/git.mjs); they are passed as literal pathspecs after "--".
+ */
+import path from 'path'
+import {promises as fs} from 'fs'
+import {runGit, git, COMMIT_FORMAT, parseCommits} from '../git.mjs'
+
+const MAX_STATUS_FILES = 2000
+const FETCH_TIMEOUT = 30000
+const REMOTE_TIMEOUT = 120000
+const SEP = '\x1f'
+
+// "## main...origin/main [ahead 1, behind 2]"
+const parseBranch = (line) => {
+    const result = {ahead: 0, behind: 0}
+    let head = line.substring(3)
+    const counts = head.match(/ \[(.*)\]$/)
+    if (counts) {
+        const ahead = counts[1].match(/ahead (\d+)/), behind = counts[1].match(/behind (\d+)/)
+        result.ahead = ahead ? parseInt(ahead[1]) : 0
+        result.behind = behind ? parseInt(behind[1]) : 0
+        head = head.substring(0, counts.index)
+    }
+    if (head.startsWith('No commits yet on ') || head.startsWith('Initial commit on ')) {
+        result.initial = true
+        result.branch = head.substring(head.lastIndexOf(' ') + 1)
+    } else if (head.startsWith('HEAD (no branch)')) {
+        result.detached = true
+    } else {
+        const [branch, upstream] = head.split('...')
+        result.branch = branch
+        result.upstream = upstream || null
+    }
+    return result
+}
+
+const readStatus = async (root) => {
+    // normal: a folder that only contains new files is one entry ("logs/") instead of every file in it
+    const out = (await runGit(root, ['status', '--porcelain=v1', '-z', '--branch', '--untracked-files=normal'])).toString('utf8')
+    const parts = out.split('\0')
+    const result = parts[0].startsWith('## ') ? parseBranch(parts[0]) : {}
+    const files = []
+    for (let i = 1; i < parts.length; i++) {
+        const part = parts[i]
+        if (part.length < 4) continue
+        const file = {index: part[0], worktree: part[1], path: part.substring(3)}
+        // rename / copy: the next entry is the old path
+        if (file.index === 'R' || file.index === 'C') {
+            file.origPath = parts[++i]
+        }
+        if (files.length >= MAX_STATUS_FILES) {
+            result.truncated = true
+            break
+        }
+        files.push(file)
+    }
+    result.files = files
+    return result
+}
+
+const status = async (root, {fetch} = {}) => {
+    let fetchError = null
+    if (fetch) {
+        await git(root, ['fetch', '--quiet'], {timeout: FETCH_TIMEOUT}).catch(e => {
+            fetchError = e.message
+        })
+    }
+    return {...await readStatus(root), fetchError}
+}
+
+// ref: 'HEAD', a hash or "hash^" (first parent)
+const fileAt = (root, ref, file) => runGit(root, ['show', ref + ':./' + file])
+
+const headMessage = (root) => git(root, ['log', '-1', '--pretty=format:%B', 'HEAD']).catch(() => '')
+
+// changed files of a commit (against its first parent)
+const commitFiles = async (root, hash) => {
+    const parents = (await git(root, ['rev-list', '--parents', '-n', '1', hash])).split(' ').slice(1)
+    const args = ['diff-tree', '--no-commit-id', '-r', '-M', '-z', '--name-status', ...(parents.length ? [parents[0], hash] : ['--root', hash])]
+    const parts = (await runGit(root, args)).toString('utf8').split('\0').filter(p => p !== '')
+    const files = []
+    for (let i = 0; i < parts.length; i++) {
+        const code = parts[i]
+        if (/^[RC]/.test(code)) {
+            files.push({status: code[0], origPath: parts[i + 1], path: parts[i + 2]})
+            i += 2
+        } else {
+            files.push({status: code[0], path: parts[i + 1]})
+            i += 1
+        }
+    }
+    return files
+}
+
+// local branches (newest first) and remote branches
+const branches = async (root) => {
+    const out = await git(root, ['for-each-ref', '--sort=-committerdate',
+        '--format=%(refname)%00%(refname:short)%00%(upstream:short)%00%(HEAD)%00%(objectname)', 'refs/heads', 'refs/remotes'])
+    return out ? out.split('\n').map(line => {
+        const [ref, name, upstream, head, hash] = line.split('\0')
+        return {name, upstream: upstream || null, current: head === '*', remote: ref.startsWith('refs/remotes/'), head: hash}
+    }).filter(b => !(b.remote && b.name.endsWith('/HEAD'))) : []
+}
+
+/*
+ * folders -> the changed files in them (modified / deleted against HEAD and new, not ignored files).
+ * Folders appear as "dir/" in the status (new folder) or can be passed as path; files stay as they are.
+ */
+const expandFolders = async (root, paths) => {
+    const result = []
+    for (const p of paths) {
+        const stat = await fs.lstat(path.join(root, p)).catch(() => null)
+        if (!stat || !stat.isDirectory()) {
+            result.push(p)
+            continue
+        }
+        const [changed, untracked] = await Promise.all([
+            runGit(root, ['--literal-pathspecs', 'diff', '--name-only', '-z', 'HEAD', '--', p]).then(b => b.toString('utf8'), () => ''),
+            runGit(root, ['--literal-pathspecs', 'ls-files', '-z', '--others', '--exclude-standard', '--', p]).then(b => b.toString('utf8'), () => '')
+        ])
+        result.push(...(changed + '\0' + untracked).split('\0').filter(f => f))
+    }
+    return [...new Set(result)]
+}
+
+// diff of tracked files (new files are added by the caller)
+const diff = async (root, files, initial) => {
+    if (!files.length) return ''
+    const base = initial ? ['diff', '--cached'] : ['diff', 'HEAD']
+    return git(root, ['--literal-pathspecs', ...base, '--no-color', '-M', '--', ...files], {timeout: 20000})
+}
+
+const commit = async (root, {files, message, amend}) => {
+    // only the selected files are committed (--only), whatever else is staged stays staged.
+    // add fails on paths that are neither on disk nor in the index (e.g. old path of a staged rename)
+    const onDisk = await Promise.all(files.map(f => fs.lstat(path.join(root, f)).then(() => true, () => false)))
+    const added = files.filter((f, i) => onDisk[i]), removed = files.filter((f, i) => !onDisk[i])
+    if (added.length) {
+        await git(root, ['--literal-pathspecs', 'add', '-A', '--', ...added])
+    }
+    if (removed.length) {
+        await git(root, ['--literal-pathspecs', 'rm', '--cached', '--ignore-unmatch', '-q', '--', ...removed])
+    }
+    // amend without files: only the message of the last commit changes
+    await git(root, ['--literal-pathspecs', 'commit', '-F', '-', ...(amend ? ['--amend'] : []), '--only',
+        ...(files.length ? ['--', ...files] : [])], {input: message})
+    return parseCommits(await git(root, ['log', '-1', `--pretty=format:${COMMIT_FORMAT}`, 'HEAD']))[0]
+}
+
+/*
+ * copies of the files before a discard: blobs in the object database (git hash-object -w, no filters).
+ * No commit, no stash, nothing visible: unreferenced objects are removed by git gc after about two weeks.
+ */
+const backup = async (root, files) => {
+    if (!files.length) return []
+    return (await git(root, ['hash-object', '-w', '--no-filters', '--', ...files])).split('\n')
+}
+const readBackup = (root, hash) => runGit(root, ['cat-file', 'blob', hash])
+
+// files in HEAD are reset (index + working tree), the others leave the index -> {restored, removed}
+const discard = async (root, files) => {
+    const inHead = await Promise.all(files.map(f => runGit(root, ['cat-file', '-e', 'HEAD:./' + f]).then(() => true, () => false)))
+    const restored = files.filter((f, i) => inHead[i]), removed = files.filter((f, i) => !inHead[i])
+    if (restored.length) {
+        await git(root, ['--literal-pathspecs', 'checkout', 'HEAD', '--', ...restored])
+    }
+    if (removed.length) {
+        // -f: the staged content differs from HEAD (it is not in HEAD at all), only the index entry is removed
+        await git(root, ['--literal-pathspecs', 'rm', '--cached', '-f', '--ignore-unmatch', '-q', '--', ...removed])
+    }
+    return {restored, removed}
+}
+
+const checkout = async (root, branch, create) => {
+    await git(root, ['check-ref-format', '--branch', branch]).catch(() => {
+        throw new Error('Invalid branch name')
+    })
+    return git(root, create ? ['checkout', '-b', branch] : ['checkout', branch, '--'])
+}
+
+// pattern of the panel ("/file", "/folder/", "*.ext") -> line of .gitignore (the same syntax)
+const ignore = {file: '.gitignore', line: (pattern) => pattern}
+
+const push = async (root) => {
+    let hasUpstream = true
+    await git(root, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}']).catch(() => {
+        hasUpstream = false
+    })
+    if (hasUpstream) {
+        return git(root, ['push'], {timeout: REMOTE_TIMEOUT})
+    }
+    // first push of a new branch
+    const remotes = (await git(root, ['remote'])).split('\n').filter(r => r)
+    if (!remotes.length) {
+        throw new Error('No remote configured')
+    }
+    const remote = remotes.indexOf('origin') >= 0 ? 'origin' : remotes[0]
+    return git(root, ['push', '-u', remote, 'HEAD'], {timeout: REMOTE_TIMEOUT})
+}
+
+// never creates a merge commit; diverged branches have to be solved in a terminal
+const pull = (root) => git(root, ['pull', '--ff-only'], {timeout: REMOTE_TIMEOUT})
+
+/*
+ * history with parents for the graph: all branches (local, remote, tags) or one branch, newest first in
+ * topological order. refs: labels of the commit (branch, remote branch, tag, head = checked out)
+ */
+const graph = async (root, {branch, limit, skip}) => {
+    const remotes = new Set((await git(root, ['remote']).catch(() => '')).split('\n').filter(r => r))
+    const range = branch ? ['--end-of-options', branch] : ['--branches', '--remotes', '--tags', 'HEAD']
+    const out = await git(root, ['log', '--topo-order', `-n${limit}`, `--skip=${skip}`, '--decorate=short',
+        `--format=%H${SEP}%P${SEP}%an${SEP}%aI${SEP}%s${SEP}%D`, ...range], {timeout: 30000}).catch(() => '')
+    const head = await git(root, ['rev-parse', 'HEAD']).catch(() => null)
+    const commits = out ? out.split('\n').map(line => {
+        const [hash, parents, author, date, subject, decoration] = line.split(SEP)
+        const refs = []
+        ;(decoration || '').split(', ').filter(d => d).forEach(d => {
+            if (d === 'HEAD') return
+            if (d.startsWith('HEAD -> ')) {
+                refs.push({name: d.substring(8), type: 'branch', current: true})
+            } else if (d.startsWith('tag: ')) {
+                refs.push({name: d.substring(5), type: 'tag'})
+            } else if (remotes.has(d.split('/')[0])) {
+                if (!d.endsWith('/HEAD')) refs.push({name: d, type: 'remote'})
+            } else {
+                refs.push({name: d, type: 'branch'})
+            }
+        })
+        return {hash, shortHash: hash.substring(0, 8), parents: parents ? parents.split(' ') : [], author, date, subject, refs}
+    }) : []
+    return {commits, head}
+}
+
+// details for the info dialog
+const fileInfo = async (root, file) => {
+    const [tracked, ignored, code] = await Promise.all([
+        git(root, ['ls-files', '--error-unmatch', '--', file]).then(() => true, () => false),
+        git(root, ['check-ignore', '-q', '--', file]).then(() => true, () => false),
+        runGit(root, ['status', '--porcelain=v1', '-z', '--', file]).then(b => b.toString('utf8').substring(0, 2), () => '')
+    ])
+    const info = {tracked, ignored, status: code.trim() ? code : null}
+    if (tracked) {
+        const [log, count] = await Promise.all([
+            git(root, ['log', '-1', `--pretty=format:${COMMIT_FORMAT}`, '--', file], {timeout: 10000}).catch(() => ''),
+            git(root, ['rev-list', '--count', 'HEAD', '--', file], {timeout: 10000}).catch(() => '')
+        ])
+        info.lastCommit = parseCommits(log)[0] || null
+        info.commits = parseInt(count) || 0
+    }
+    return info
+}
+
+// all files (quick open): tracked and new, not ignored
+const listFiles = async (root) =>
+    (await git(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {timeout: 20000})).split('\0').filter(p => p)
+
+export default {
+    type: 'git', status, fileAt, headMessage, commitFiles, branches, expandFolders, diff, commit,
+    backup, readBackup, discard, checkout, ignore, push, pull, graph, fileInfo, listFiles
+}

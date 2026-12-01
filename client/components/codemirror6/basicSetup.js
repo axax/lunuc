@@ -22,19 +22,16 @@ import {highlightSelectionMatches, searchKeymap} from '@codemirror/search'
 import {closeBrackets, autocompletion, closeBracketsKeymap, completionKeymap} from '@codemirror/autocomplete'
 import {lintKeymap} from '@codemirror/lint'
 import {EditorState} from "@codemirror/state"
-import { javascript } from '@codemirror/lang-javascript'
-import { css } from '@codemirror/lang-css'
-import { json } from '@codemirror/lang-json'
-import { html } from '@codemirror/lang-html'
 import {emptyLineGutter} from './emptyLineGutter'
 import {keywordDecorator} from './keywordDecorator'
-import {jsSnippets,cssSnippets} from './snippets'
+import {getLoadedLanguage} from './languages'
 import {formatCode,jumpToLine} from './utils'
 
+/*
+ * language support is not part of this: it is loaded on demand and put into the
+ * language compartment (see languages.js). Only the key bindings are type specific here.
+ */
 const typeSpecific = (type, onToggleAiAssistent)=>{
-    console.log(`style for ${type}`)
-
-
     const customKeymap = keymap.of([
         { key: "Alt-Cmd-l", run: (view) => {
             formatCode(view, type)
@@ -52,19 +49,10 @@ const typeSpecific = (type, onToggleAiAssistent)=>{
         }}
     ])
 
-    if(type==='css'){
-        return [css(),cssSnippets(), customKeymap]
-    } else if(type==='json'){
-        return [json(), customKeymap]
-
-    } else if(type==='html'){
-        return [html()]
+    if(type==='css' || type==='json'){
+        return [customKeymap]
     }
-
-    return [
-        javascript(),
-        jsSnippets()
-    ]
+    return []
 }
 
 const atCompletions = (config)=>{
@@ -153,6 +141,8 @@ const basicSetup = (config={}) => {
         /* custom */
         keymap.of([indentWithTab]),
         ...typeSpecific(config.type, config.onToggleAiAssistent),
+        // language (syntax, indentation, folding, snippets): filled immediately if already loaded, else later
+        config.languageCompartment && config.languageCompartment.of(getLoadedLanguage(config.type) || []),
         config.emptyLineGutter && emptyLineGutter,
         keywordDecorator,
         config.readOnly && EditorState.readOnly.of(true),

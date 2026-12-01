@@ -11,6 +11,28 @@ import {StyledFile, seperateFiles, putFilesTogether, SPLIT_SIGN} from './codemir
 import styled from '@emotion/styled'
 import Util from '../util/index.mjs'
 import {_t} from '../../util/i18n.mjs'
+import WrapTextIcon from '@mui/icons-material/WrapText'
+
+// line wrapping is remembered per kind of editor (lineWrappingKey, else type) in the browser
+const lineWrappingStorageKey = (key) => 'lunuc_code_linewrap_' + (key || 'code')
+const readLineWrapping = (key, defaultValue) => {
+    try {
+        const stored = localStorage.getItem(lineWrappingStorageKey(key))
+        if (stored !== null) {
+            return stored === 'true'
+        }
+    } catch (e) {
+        // storage not available (e.g. private mode)
+    }
+    return !!defaultValue
+}
+const writeLineWrapping = (key, value) => {
+    try {
+        localStorage.setItem(lineWrappingStorageKey(key), value ? 'true' : 'false')
+    } catch (e) {
+        // not persisted, still applied
+    }
+}
 
 const StyledRoot = styled('div')(({ error, inWindow}) => ({
     display: 'flex',
@@ -143,7 +165,7 @@ const StyledAiPaneClose = styled('button')(({theme}) => ({
 }))
 
 function CodeEditor(props,ref){
-    const {controlled, hasContextMenu, mergeView, mergeUnified, mergeRevert, mergeRevertLabel, lineWrapping, mergeValue, mergeLabels, children, onScroll, onFullSize, onFileChange, showFab, fabButtonStyle, actions, onChange, onError, onBlur, lineNumbers, type, style, className, error, templates, propertyTemplates, fileSplit, identifier, readOnly, showCopyButton, lint, darkMode} = props
+    const {controlled, hasContextMenu, mergeView, mergeUnified, mergeRevert, mergeRevertLabel, lineWrapping, lineWrappingKey, mergeValue, mergeLabels, children, onScroll, onFullSize, onFileChange, showFab, fabButtonStyle, actions, onChange, onError, onBlur, lineNumbers, type, style, className, error, templates, propertyTemplates, fileSplit, identifier, readOnly, showCopyButton, lint, darkMode} = props
 
     if(!identifier){
         console.warn('CodeEditor identifier is missing')
@@ -161,6 +183,9 @@ function CodeEditor(props,ref){
     const [stateValue,setStateValue] = useState(children || '')
     const [height,setHeight] = useState(props.height)
     const [stateIdentifier,setStateIdentifier] = useState(identifier)
+    // lineWrapping is the default, a choice of the user (menu) wins
+    const wrapKey = lineWrappingKey || type
+    const [wrapLines, setWrapLines] = useState(() => readLineWrapping(wrapKey, lineWrapping))
     const [isDataJson] = useState(props.forceJson || children && (children.constructor === Object || children.constructor === Array))
     const editorViewRef = useRef()
     const editDataFormRef = useRef()
@@ -320,6 +345,15 @@ function CodeEditor(props,ref){
             }
         }
     ]
+
+    allActions.push({
+        icon: <WrapTextIcon/>,
+        name: wrapLines ? _t('CodeEditor.lineWrappingOff') : _t('CodeEditor.lineWrappingOn'),
+        onClick: () => {
+            writeLineWrapping(wrapKey, !wrapLines)
+            setWrapLines(!wrapLines)
+        }
+    })
 
     if (actions) {
         allActions.push(...actions)
@@ -509,7 +543,7 @@ function CodeEditor(props,ref){
                                         ]})
                                 }}
                                 active={i === finalFileIndex}>{file.filename}</StyledFile>)})}</div>}
-        <CodeMirrorWrapper mergeView={mergeView} mergeUnified={mergeUnified} mergeRevert={mergeRevert} mergeRevertLabel={mergeRevertLabel} lineWrapping={lineWrapping} mergeValue={mergeValue} mergeLabels={mergeLabels} controlled={controlled}
+        <CodeMirrorWrapper mergeView={mergeView} mergeUnified={mergeUnified} mergeRevert={mergeRevert} mergeRevertLabel={mergeRevertLabel} lineWrapping={wrapLines} mergeValue={mergeValue} mergeLabels={mergeLabels} controlled={controlled}
             darkMode={darkMode}
             identifier={`${stateIdentifier}${showFileSplit?'-'+finalFileIndex:''}`}
             onChange={(codeAsString)=>{

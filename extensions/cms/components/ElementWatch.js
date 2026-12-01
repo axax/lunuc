@@ -59,6 +59,11 @@ class ElementWatch extends React.Component {
             (prevState.href !== nextProps?.jsonDom?.props?.location?.href)) {
             return ElementWatch.propsToState(nextProps, prevState)
         }
+        // in edit mode the path (_key) can change without a remount (element inserted above):
+        // the attribute data-element-watch-key must follow, otherwise two elements could share it
+        if (prevState.key !== nextProps._key) {
+            return {key: nextProps._key}
+        }
         return null
     }
 
@@ -102,7 +107,7 @@ class ElementWatch extends React.Component {
 
     componentDidUpdate(prevProps, prevState, snapshot) {
 
-        if (prevState.tagSrc !== this.state.tagSrc ||
+        if (prevState.tagSrc !== this.state.tagSrc || prevState.key !== this.state.key ||
             (!this.state.madeVisible && prevState.madeVisible) ||
             (prevProps.$observe.flipMode && this.state.madeVisible && !this.state.inFlipMode)) {
             this.initObserver()

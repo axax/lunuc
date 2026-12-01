@@ -52,7 +52,9 @@ export const filesSchemaRaw = `
         root: String!
         system: Boolean
         project: Boolean
+        # repository: git: true, vcs: 'git' or 'hg'
         git: Boolean
+        vcs: String
     }
 
     type FileEntry {
@@ -127,6 +129,36 @@ export const filesSchemaRaw = `
         files: [GitFileStatus]
         truncated: Boolean
         fetchError: String
+        vcs: String
+    }
+
+    # label of a commit in the history: branch (head of it), remote branch, tag, bookmark (hg)
+    type GitRef {
+        name: String!
+        type: String
+        current: Boolean
+        closed: Boolean
+    }
+
+    type GitGraphCommit {
+        hash: String!
+        shortHash: String
+        parents: [String]
+        author: String
+        date: String
+        subject: String
+        # named branch (hg), revision number (hg), commit closes its branch (hg)
+        branch: String
+        rev: Int
+        closes: Boolean
+        refs: [GitRef]
+    }
+
+    type GitGraph {
+        commits: [GitGraphCommit]
+        # commit of the working directory
+        head: String
+        vcs: String
     }
 
     type GitFileBase {
@@ -161,6 +193,9 @@ export const filesSchemaRaw = `
         name: String!
         upstream: String
         current: Boolean
+        remote: Boolean
+        closed: Boolean
+        head: String
     }
 
     type GitLog {
@@ -195,6 +230,7 @@ export const filesSchemaRaw = `
         gitStatus(space: String!, fetch: Boolean): GitStatus
         gitFileBase(space: String!, path: String!, ref: String): GitFileBase
         gitLog(space: String!, limit: Int, skip: Int): GitLog
+        gitGraph(space: String!, branch: String, limit: Int, skip: Int): GitGraph
         gitCommitFiles(space: String!, hash: String!): [GitCommitFile]
         gitBranches(space: String!): [GitBranch]
         gitDiffText(space: String!, paths: [String]!): String

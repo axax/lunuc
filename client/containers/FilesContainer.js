@@ -48,6 +48,8 @@ import FileInfoDialog from '../components/files/FileInfoDialog'
 import TerminalPanel from '../components/files/TerminalPanel'
 import ProjectSwitcher from '../components/files/ProjectSwitcher'
 import BranchSwitcher from '../components/files/BranchSwitcher'
+import HistoryView, {HISTORY_PATH} from '../components/files/HistoryView'
+import AccountTreeIcon from '@mui/icons-material/AccountTree'
 import CallSplitIcon from '@mui/icons-material/CallSplit'
 import TerminalIcon from '@mui/icons-material/Terminal'
 import KeyboardIcon from '@mui/icons-material/Keyboard'
@@ -122,6 +124,8 @@ const FilesContainer = (props) => {
     const [quickOpen, setQuickOpen] = useState(false)
     const [showShortcuts, setShowShortcuts] = useState(false)
     const [tabMenu, setTabMenu] = useState(null)
+    // changes after commits / checkouts / pulls: the history tab loads again
+    const [historyRevision, setHistoryRevision] = useState(0)
     // terminal below the editor {open, height}, kept in the browser
     const [terminal, setTerminalState] = useState(readTerminal)
     const editorColumnRef = useRef(null)
@@ -370,7 +374,8 @@ const FilesContainer = (props) => {
             setChecked(new Set())
             anchorRef.current = null
         }
-        if (newFile) {
+        // the history tab is no file (not in the recent files)
+        if (newFile && newFile !== HISTORY_PATH) {
             addRecent(newSpace, newFile)
             setRecent(readRecent())
         }
@@ -391,8 +396,10 @@ const FilesContainer = (props) => {
     const openFileHere = (p, showDiff) => {
         setFile(p)
         if (showDiff !== undefined) updateTab(space, p, {diff: !!showDiff})
-        addRecent(space, p)
-        setRecent(readRecent())
+        if (p !== HISTORY_PATH) {
+            addRecent(space, p)
+            setRecent(readRecent())
+        }
         updateUrl(history, {space, dir, file: p, view: urlView})
     }
     const openSearchHit = (hit) => openFileHere(joinPath('', hit.path))
@@ -443,13 +450,14 @@ const FilesContainer = (props) => {
     const closeTab = (tab) => closeTabs([tab])
     const tabMenuItems = (tab) => {
         const index = tabs.findIndex(t => tabKey(t) === tabKey(tab))
+        const isFile = tab.path !== HISTORY_PATH
         return [
-            {name: tr('info.title'), icon: 'view', onClick: () => setInfoTarget({space: tab.space, path: tab.path})},
+            isFile && {name: tr('info.title'), icon: 'view', onClick: () => setInfoTarget({space: tab.space, path: tab.path})},
             {name: tr('closeTab'), icon: 'delete', divider: true, onClick: () => closeTab(tab)},
             {name: tr('closeOtherTabs'), onClick: () => closeTabs(tabs.filter(t => tabKey(t) !== tabKey(tab)))},
             {name: tr('closeTabsRight'), onClick: () => closeTabs(tabs.slice(index + 1))},
             {name: tr('closeAllTabs'), onClick: () => closeTabs(tabs)},
-            {name: tr('revealInTree'), icon: 'tree', divider: true, onClick: () => revealFile(tab.space, tab.path)}
+            isFile && {name: tr('revealInTree'), icon: 'tree', divider: true, onClick: () => revealFile(tab.space, tab.path)}
         ]
     }
     const openRecent = (r) => navigate(r.space, splitPath(r.path).dir, r.path)
@@ -461,10 +469,17 @@ const FilesContainer = (props) => {
         removeTabs(matches(removed))
         setTabs(prev => prev.map(t => matches(restored)(t) ? {...t, rev: (t.rev || 0) + 1} : t))
     }
-    // branch switch / pull: every open file of the space may have changed
+    // branch switch / pull: every open file of the space may have changed (the history tab keeps its state)
     const onFilesChanged = () => {
         loadList()
-        setTabs(prev => prev.map(t => t.space === space ? {...t, rev: (t.rev || 0) + 1} : t))
+        setTabs(prev => prev.map(t => t.space === space && t.path !== HISTORY_PATH ? {...t, rev: (t.rev || 0) + 1} : t))
+        setHistoryRevision(r => r + 1)
+    }
+    // history of the repository as tab (HistoryView)
+    const openHistory = () => {
+        if (!isGit) return
+        updateTab(space, HISTORY_PATH)
+        openFileHere(HISTORY_PATH)
     }
 
     const changeView = (newView) => {
@@ -752,6 +767,9 @@ const FilesContainer = (props) => {
         } else if (e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'Backquote') {
             e.preventDefault()
             toggleTerminal()
+        } else if (e.ctrlKey && e.altKey && !e.metaKey && e.code === 'KeyH' && isGit) {
+            e.preventDefault()
+            openHistory()
         } else if (e.key === 'F8' && isGit) {
             e.preventDefault()
             gotoChangedFile(e.shiftKey ? -1 : 1)
@@ -767,6 +785,19 @@ const FilesContainer = (props) => {
     const editors = tabs.filter(t => mountedRef.current.has(tabKey(t))).map(tab => {
         const key = tabKey(tab), info = spaceInfo(tab.space)
         // old path of a renamed file (base of the diff), known for the current space
+        if (tab.path === HISTORY_PATH) {
+            const tabSpace = spaces.find(s => s.value === tab.space)
+            return <StyledPane key={key} data-active={key === activeKey}>
+                <HistoryView space={tab.space} spaceName={tabSpace ? tabSpace.name : tab.space} revision={historyRevision}
+                             onOpenFile={(p) => tab.space === space ? openFileHere(p) : navigate(tab.space, splitPath(p).dir, p)}
+                             onFilesChanged={() => {
+                                 if (tab.space === space) {
+                                     loadGitStatus()
+                                     onFilesChanged()
+                                 }
+                             }}/>
+            </StyledPane>
+        }
         const gitFile = tab.space === space && gitStatus ? gitStatus.files.find(f => '/' + f.path === tab.path) : null
         return <StyledPane key={key + '|' + (tab.rev || 0)} data-active={key === activeKey}>
             <FileEditor space={tab.space} spaceRoot={info.root} explicitSave={info.explicit} filePath={tab.path}
@@ -838,6 +869,9 @@ const FilesContainer = (props) => {
                                                        loadGitStatus()
                                                        onFilesChanged()
                                                    }}/>}
+            {isGit && <Tooltip title={tr('history.open') + ' (' + shortcut('ctrl+alt+H') + ')'}>
+                <IconButton size="small" aria-label={tr('history.open')} onClick={openHistory}><AccountTreeIcon fontSize="small"/></IconButton>
+            </Tooltip>}
             <span data-spacer/>
             <Tooltip title={tr('quickOpen') + ' (' + shortcut('mod+P') + ')'}>
                 <IconButton size="small" aria-label={tr('quickOpen')} onClick={() => setQuickOpen(true)}><SearchIcon fontSize="small"/></IconButton>
@@ -873,6 +907,7 @@ const FilesContainer = (props) => {
                 </StyledTabs>
                 {showGitPanel ? <GitPanel space={space} status={gitStatus} loading={gitLoading} currentFile={file}
                                           onRefresh={loadGitStatus} onOpenFile={openGitFile} onDiscarded={onDiscarded} onFilesChanged={onFilesChanged}
+                                          onOpenHistory={openHistory} onCommitted={() => setHistoryRevision(r => r + 1)}
                                           onInfo={(p) => setInfoTarget({space, path: '/' + p})}
                                           onReveal={(p) => revealFile(space, '/' + p)}/> :
                     listView === 'recent' ? recentPanel : <>

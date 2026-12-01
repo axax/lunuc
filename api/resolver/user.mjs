@@ -1,6 +1,6 @@
 import Util from '../util/index.mjs'
 import {ObjectId} from 'mongodb'
-import {auth} from '../auth.mjs'
+import {auth, findUserForLogin} from '../auth.mjs'
 import {ApiError, ValidationError} from '../error.mjs'
 import GenericResolver from './generic/genericResolver.mjs'
 import {
@@ -456,22 +456,21 @@ export const userResolver = (db) => ({
 
             const resetToken = crypto.randomBytes(16).toString("hex")
 
-            // same domain rules as the login (auth.createToken) - otherwise the reset could pick
-            // an account with the same name on another domain
+            // same lookup as the login (domain rules, case-insensitive email) - otherwise the reset
+            // could pick an account with the same name on another domain
             domain = domain ? String(domain).trim() : domain
-            const findMatch = {
-                domain: domain ? {$in: [domain, '$ALL']} : {$in: [null, '', '$ALL']},
-                $or: [{'email': username}, {'username': username}]
-            }
 
             url = sanitizeResetUrl(url, req)
 
-            const user = await userCollection.findOneAndUpdate(findMatch, {
-                $set: {
-                    passwordReset: new Date().getTime(),
-                    resetToken
-                }
-            })
+            const user = await findUserForLogin(db, {username, domain})
+            if (user) {
+                await userCollection.updateOne({_id: user._id}, {
+                    $set: {
+                        passwordReset: new Date().getTime(),
+                        resetToken
+                    }
+                })
+            }
 
             if (user) {
                 await sendMail(db, context, {

@@ -1,8 +1,7 @@
-import {javascriptLanguage} from "@codemirror/lang-javascript"
-import {cssLanguage} from "@codemirror/lang-css"
+// the language is passed in: it is loaded on demand (see languages.js)
 import {snippetCompletion} from "@codemirror/autocomplete"
 
-export const jsSnippets = ()=> {
+export const jsSnippets = (javascriptLanguage)=> {
     return javascriptLanguage.data.of({
         autocomplete: [
             snippetCompletion(`const \${name} = require('@\${str}').default`, {label: 'require'}),
@@ -33,7 +32,7 @@ export const jsSnippets = ()=> {
     })
 }
 
-export const cssSnippets = ()=> {
+export const cssSnippets = (cssLanguage)=> {
     return cssLanguage.data.of({
         autocomplete: [
             snippetCompletion(`//<!!#REMOVE\n\n//!!#REMOVE>`, {label: 'REMOVE Block'})

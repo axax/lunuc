@@ -4,7 +4,7 @@ import {CAPABILITY_RUN_COMMAND} from '../../util/capabilities.mjs'
 import {promises as fs, constants as fsConstants} from 'fs'
 import path from 'path'
 import {spawn} from 'child_process'
-import {git, runGit, COMMIT_FORMAT, parseCommits} from '../util/git.mjs'
+import {detectVcs, getVcs} from '../util/vcs/index.mjs'
 import jwt from 'jsonwebtoken'
 import {SECRET_KEY} from '../constants/index.mjs'
 
@@ -24,7 +24,7 @@ const FILE_TOKEN_EXPIRES = '2m'
 const INDEX_MAX_DEPTH = 12
 const SEARCH_TIMEOUT = 20000
 // only for spaces that are no git repository (git grep respects .gitignore)
-const SEARCH_EXCLUDE_DIRS = ['node_modules', '.git', 'bower_components', 'build', 'build_api', 'local_tmp', 'uploads', 'backups', 'mongodb_tmp']
+const SEARCH_EXCLUDE_DIRS = ['node_modules', '.git', '.hg', 'bower_components', 'build', 'build_api', 'local_tmp', 'uploads', 'backups', 'mongodb_tmp']
 
 // system: files there are system configuration -> explicit save and backup (client)
 const FILE_SPACES = [
@@ -38,7 +38,7 @@ const FILE_SPACES = [
 /*
  * project folders (e.g. git repositories to edit and commit), from the config option FILE_PROJECTS (array)
  * and / or the env variable LUNUC_FILE_PROJECTS (paths separated by ":").
- * A path ending with "/*" adds every git repository directly inside that folder (e.g. ~/projects/*).
+ * A path ending with "/*" adds every git / mercurial repository directly inside that folder (e.g. ~/projects/*).
  */
 const PROJECT_PATTERNS = [
     ...(Array.isArray(config.FILE_PROJECTS) ? config.FILE_PROJECTS : []),
@@ -62,7 +62,7 @@ const readProjectSpaces = async () => {
             const parent = path.resolve(expandHome(pattern.slice(0, -2)))
             const dirents = await fs.readdir(parent, {withFileTypes: true}).catch(() => [])
             const repos = await Promise.all(dirents.filter(d => d.isDirectory() && d.name[0] !== '.')
-                .map(async d => await exists(path.join(parent, d.name, '.git')) ? path.join(parent, d.name) : null))
+                .map(async d => await detectVcs(path.join(parent, d.name)) ? path.join(parent, d.name) : null))
             repos.filter(r => r).sort(collator.compare).forEach(r => roots.push(r))
         } else {
             roots.push(path.resolve(expandHome(pattern)))
@@ -85,7 +85,9 @@ export const getSpaces = async () => {
             const all = [...FILE_SPACES, ...projects.filter(p => !FILE_SPACES.some(s => s.root === p.root))]
             const flags = await Promise.all(all.map(async space => {
                 if (!await exists(space.root)) return null
-                return {...space, git: await exists(path.join(space.root, '.git'))}
+                // vcs: 'git' / 'hg' (api/util/vcs), git: flag of the client for "is a repository"
+                const vcs = await detectVcs(space.root)
+                return {...space, vcs, git: !!vcs}
             }))
             const spaces = flags.filter(s => s)
             knownSpaces = [...FILE_SPACES, ...spaces.filter(s => s.project)]
@@ -204,7 +206,7 @@ const searchFiles = (base, absDir, text, isGitRepo) => new Promise((resolve, rej
         cmd = 'git'
         cwd = base
         const rel = path.relative(base, absDir) || '.'
-        args = ['-c', `safe.directory=${base}`, '--literal-pathspecs', 'grep', '-n', '-I', '-i', '-F', '-z', '--untracked',
+        args = ['-c', `safe.directory=${base}`, '-c', 'core.fsmonitor=false', '--literal-pathspecs', 'grep', '-n', '-I', '-i', '-F', '-z', '--untracked',
             '-e', text, '--', rel]
         toRelative = (p) => p
     } else {
@@ -294,27 +296,6 @@ const lookupMime = async (name) => {
     return mimeLookup ? (mimeLookup(name) || null) : null
 }
 
-// git details of a file of a repository (errors -> fields stay empty)
-const gitFileInfo = async (root, rel) => {
-    const info = {}
-    const file = rel.split(path.sep).join('/')
-    const [tracked, ignored, status] = await Promise.all([
-        git(root, ['ls-files', '--error-unmatch', '--', file]).then(() => true, () => false),
-        git(root, ['check-ignore', '-q', '--', file]).then(() => true, () => false),
-        runGit(root, ['status', '--porcelain=v1', '-z', '--', file]).then(b => b.toString('utf8').substring(0, 2), () => '')
-    ])
-    Object.assign(info, {tracked, ignored, status: status.trim() ? status : null})
-    if (tracked) {
-        const [log, count] = await Promise.all([
-            git(root, ['log', '-1', `--pretty=format:${COMMIT_FORMAT}`, '--', file], {timeout: 10000}).catch(() => ''),
-            git(root, ['rev-list', '--count', 'HEAD', '--', file], {timeout: 10000}).catch(() => '')
-        ])
-        info.lastCommit = parseCommits(log)[0] || null
-        info.commits = parseInt(count) || 0
-    }
-    return info
-}
-
 // size of a folder with du (in bytes), null if not possible within the time limit
 const folderSize = (abs) => new Promise(resolve => {
     const du = spawn('du', ['-sk', '--', abs])
@@ -329,7 +310,8 @@ const folderSize = (abs) => new Promise(resolve => {
     })
 })
 
-const fileInfo = async (base, rel, abs, isGitRepo, withDirSize) => {
+// vcs: type of the repository of the space or null
+const fileInfo = async (base, rel, abs, vcs, withDirSize) => {
     const lstat = await fs.lstat(abs)
     const type = entryType(lstat)
     const info = {
@@ -372,8 +354,8 @@ const fileInfo = async (base, rel, abs, isGitRepo, withDirSize) => {
             }
         }
     }
-    if (isGitRepo && path.relative(base, abs)) {
-        info.git = await gitFileInfo(base, path.relative(base, abs)).catch(() => null)
+    if (vcs && path.relative(base, abs)) {
+        info.git = await getVcs(vcs).fileInfo(base, path.relative(base, abs).split(path.sep).join('/')).catch(() => null)
     }
     return info
 }
@@ -382,10 +364,9 @@ const fileInfo = async (base, rel, abs, isGitRepo, withDirSize) => {
  * all files of a space for the quick open (paths relative to the space).
  * git repositories: git ls-files (tracked + untracked, not ignored), otherwise a walk without SEARCH_EXCLUDE_DIRS
  */
-const indexFiles = async (root, isGitRepo) => {
-    if (isGitRepo) {
-        const out = await git(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {timeout: 20000})
-        const paths = [...new Set(out.split('\0').filter(p => p))]
+const indexFiles = async (root, vcs) => {
+    if (vcs) {
+        const paths = await getVcs(vcs).listFiles(root)
         return {paths: paths.slice(0, MAX_INDEX_FILES), truncated: paths.length > MAX_INDEX_FILES}
     }
     const paths = []
@@ -509,7 +490,7 @@ export const filesResolver = (db) => ({
             await checkFileAccess(db, context)
             const {base} = resolvePath(space, '')
             const spaceInfo = (await getSpaces()).find(s => s.root === base)
-            return indexFiles(base, !!(spaceInfo && spaceInfo.git))
+            return indexFiles(base, spaceInfo ? spaceInfo.vcs : null)
         },
         /*
          * link to download / show a file of a space without login, see server/util/tokenLink.mjs.
@@ -535,7 +516,7 @@ export const filesResolver = (db) => ({
             await checkFileAccess(db, context)
             const {abs, base} = resolvePath(space, rel)
             const spaceInfo = (await getSpaces()).find(s => s.root === base)
-            return fileInfo(base, rel, abs, !!(spaceInfo && spaceInfo.git), !!dirSize)
+            return fileInfo(base, rel, abs, spaceInfo ? spaceInfo.vcs : null, !!dirSize)
         },
         searchFiles: async ({space, dir, text}, {context}) => {
             await checkFileAccess(db, context)
@@ -545,7 +526,8 @@ export const filesResolver = (db) => ({
             const {abs, base} = resolvePath(space, dir)
             // git grep only where the space itself is the repository (paths relative to the space)
             const spaceInfo = (await getSpaces()).find(s => s.root === base)
-            return searchFiles(base, abs, text, !!(spaceInfo && spaceInfo.git))
+            // git grep for git repositories, grep (with SEARCH_EXCLUDE_DIRS) otherwise
+            return searchFiles(base, abs, text, !!(spaceInfo && spaceInfo.vcs === 'git'))
         }
     },
     Mutation: {

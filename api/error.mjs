@@ -30,6 +30,8 @@ export class ValidationError extends GraphQLError {
 // Request data is written to the Log collection on errors - never store credentials there.
 const SENSITIVE_KEY = /pass|secret|token|authorization|cookie|api[-_]?key/i
 const SENSITIVE_INLINE_ARG = /\b(\w*(?:pass|secret|token|api[-_]?key)\w*)(\s*:\s*)"(?:[^"\\]|\\.)*"/gi
+// query parameters in urls, e.g. a referer like /new-password?token=... or ?password=...
+const SENSITIVE_URL_PARAM = /([?&;][\w-]*(?:pass|secret|token|api[-_]?key)[\w-]*=)[^&#\s"']*/gi
 const REDACTED = '[redacted]'
 
 // returns a redacted deep copy, the original object is not touched
@@ -39,7 +41,9 @@ export function redactSensitive(value, depth = 0) {
 	}
 	if (typeof value === 'string') {
 		// literals written directly into a graphql query, e.g. login(password:"...")
-		return value.replace(SENSITIVE_INLINE_ARG, (match, name, separator) => `${name}${separator}"${REDACTED}"`)
+		return value
+			.replace(SENSITIVE_INLINE_ARG, (match, name, separator) => `${name}${separator}"${REDACTED}"`)
+			.replace(SENSITIVE_URL_PARAM, (match, param) => `${param}${REDACTED}`)
 	}
 	if (typeof value !== 'object') {
 		return value
@@ -102,7 +106,7 @@ export function formatAndLogError(db, req, error) {
 					headers: redactSensitive(req.headers),
 					body: redactSensitive(req.body),    // Request-Body ohne Zugangsdaten
 					query: redactSensitive(req.query),  // URL-Parameter
-					url: req.url,                       // Aufgerufener Pfad
+					url: redactSensitive(req.url),      // Aufgerufener Pfad (ohne Tokens in der Query)
 					method: req.method,                 // GET, POST, etc.
 				}
 			},

@@ -2,9 +2,10 @@ import React, { useRef, useEffect, useState } from 'react'
 import { EditorView } from '@codemirror/view'
 import { oneDark } from '@codemirror/theme-one-dark'
 import { useTheme } from '@mui/material/styles'
-import { EditorState, Annotation } from "@codemirror/state"
+import { EditorState, Annotation, Compartment, Transaction } from "@codemirror/state"
 import {basicSetup} from './basicSetup'
 import {scrollToLine} from './utils'
+import {createLanguageCompartment, applyLanguageWhenLoaded} from './languages'
 import './style.css'
 import {MergeView, unifiedMergeView} from '@codemirror/merge'
 import {linter, lintGutter} from '@codemirror/lint'
@@ -19,6 +20,13 @@ const CodeMirrorWrapper = (props) => {
     const {controlled, mergeView, mergeUnified, mergeRevert, mergeRevertLabel, lineWrapping, darkMode, onFirstVisibleLineChange, onEditorView, onContextMenu, style, onChange, onBlur, type, lineNumbers, identifier, value, mergeValue, mergeLabels, readOnly, onToggleAiAssistent, lint} = props
     const editor = useRef()
     const editorViewRef = useRef()
+    // line wrapping can be switched without recreating the editor
+    const lineWrappingCompartment = useRef(null)
+    if (!lineWrappingCompartment.current) {
+        lineWrappingCompartment.current = new Compartment()
+    }
+    const lineWrappingRef = useRef(lineWrapping)
+    lineWrappingRef.current = lineWrapping
     const muiTheme = useTheme()
     // dark mode follows the active admin theme unless it is set explicitly
     const muiDark = muiTheme?.palette?.mode === 'dark'
@@ -55,6 +63,32 @@ const CodeMirrorWrapper = (props) => {
             return
         }
 
+        if (controlled === 'whenBlurred') {
+            // only changes from outside (e.g. inline editing in the page) are taken over. While the user types
+            // in the editor the value coming back can be older than the document - it must not overwrite it
+            if (view.hasFocus) {
+                return
+            }
+            // only the changed part, so the editor does not have to re-parse / re-draw the whole document,
+            // and not into the undo history of the editor (the page has its own undo)
+            const oldText = view.state.doc.toString(), newText = value || ''
+            let start = 0
+            const minLength = Math.min(oldText.length, newText.length)
+            while (start < minLength && oldText.charCodeAt(start) === newText.charCodeAt(start)) {
+                start++
+            }
+            let endOld = oldText.length, endNew = newText.length
+            while (endOld > start && endNew > start && oldText.charCodeAt(endOld - 1) === newText.charCodeAt(endNew - 1)) {
+                endOld--
+                endNew--
+            }
+            view.dispatch({
+                changes: {from: start, to: endOld, insert: newText.substring(start, endNew)},
+                annotations: [externalUpdate.of(true), Transaction.addToHistory.of(false)]
+            })
+            return
+        }
+
         // keep the cursor where it was, but never outside the new document
         const oldPos = Math.min(view.state.selection.main.head, (value || '').length)
         const scrollTop = view.scrollDOM.scrollTop
@@ -71,12 +105,25 @@ const CodeMirrorWrapper = (props) => {
     }, [value, controlled])
 
     useEffect(() => {
+        const view = editorViewRef.current
+        if (!view) {
+            return
+        }
+        const effects = lineWrappingCompartment.current.reconfigure(lineWrapping ? EditorView.lineWrapping : [])
+        // a MergeView consists of two editors (a and b)
+        const views = view.a && view.b ? [view.a, view.b] : [view]
+        views.forEach(v => v.dispatch({effects}))
+    }, [lineWrapping])
+
+    useEffect(() => {
         // the scroll handler reads the layout - at most once per frame
         let scrollFrame = 0
+        // the language is loaded on demand and put into this compartment
+        const languageCompartment = createLanguageCompartment()
         const extensions = [createThemeOption(),
-            ...basicSetup({type,lineNumbers,readOnly,onToggleAiAssistent}),
+            ...basicSetup({type,lineNumbers,readOnly,onToggleAiAssistent,languageCompartment}),
             isDark && oneDark,
-            lineWrapping && EditorView.lineWrapping,
+            lineWrappingCompartment.current.of(lineWrappingRef.current ? EditorView.lineWrapping : []),
             onFirstVisibleLineChange && EditorView.domEventHandlers({
                 scroll: (scollEvent, view) => {
                     if (scrollFrame) {
@@ -184,7 +231,10 @@ const CodeMirrorWrapper = (props) => {
         }
 
         scrollToLine(view, props.firstVisibleLine)
+        // a MergeView consists of two editors (a and b)
+        const cancelLanguage = applyLanguageWhenLoaded(type, languageCompartment, view.a && view.b ? [view.a, view.b] : [view])
         return () => {
+            cancelLanguage()
             if (scrollFrame) {
                 cancelAnimationFrame(scrollFrame)
             }

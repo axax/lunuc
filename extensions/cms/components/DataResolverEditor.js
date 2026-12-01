@@ -328,6 +328,8 @@ class DataResolverEditor extends React.Component {
                 } onClick={()=>{}}/>
             </SimpleDialog>
             <CodeEditor showFab
+                       lineWrapping
+                       lineWrappingKey="dataResolver"
                        templates={jsonTemplates}
                        propertyTemplates={jsonPropertyTemplates}
                        actions={[

@@ -11,12 +11,13 @@ import {_t} from 'util/i18n.mjs'
  * and get a .bak on the first save; all other files are saved automatically.
  */
 
-export const SPACES_QUERY = 'query fileSpaces{fileSpaces{value name root system project git}}'
-export const GIT_STATUS_QUERY = 'query gitStatus($space:String!,$fetch:Boolean){gitStatus(space:$space,fetch:$fetch){branch upstream ahead behind initial detached truncated fetchError files{path index worktree origPath}}}'
+export const SPACES_QUERY = 'query fileSpaces{fileSpaces{value name root system project git vcs}}'
+export const GIT_STATUS_QUERY = 'query gitStatus($space:String!,$fetch:Boolean){gitStatus(space:$space,fetch:$fetch){vcs branch upstream ahead behind initial detached truncated fetchError files{path index worktree origPath}}}'
 export const GIT_BASE_QUERY = 'query gitFileBase($space:String!,$path:String!,$ref:String){gitFileBase(space:$space,path:$path,ref:$ref){path content exists binary tooLarge}}'
 export const GIT_LOG_QUERY = 'query gitLog($space:String!,$limit:Int,$skip:Int){gitLog(space:$space,limit:$limit,skip:$skip){headMessage commits{hash shortHash date author subject}}}'
+export const GIT_GRAPH_QUERY = 'query gitGraph($space:String!,$branch:String,$limit:Int,$skip:Int){gitGraph(space:$space,branch:$branch,limit:$limit,skip:$skip){vcs head commits{hash shortHash parents author date subject branch rev closes refs{name type current closed}}}}'
 export const GIT_COMMIT_FILES_QUERY = 'query gitCommitFiles($space:String!,$hash:String!){gitCommitFiles(space:$space,hash:$hash){path status origPath}}'
-export const GIT_BRANCHES_QUERY = 'query gitBranches($space:String!){gitBranches(space:$space){name upstream current}}'
+export const GIT_BRANCHES_QUERY = 'query gitBranches($space:String!){gitBranches(space:$space){name upstream current remote closed head}}'
 export const GIT_DIFF_TEXT_QUERY = 'query gitDiffText($space:String!,$paths:[String]!){gitDiffText(space:$space,paths:$paths)}'
 export const GIT_CHECKOUT_MUTATION = 'mutation gitCheckout($space:String!,$branch:String!,$create:Boolean){gitCheckout(space:$space,branch:$branch,create:$create){status output}}'
 export const FILE_INFO_QUERY = 'query fileInfo($space:String!,$path:String!,$dirSize:Boolean){fileInfo(space:$space,path:$path,dirSize:$dirSize){path absPath name type size mode permissions owner created modified accessed changed target targetType entries dirSize mime lines lineEnding encoding width height git{tracked ignored status commits lastCommit{hash shortHash date author subject}}}}'
@@ -145,6 +146,9 @@ const writeJson = (key, value) => {
         // no storage (private mode) -> only for this page
     }
 }
+
+// path of the history tab (no file path: those start with '/')
+export const HISTORY_PATH = '::history'
 
 export const MAX_TABS = 12
 const TABS_KEY = 'lunucFilesTabs'

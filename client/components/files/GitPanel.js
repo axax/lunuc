@@ -17,7 +17,7 @@ import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward'
 import UndoIcon from '@mui/icons-material/Undo'
 import RestoreIcon from '@mui/icons-material/Restore'
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome'
-import GitHistory from './GitHistory'
+import AccountTreeIcon from '@mui/icons-material/AccountTree'
 import BranchSwitcher from './BranchSwitcher'
 import Util from 'client/util/index.mjs'
 import styled from '@emotion/styled'
@@ -213,7 +213,8 @@ const formatTime = (time) => Util.formatDate(new Date(time), {year: undefined, s
  * onFilesChanged: files of the working tree changed (discard, branch switch, pull) -> the open editors reload
  */
 // onInfo(path) / onReveal(path): context menu of a file (info dialog, show in the tree), path relative to the repository
-const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, onDiscarded, onFilesChanged, onInfo, onReveal}) => {
+// onOpenHistory: opens the history tab, onCommitted: commit / pull / branch switch done (history changed)
+const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, onDiscarded, onFilesChanged, onInfo, onReveal, onOpenHistory, onCommitted}) => {
     const [excluded, setExcluded] = useState(() => new Set())
     const [message, setMessage] = useState(() => readMessage(space))
     const [busy, setBusy] = useState(null)
@@ -227,6 +228,9 @@ const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, o
     const [fileMenu, setFileMenu] = useState(null)
     // changes after a commit / pull / branch switch: the history loads again
     const [revision, setRevision] = useState(0)
+    useEffect(() => {
+        if (revision && onCommitted) onCommitted()
+    }, [revision])
     const messageRef = useRef(message)
 
     useEffect(() => {
@@ -324,7 +328,7 @@ const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, o
     const ignore = (pattern) => {
         run('ignore', client.mutate({mutation: GIT_IGNORE_MUTATION, silent: true, variables: {space, pattern}})).then(response => {
             const result = response.data.gitIgnore
-            notify(tr(result.status === 'exists' ? 'git.ignoreExists' : 'git.ignoreDone', {pattern}))
+            notify(tr(result.status === 'exists' ? 'git.ignoreExists' : 'git.ignoreDone', {pattern: result.output || pattern}))
         }).catch(e => showError(errorMessage(e)))
     }
 
@@ -503,7 +507,9 @@ const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, o
             </div>)}
         </StyledDiscards>}
 
-        <GitHistory space={space} revision={revision}/>
+        {onOpenHistory && <StyledDiscards>
+            <button type="button" onClick={onOpenHistory}><AccountTreeIcon/>{tr('history.open')}</button>
+        </StyledDiscards>}
 
         <StyledCommit>
             <div data-message>

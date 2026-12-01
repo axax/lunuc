@@ -258,6 +258,33 @@ const SMART_IMAGE_FIGURE_PROPS = {
     'data-tag-name': 'data-tag-name'
 }
 
+/*
+ * React key of an element in edit mode. The path (_key, e.g. "0.1.3") stays the address of the element for the
+ * editor, but it is no longer the React key: with path keys every insert / move / delete shifted the keys of all
+ * following siblings and React rebuilt their whole subtree (included Cms components were unmounted, loaded and
+ * rendered again, their editable elements mounted again).
+ * The key is the tag (without classes, so editing a class does not rebuild the element) plus id / k, and for
+ * included components their slug, numbered among siblings with the same signature. counts is per sibling list.
+ */
+const editModeReactKey = (item, counts) => {
+    const {t, k, p} = item
+    let sig = 'k:' + (isString(t) ? (t.split('.')[0] || 'div') : 'div')
+    if (k) {
+        sig += '|' + k
+    }
+    if (p && p.constructor === Object) {
+        if (p.id && isString(p.id)) {
+            sig += '#' + p.id
+        }
+        if (t === 'Cms' && isString(p.slug)) {
+            sig += '@' + p.slug
+        }
+    }
+    const n = counts[sig] || 0
+    counts[sig] = n + 1
+    return sig + ':' + n
+}
+
 class JsonDom extends React.Component {
 
     /*
@@ -419,7 +446,7 @@ class JsonDom extends React.Component {
 
             if (!rest.id) {
                 rest.id = slug.replace(/\W/g, '')
-                console.warn(`There is no id set for included Cms Component ${slug} -> ${rest.id}`, props)
+                console.warn(`There is no id set for included Cms Component ${slug} -> ${rest.id}`)
             }
 
             let _props = props
@@ -594,6 +621,7 @@ class JsonDom extends React.Component {
     }
 
     componentDidMount() {
+        this._inRender = false
         this.addStyle(this.props)
         this.triggerMountEvent(true)
 
@@ -637,6 +665,7 @@ class JsonDom extends React.Component {
 
     // is called after render
     componentDidUpdate(prevProps, prevState) {
+        this._inRender = false
         if (this.props.slug !== prevProps.slug || this.props.style !== prevProps.style) {
             this.addStyle(this.props)
         }
@@ -748,11 +777,17 @@ class JsonDom extends React.Component {
     render() {
         const {template, script, resolvedData, parseResolvedData, _props, _key, loading} = this.props
 
-        const startTime = (new Date()).getTime(),
-            scope = this.getScope(this.props)
+        // numbering of the setStyle calls without id of this render (see setStyle), until the commit
+        this._setStyleCount = 0
+        this._inRender = true
+        const scope = this.getScope(this.props)
 
         if (!template) {
-            console.warn('Template is missing.', this.props)
+            // normal while an included component is loading. Only the slug: the props (with _parentRef,
+            // scope, theme ...) were megabytes per log line in the console tab
+            if (!loading) {
+                console.warn(`Template is missing for ${this.props.slug || '?'}`)
+            }
             return this.parseRec([{}], 0, scope)
         }
         let content
@@ -849,7 +884,6 @@ class JsonDom extends React.Component {
                 }
             }
         }
-        console.log(`render ${this.constructor.name} for ${scope.page.slug} in ${((new Date()).getTime() - startTime)}ms`)
 
         if (this.error) {
             Hook.call('JsonDomError', {error: this.error, slug: scope.page.slug, editMode: this.props.editMode})
@@ -1086,6 +1120,8 @@ class JsonDom extends React.Component {
         }
         if (a.constructor !== Array) return ''
         let h = []
+        // edit mode: signatures of the siblings for stable react keys (not inside loops: their content is data)
+        const reactKeyCounts = this.props.editMode && String(rootKey).indexOf('$loop') < 0 ? {} : null
         a.forEach((item, aIdx) => {
 
                 if (!item) return
@@ -1318,6 +1354,8 @@ class JsonDom extends React.Component {
 
                     const {editMode, location, history, children} = this.props
                     const key = !editMode && k ? k : rootKey + '.' + aIdx, eleProps = {}
+                    // path (key) = address for the editor, reactKey = identity for react (see editModeReactKey)
+                    const reactKey = reactKeyCounts ? editModeReactKey(item, reactKeyCounts) : key
                     let tagName, className
                     if (!t || !isString(t) || t.indexOf('.')===0) {
                         tagName = 'div'
@@ -1462,7 +1500,7 @@ class JsonDom extends React.Component {
                     let eleType = JsonDom.components[tagName] || this.extendedComponents[tagName] || tagName
 
                     //eleProps.key = this.props.slug+key
-                    eleProps.key = key
+                    eleProps.key = reactKey
 
                     if (t === 'Cms') {
                         // if we have a cms component in another cms component the location props gets not refreshed
@@ -1545,7 +1583,7 @@ class JsonDom extends React.Component {
                             ElementWatch,
                             {
                                 jsonDom: this,
-                                key: key,
+                                key: reactKey,
                                 _key: key,
                                 scope,
                                 tagName,
@@ -1970,17 +2008,29 @@ class JsonDom extends React.Component {
     }
 
     setStyle = (style, preprocess, id) => {
-        const addTag = (css) => {
-            DomUtil.createAndAddTag('style', 'head', {
-                textContent: css,
-                data: {jsonDomId: this.instanceId, jsonDomIdDelete: undefined},
-                id
-            })
+        if (!id && this._inRender) {
+            // setStyle from a page script during the render without id (e.g. core/hamburger_menu in beforerender):
+            // before, every render added another <style> tag (preprocessed again, never removed while the
+            // component lives). The n-th call of a render now always writes the same tag.
+            // Calls outside of the render (mount, update, click, ...) keep adding a tag as before
+            id = 'jsondom-style-' + this.instanceId + '-' + (this._setStyleCount = (this._setStyleCount || 0) + 1)
         }
-        if (preprocess) {
-            addTag(preprocessCss(style))
-        } else {
-            addTag(style)
+        const existing = id && !_app_.ssr && document.getElementById(id)
+        if (existing && existing._lunucStyleSrc === style && existing._lunucStylePreprocess === !!preprocess &&
+            existing.dataset.jsonDomId && existing.dataset.jsonDomId.split(' ').indexOf(this.instanceId + '') >= 0) {
+            // same style as already in the tag: no preprocessing and no change of the stylesheet (style recalculation)
+            delete existing.dataset.jsonDomIdDelete
+            return
+        }
+        DomUtil.createAndAddTag('style', 'head', {
+            textContent: preprocess ? preprocessCss(style) : style,
+            data: {jsonDomId: this.instanceId, jsonDomIdDelete: undefined},
+            id
+        })
+        const tag = id && !_app_.ssr && document.getElementById(id)
+        if (tag) {
+            tag._lunucStyleSrc = style
+            tag._lunucStylePreprocess = !!preprocess
         }
     }
 

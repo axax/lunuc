@@ -2211,12 +2211,14 @@ class JsonDomHelper extends React.Component {
             helperEvents['data-allow-drop-selector'] = _options.allowDropSelector
         }
 
+        // the element itself always has the key "el": it is the only element of this kind in the output of the
+        // helper. With the path as key it was rebuilt whenever the path changed (an element was inserted above)
         let comp
         if (isCms) {
             if(rest.forceInlineEditor){
                 helperEvents['data-force-inline-editor'] = true
             }
-            comp = <div _key={rest._key} key={rest._key} {...helperEvents} onContextMenu={this.triggerContextMenu.bind(this)}>
+            comp = <div _key={rest._key} key="el" {...helperEvents} onContextMenu={this.triggerContextMenu.bind(this)}>
                 <_WrappedComponent
                     onChange={overrideEvents.onChange || onChange}
                     _this={_this}
@@ -2247,7 +2249,7 @@ class JsonDomHelper extends React.Component {
                     }
                     iframeProps.style = iframeStyle
                 }
-                comp = <div key={_key}
+                comp = <div key="el"
                             _key={_key}
                             data-element-key={rest['data-element-key']}
                             data-iframe-editor-wrapper=""
@@ -2265,7 +2267,7 @@ class JsonDomHelper extends React.Component {
                     onContextMenu={this.triggerContextMenu.bind(this)}
                     _inlineeditor={_inlineEditor ? _inlineEditor.toString() : ''}
                     data-isempty={isEmpty}
-                    key={rest._key}
+                    key="el"
                     {...helperEvents}
                     {...rest}
                     children={children}/>

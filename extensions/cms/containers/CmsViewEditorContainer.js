@@ -1202,7 +1202,7 @@ class CmsViewEditorContainer extends React.Component {
         const inner = [
             <WrappedComponent key="cmsView"
                               cmsEditData={cmsEditData}
-                              onTemplateChange={this.handleTemplateChange}
+                              onTemplateChange={this.handleInlineTemplateChange}
                               findSegmentInDataResolverByKeyOrPath={this.findSegmentInDataResolverByKeyOrPath.bind(this)}
                               inEditor={canViewCmsEditor}
                               onError={this.handleCmsError.bind(this)}
@@ -1425,6 +1425,7 @@ class CmsViewEditorContainer extends React.Component {
                             scrollPosition={EditorPageOptions.templateScroll}
                             tab={EditorPageOptions.templateTab}
                             identifier={`template-${cmsPage._id}-${this.state.templateChangeCount}`}
+                            controlled="whenBlurred"
                             onTabChange={(tab) => {
                                 this.saveCmsPage()
                                 this.handleSettingChange('templateTab', true, tab)
@@ -2638,6 +2639,18 @@ class CmsViewEditorContainer extends React.Component {
             }, str)
             this._isApplyingHistory = wasApplyingHistory
         }
+    }
+
+    /*
+     * changes made in the page itself (inline editing, drag & drop, element settings). The template editor of
+     * the sidebar takes them over as it is (controlled="whenBlurred") - before it was rebuilt for every change
+     * (new identifier: the whole template in a new CodeMirror instance). Only when the editor has the focus it is
+     * still rebuilt, it does not take over values then
+     */
+    handleInlineTemplateChange = (json, instantSave) => {
+        const active = document.activeElement,
+            editorFocused = !!(active && active.closest && active.closest('#templateExpandable'))
+        this.handleTemplateChange(json, instantSave, false, !editorFocused)
     }
 
     drawerWidthChange = (newWidth) => {

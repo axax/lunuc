@@ -1,7 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react'
 import CloseIcon from '@mui/icons-material/Close'
 import ClearAllIcon from '@mui/icons-material/ClearAll'
-import {tr, tabKey, splitPath, shortcut} from './util'
+import {tr, tabKey, splitPath, shortcut, HISTORY_PATH} from './util'
 import {StyledTabBar} from './styles'
 
 /*
@@ -33,7 +33,9 @@ const EditorTabs = ({tabs, activeKey, spaces, statusStore, gitMark, onSelect, on
     return <StyledTabBar ref={barRef} role="tablist">
         {tabs.map((tab, i) => {
             const key = tabKey(tab)
-            const {dir, name} = splitPath(tab.path)
+            // history tab: "Verlauf · project"
+            const isHistory = tab.path === HISTORY_PATH
+            const {dir, name} = isHistory ? {dir: '', name: tr('history.tab') + ' · ' + (spaces.find(s => s.value === tab.space) || {name: tab.space}).name} : splitPath(tab.path)
             const space = spaces.find(s => s.value === tab.space)
             const status = statusStore.get(key)
             const dirty = status === 'unsaved' || status === 'error' || status === 'saving'
