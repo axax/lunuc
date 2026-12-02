@@ -1032,6 +1032,18 @@ const INDEX_TEMPLATE_CHECK_MS = 1000
 const PRELOAD_DATA_PLACEHOLDER = '<%=preloadData%>'
 const APP_DATA_PLACEHOLDER = '<%=appData%>'
 const HEAD_DATA_PLACEHOLDER = '<%=appHead%>'
+
+// "appColor" of the hostrule json: color of the loading animation (util/appLoader.css, css variable).
+// Written into the html -> only a plain color value. Before htmlHead, which can still override it
+const RE_CSS_COLOR = /^(?:#[0-9a-f]{3,8}|[a-z]{3,20}|(?:rgb|hsl)a?\([\d\s.,%/]+\))$/i
+const appHeadContent = (hostrule) => {
+    if (!hostrule) {
+        return ''
+    }
+    const color = hostrule.appColor
+    return (typeof color === 'string' && RE_CSS_COLOR.test(color) ? `<style>:root{--lunuc-loader-color:${color}}</style>` : '') +
+        (hostrule.htmlHead || '')
+}
 const PAGE_TITLE_PLACEHOLDER = '<%=pageTitle%>'
 export const parseAndSendFile = async (req, res, {filename, headers, statusCode, parsedUrl, remoteAddress, host, hostrule, isBot, cspNonce}) => {
 
@@ -1080,7 +1092,7 @@ export const parseAndSendFile = async (req, res, {filename, headers, statusCode,
         <meta name="author" content="lunuc.com">
     */
     let finalContent = applyLinkVersions(data, await getLinkVersions(hostrule))
-        .replace('<%=encodedUrl%>', encodeURIComponent(parsedUrl.href)).replace(HEAD_DATA_PLACEHOLDER, hostrule?.htmlHead || '')
+        .replace('<%=encodedUrl%>', encodeURIComponent(parsedUrl.href)).replace(HEAD_DATA_PLACEHOLDER, appHeadContent(hostrule))
 
     if (cspNonce) {
         // nonce for the scripts of the template (and hostrule.htmlHead) - BEFORE the dynamic

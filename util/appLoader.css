@@ -5,7 +5,8 @@
  - only while #app is empty: gone as soon as the app (or the server side rendered page) is there
  - invisible for the first 400ms -> a fast page never flashes a loader
  - position fixed, no text and no image: no layout shift and no LCP candidate
- - color per hostrule in htmlHead: <style>:root{--lunuc-loader-color:#239442}</style>
+ - color per hostrule: "appColor": "#239442" in the hostrule json (server/util/file.mjs, needs <%=appHead%>
+   in the index html) or in htmlHead: <style>:root{--lunuc-loader-color:#239442}</style>
  - browsers without css variables (IE11) get the default color
 */
 #app:empty {
