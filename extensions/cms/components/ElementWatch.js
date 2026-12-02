@@ -1,58 +1,9 @@
 import React from 'react'
 import Util from 'client/util/index.mjs'
+import {isEagerImage, observeElement, preloadPriority} from '../util/elementWatchUtil.mjs'
 
-// Shared IntersectionObserver pool.
-// One observer instance per unique option set instead of one observer per watched
-// element. Behaviour is identical, but memory and callback overhead is much lower
-// on pages with many lazy loaded elements.
-const observerPool = new Map()
-
-const getPooledObserver = (rootMargin, threshold) => {
-    const poolKey = rootMargin + '|' + threshold
-    let pooled = observerPool.get(poolKey)
-    if (!pooled) {
-        const callbacks = new WeakMap()
-        pooled = {
-            callbacks,
-            observer: new IntersectionObserver((entries) => {
-                entries.forEach(entry => {
-                    const targetCallbacks = callbacks.get(entry.target)
-                    if (targetCallbacks) {
-                        // copy, a callback may unobserve itself while iterating
-                        Array.from(targetCallbacks).forEach(cb => cb(entry))
-                    }
-                })
-            }, {rootMargin, threshold})
-        }
-        observerPool.set(poolKey, pooled)
-    }
-    return pooled
-}
-
-// An image that is marked as important (loading="eager" or fetchpriority="high") is rendered right
-// away, like an image that has already been loaded before: no placeholder, no observer and no
-// preloading with new Image(). So the browser requests it with the first render and with the
-// priority set on the element.
-// Only if no option of $observe is set (apart from "if") - otherwise the element behaves as before.
-const isEagerImage = (tagName, eleProps, $observe) =>
-    tagName === 'SmartImage' && !eleProps.inlineSvg &&
-    (eleProps.loading === 'eager' || eleProps.fetchpriority === 'high' || eleProps.fetchPriority === 'high') &&
-    !Object.keys($observe || {}).some(key => key !== 'if' && $observe[key])
-
-// Is the element of an IntersectionObserver entry inside the viewport (not only inside the rootMargin)?
-// intersectionRect already respects clipping by the parents (e.g. the hidden slides of a slider)
-const isInViewport = (entry) => {
-    const rect = entry && entry.intersectionRect
-    return !!rect && rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0 &&
-        rect.top < window.innerHeight && rect.left < window.innerWidth
-}
-
-// Priority of the Image() that preloads a SmartImage: the fetchpriority of the element, otherwise
-// "high" for an image inside the viewport. A detached Image() is requested with low priority, while
-// the browser gives an <img> in the viewport high priority - and an image above the fold is
-// usually the LCP element. Images that are only inside the rootMargin keep the default
-const preloadPriority = (eleProps, entry) =>
-    eleProps.fetchpriority || eleProps.fetchPriority || (isInViewport(entry) ? 'high' : '')
+// an image that has not loaded after this time is shown anyway (gifs can be shown before they are complete)
+const IMAGE_LOAD_TIMEOUT_MS = 20000
 
 class ElementWatch extends React.Component {
     static hasLoaded = {}
@@ -166,13 +117,9 @@ class ElementWatch extends React.Component {
         const {tagSrc, eager} = this.state
         // an eager image is already rendered with its final src - nothing to observe
         if (!eager && (!tagSrc || !ElementWatch.hasLoaded[tagSrc])) {
-            if (!!window.IntersectionObserver) {
-                this.setTimeoutSafe(() => {
-                    this.addIntersectionObserver()
-                }, 0)
-            } else if (this.props.eleProps && this.props.eleProps.inlineSvg) {
-                this.fetchSvg()
-            }
+            this.setTimeoutSafe(() => {
+                this.addIntersectionObserver()
+            }, 0)
         }
     }
 
@@ -299,7 +246,8 @@ class ElementWatch extends React.Component {
     }
 
 
-    fetchSvg() {
+    // all instances of the same svg share one request
+    fetchSvg(ele) {
         const {tagSrc} = this.state
 
         if (!tagSrc) {
@@ -307,36 +255,22 @@ class ElementWatch extends React.Component {
         }
         let loadedSvgData = ElementWatch.loadedSvgData[tagSrc]
         if (!loadedSvgData) {
-            loadedSvgData = ElementWatch.loadedSvgData[tagSrc] = {loading: false, data: false, cb: []}
-        }
-
-        if (loadedSvgData.data) {
-            this.setStateSafe({madeVisible: true})
-        } else if (loadedSvgData.loading) {
-            loadedSvgData.cb.push(() => {
-                this.setStateSafe({madeVisible: true})
-            })
-        } else {
-
-            loadedSvgData.loading = true
-            fetch(tagSrc).then(response => response.text()).then(data => {
+            loadedSvgData = ElementWatch.loadedSvgData[tagSrc] = {data: false}
+            loadedSvgData.promise = fetch(tagSrc).then(response => response.text()).then(data => {
                 loadedSvgData.data = data
-                loadedSvgData.loading = false
                 ElementWatch.hasLoaded[tagSrc] = true
-                this.setStateSafe({madeVisible: true})
-
-                while (loadedSvgData.cb.length > 0) {
-                    const cb = loadedSvgData.cb.shift()
-                    cb()
-                }
             }).catch(error => {
-                // release the lock, otherwise all other instances of the same svg
-                // would wait forever and a later mount could never retry
-                loadedSvgData.loading = false
-                loadedSvgData.cb.length = 0
+                // removed, so a later mount can retry - the waiting instances stay hidden
+                delete ElementWatch.loadedSvgData[tagSrc]
                 console.warn('ElementWatch: unable to load inline svg', tagSrc, error)
+                throw error
             })
         }
+        const done = () => ele && ele.setAttribute('data-loading', false)
+        loadedSvgData.promise.then(() => {
+            done()
+            this.setStateSafe({madeVisible: true})
+        }, done)
     }
 
 
@@ -345,62 +279,65 @@ class ElementWatch extends React.Component {
         const {tagSrc} = this.state
         const {$observe, eleProps, tagName, jsonDom} = this.props
 
-        const madeVisibleDelay = () => {
+        const madeVisibleDelay = (onVisible) => {
             this.setTimeoutSafe(() => {
+                if (onVisible) {
+                    onVisible()
+                }
                 this.setStateSafe({madeVisible: true})
             }, $observe.delay || 0)
         }
+        // with waitVisible it is shown again on the next mount (the jsonDom.props.inEditor check
+        // prevents flickering in the cms editor)
+        const markLoaded = () => {
+            if (tagSrc && (!$observe.waitVisible || jsonDom.props.inEditor)) {
+                ElementWatch.hasLoaded[tagSrc] = true
+            }
+        }
+        const loadingDone = () => ele.setAttribute('data-loading', false)
+
         if (this.state.initialVisible) {
             if ($observe.visibleClass) {
                 madeVisibleDelay()
             }
         } else {
             ele.setAttribute('data-loading', true)
-            if (tagName === 'SmartImage') {
-                if (eleProps.inlineSvg) {
-                    this.fetchSvg()
-                } else {
-                    const img = this._image = new Image()
-                    const priority = preloadPriority(eleProps, entry)
-                    if (priority) {
-                        // before src - the request starts with it
-                        img.setAttribute('fetchpriority', priority)
-                    }
-
-                    const timeout = this.setTimeoutSafe(() => {
-                        // gifs can be shown even if they are not fully loaded
-                        img.onerror = img.onload = null
-                        this._image = null
-                        ele.setAttribute('data-loading', false)
-                        this.setStateSafe({madeVisible: true})
-                    }, 20000)
-
-                    const onEnd = () => {
-                        clearTimeout(timeout)
-                        this._timeouts.delete(timeout)
-                        this._image = null
-                        if (!$observe.waitVisible || jsonDom.props.inEditor) { // jsonDom.props.inEditor check prevents flickering in cms editor
-                            ElementWatch.hasLoaded[tagSrc] = true
-                        }
-                        madeVisibleDelay()
-                        ele.setAttribute('data-loading', false)
-                    }
-
-                    img.onerror = () => {
-                        this.setStateSafe({hasError: true})
-                        onEnd()
-                    }
-                    img.onload = onEnd
-
-                    img.src = tagSrc
-                }
-
+            if (tagName !== 'SmartImage') {
+                markLoaded()
+                madeVisibleDelay(loadingDone)
+            } else if (eleProps.inlineSvg) {
+                this.fetchSvg(ele)
             } else {
-
-                if (tagSrc && (!$observe.waitVisible || jsonDom.props.inEditor)) {
-                    ElementWatch.hasLoaded[tagSrc] = true
+                const img = this._image = new Image()
+                const priority = preloadPriority(eleProps, entry)
+                if (priority) {
+                    // before src - the request starts with it
+                    img.setAttribute('fetchpriority', priority)
                 }
-                madeVisibleDelay()
+                const cleanup = () => {
+                    img.onerror = img.onload = null
+                    this._image = null
+                    loadingDone()
+                }
+                const timeout = this.setTimeoutSafe(() => {
+                    cleanup()
+                    this.setStateSafe({madeVisible: true})
+                }, IMAGE_LOAD_TIMEOUT_MS)
+
+                const onEnd = () => {
+                    clearTimeout(timeout)
+                    this._timeouts.delete(timeout)
+                    cleanup()
+                    markLoaded()
+                    madeVisibleDelay()
+                }
+                img.onerror = () => {
+                    this.setStateSafe({hasError: true})
+                    onEnd()
+                }
+                img.onload = onEnd
+
+                img.src = tagSrc
             }
         }
     }
@@ -417,52 +354,27 @@ class ElementWatch extends React.Component {
 
         const eles = document.querySelectorAll(`[data-element-watch-key='${key}']`)
         eles.forEach(ele => {
-            if (_app_.JsonDom.elementWatchForceVisible) {
+            if (_app_.JsonDom.elementWatchForceVisible || !window.IntersectionObserver) {
+                // without IntersectionObserver (old browsers) everything is shown right away
                 this.makeVisible(ele)
             } else {
-                const pooled = getPooledObserver(
-                    $observe.rootMargin || '0px 0px 0px 0px',
-                    $observe.threshold || 0
-                )
-                const item = {pooled, target: ele}
-                item.callback = (entry) => {
+                const stop = observeElement(ele, (entry) => {
                     if ($observe.flipMode && madeVisible) {
                         this.setStateSafe({inFlipMode: true, inViewport: entry.isIntersecting})
                     } else if (entry.isIntersecting) {
-                        this.unobserve(item)
+                        stop()
+                        this._observed = this._observed.filter(s => s !== stop)
                         this.makeVisible(ele, entry)
                     }
-                }
-
-                let targetCallbacks = pooled.callbacks.get(ele)
-                if (!targetCallbacks) {
-                    targetCallbacks = new Set()
-                    pooled.callbacks.set(ele, targetCallbacks)
-                }
-                targetCallbacks.add(item.callback)
-
-                pooled.observer.observe(ele)
-                this._observed.push(item)
+                }, $observe.rootMargin || undefined, $observe.threshold || undefined)
+                this._observed.push(stop)
             }
         })
     }
 
-    unobserve(item) {
-        const {pooled, target, callback} = item
-        const targetCallbacks = pooled.callbacks.get(target)
-        if (targetCallbacks) {
-            targetCallbacks.delete(callback)
-            if (targetCallbacks.size === 0) {
-                pooled.callbacks.delete(target)
-                pooled.observer.unobserve(target)
-            }
-        }
-        this._observed = this._observed.filter(o => o !== item)
-    }
-
+    // _observed: functions that stop an observation (observeElement)
     unobserveAll() {
-        // copy, unobserve modifies _observed
-        Array.from(this._observed).forEach(item => this.unobserve(item))
+        this._observed.forEach(stop => stop())
         this._observed = []
     }
 }
