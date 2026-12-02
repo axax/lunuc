@@ -954,7 +954,7 @@ const resolveMappedFile = (hostrule, urlPaths) => {
     for (const urlPath of urlPaths) {
         const mapped = hostrule.fileMapping[urlPath]
         if (mapped) {
-            return path.join(hostrule._basedir, mapped)
+            return mapped.startsWith(config.UPLOAD_URL + '/') ? publicUploadPath(mapped) : path.join(hostrule._basedir, mapped)
         }
     }
     return null
@@ -1456,6 +1456,36 @@ const isFetchAllowed = async (name) => {
 
 // a file generated from a media original: "<id>@300x...", "<id>-videoframe...", "<id>.br" ...
 const GENERATED_UPLOAD_FILE = /^([0-9a-f]{24})[^/]/
+
+// Absolute path of a public upload for an upload url (e.g. /uploads/<id>/-/name.png), null if the url
+// does not point to a public upload. Used for hostrule fileMapping targets: private uploads (and
+// generated files of a private media) are never resolved, hidden files/folders neither
+export const publicUploadPath = (uri) => {
+    if (!uri || !uri.startsWith(config.UPLOAD_URL + '/')) {
+        return null
+    }
+    // query (e.g. ?width=512&format=png) and pretty url part are not part of the file name
+    const queryPos = uri.indexOf('?')
+    if (queryPos >= 0) {
+        uri = uri.substring(0, queryPos)
+    }
+    const pos = uri.indexOf('/' + config.PRETTYURL_SEPERATOR + '/')
+    const urlWithoutUploadDir = (pos >= 0 ? uri.substring(0, pos) : uri).substring(config.UPLOAD_URL.length + 1)
+
+    const filename = path.resolve(ABS_UPLOAD_DIR, '.' + path.sep + urlWithoutUploadDir)
+    if (!filename.startsWith(ABS_UPLOAD_DIR + path.sep)) {
+        return null
+    }
+    const relativeParts = path.relative(ABS_UPLOAD_DIR, filename).split(path.sep)
+    if (relativeParts[0] === 'private' || relativeParts.some(part => part.startsWith('.'))) {
+        return null
+    }
+    const generated = GENERATED_UPLOAD_FILE.exec(urlWithoutUploadDir)
+    if (generated && fs.existsSync(path.join(ABS_UPLOAD_DIR, 'private' + generated[1]))) {
+        return null
+    }
+    return filename
+}
 
 export const resolveUploadedFile = async (req, res, uri, parsedUrl) => {
 

@@ -55,7 +55,8 @@ import {
     sendError,
     sendFile,
     sendFileFromDir, statSafe,
-    UPLOAD_CACHE_CONTROL
+    UPLOAD_CACHE_CONTROL,
+    publicUploadPath
 } from './util/file.mjs'
 import {actAsReverseProxy, isUrlValidForPorxing} from './util/reverseProxy.mjs'
 import {doTrackingEvent, flushTracking} from './util/tracking.mjs'
@@ -1197,9 +1198,21 @@ const app = (USE_HTTPX ? httpx : http).createServer(options, async function (req
                 const headers = {...hostrule.headers.common, ...hostrule.headers[urlPathname]}
 
                 if (hostrule.fileMapping && hostrule.fileMapping[urlPathname]) {
-                    const mappedFile = path.join(hostrule._basedir, hostrule.fileMapping[urlPathname])
+                    const mappedTarget = hostrule.fileMapping[urlPathname]
+                    let mappedFile, mappedParsedUrl = parsedUrl
+                    if (mappedTarget.startsWith(UPLOAD_URL + '/')) {
+                        // a target under /uploads/ is a (public) media file. Its query (e.g. ?width=512&format=png)
+                        // is used for the conversion and has priority over the query of the request
+                        mappedFile = publicUploadPath(mappedTarget)
+                        if (mappedTarget.indexOf('?') >= 0) {
+                            mappedParsedUrl = {...parsedUrl, query: {...parsedUrl.query, ...url.parse(mappedTarget, true).query}}
+                        }
+                    } else {
+                        // everything else is relative to the hostrule dir
+                        mappedFile = path.join(hostrule._basedir, mappedTarget)
+                    }
                     //console.log('mapped file: ' + mappedFile)
-                    if (await sendFileFromDir(req, res, {filename: mappedFile, headers, parsedUrl, cacheControl: HOSTRULE_FILE_CACHE_CONTROL})) {
+                    if (mappedFile && await sendFileFromDir(req, res, {filename: mappedFile, headers, parsedUrl: mappedParsedUrl, cacheControl: HOSTRULE_FILE_CACHE_CONTROL})) {
                         return
                     }
                 } else if (urlPathname.length > 1 && templateFiles.has(urlPathname)) {
