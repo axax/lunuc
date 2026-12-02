@@ -29,10 +29,11 @@ import Hook from '../../util/hook.cjs'
 import {SERVER_TIMING_ENABLED, timingEntry, eventLoopEntry} from '../../util/serverTiming.mjs'
 import {API_CONNECT_HOST} from '../../util/apiHost.mjs'
 import {
-    componentFontCssUrls,
+    componentHeadInfo,
     findFontCssUrls,
     findTemplatePreloadLinks,
     fontPreloadLinks,
+    limitTemplateLinks,
     mayContainPreloadLinks
 } from './preloadLinks.mjs'
 
@@ -313,21 +314,25 @@ const getTemplateInfo = (template) => {
 // a copy, so a caller can never change the kept result
 export const findPreloadComponents = (template) => getTemplateInfo(template).slugs.slice()
 
-// <link> tags for the head of a page: from its template (LCP image) and from the styles of the
-// page and of its preloaded components (web fonts - usually in the style of the layout).
+// <link> tags for the head of a page: from the templates of the page and of its preloaded components
+// (LCP image, logo of the layout) and from their styles (web fonts - usually in the style of the layout).
 // Per request: memo lookup of the template + scan of the page style, the texts of the components
-// are only scanned again after a minute (componentFontCssUrls)
+// are only scanned again after a minute (componentHeadInfo)
 const headPreloadLinks = (cmsPage, hostKey, componentSlugs, componentBodies) => {
     if (!PRELOAD_LINKS_ENABLED) {
         return ''
     }
-    let fontUrls = findFontCssUrls(cmsPage.style)
+    let fontUrls = findFontCssUrls(cmsPage.style),
+        links = getTemplateInfo(cmsPage.template).links
     for (let i = 0; i < componentBodies.length; i++) {
         if (componentBodies[i]) {
-            fontUrls = fontUrls.concat(componentFontCssUrls(hostKey + '|' + componentSlugs[i], componentBodies[i]))
+            // links of the page first: the LCP image is usually in the page, not in the layout
+            const info = componentHeadInfo(hostKey + '|' + componentSlugs[i], componentBodies[i])
+            fontUrls = fontUrls.concat(info.fontUrls)
+            links = links.concat(info.links)
         }
     }
-    return getTemplateInfo(cmsPage.template).links.join('') + fontPreloadLinks(fontUrls)
+    return limitTemplateLinks(links).join('') + fontPreloadLinks(fontUrls)
 }
 
 // tags at the end of the head of the html (no head -> unchanged)

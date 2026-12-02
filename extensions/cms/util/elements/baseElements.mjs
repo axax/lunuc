@@ -242,14 +242,17 @@ export const buildBaseElements = () => [
                 projection: MEDIA_PROJECTION,
                 tabPosition: 0,
                 tab: DEFAULT_TAB,
-                template: VIDEO_TAG_TEMPLATE
+                template: VIDEO_TAG_TEMPLATE,
+                // uses poster (template) and posterSrc -> after them
+                templateOrder: 1
             },
             $set_yt: {
                 fullWidth: true,
                 value: '',
                 label: 'Youtube',
                 tab: DEFAULT_TAB,
-                template: YOUTUBE_TAG_TEMPLATE
+                template: YOUTUBE_TAG_TEMPLATE,
+                templateOrder: 1
             },
             $set_style: {
                 value: '',
@@ -258,6 +261,8 @@ export const buildBaseElements = () => [
             },
             $c: {
                 template: '${_comp.$set.url?_comp.$set.url:_comp.$set.yt}',
+                // uses url and yt -> last
+                templateOrder: 2,
                 readOnly: true,
                 value: ''
             },
@@ -787,7 +792,8 @@ export const buildBaseElements = () => [
             ...classOptions('p_'),
             ...imageOptions('c_0_p_'),
             ...sizeOptions('c_0_p_', {srcKey: 'c_0_p_src'}),
-            ...lazyImageOptions('c_0_$observe_')
+            ...lazyImageOptions('c_0_$observe_'),
+            ...priorityOptions('c_0_p_')
         }
     },
     {

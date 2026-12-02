@@ -50,7 +50,7 @@ const COMMON_MONGO_TYPES = ['String', 'Int', 'ID', 'Float', 'Boolean', 'Object']
 
 // attributes of the type definitions that are not needed in the browser outside of the admin ui
 // (see extensions-browser.mjs below)
-const BROWSER_REMOVE_TYPE_ATTRIBUTES = ['onlyRequestedFields', 'searchOnKeyDown', 'createdByIndex', 'subscription']
+const BROWSER_REMOVE_TYPE_ATTRIBUTES = ['onlyRequestedFields', 'searchOnKeyDown', 'createdByIndex', 'subscription', 'searchIndex']
 const BROWSER_REMOVE_FIELD_ATTRIBUTES = ['uitype', 'html', 'enum', 'freeSolo', 'Tab', 'defaultValue', 'searchable', 'invisible',
     'dynamic', 'replacePlaceholders', 'unique', 'alwaysUpdate', 'hash', 'default']
 
@@ -330,6 +330,9 @@ import(/* webpackChunkName: "${file}" */ '.${EXTENSION_PATH}${file}/client.js')
         delete config.UPLOAD_DIR
         delete config.UPLOAD_DIR_ABSPATH
         delete config.HTML_HEAD
+        // only for the index html / hostrule templates, not used by the client code
+        delete config.SSR_FALLBACK_SCRIPT
+        delete config.APP_LOADER_CSS
         configContent = `${GENSRC_HEADER}const config = ${JSON.stringify(config,null,4)}\nmodule.exports = config\n`
 
         fs.writeFile(GENSRC_PATH + "/config-client.js", configContent, function (err) {

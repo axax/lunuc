@@ -1,8 +1,10 @@
 import {
     componentFontCssUrls,
+    componentHeadInfo,
     findFontCssUrls,
     findTemplatePreloadLinks,
     fontPreloadLinks,
+    limitTemplateLinks,
     mayContainPreloadLinks
 } from '../../server/util/preloadLinks.mjs'
 
@@ -31,9 +33,28 @@ describe('preloadLinks', () => {
         expect(findTemplatePreloadLinks(smartImage({options: {resize: {width: '${width}'}}}))).toEqual([])
         expect(findTemplatePreloadLinks(smartImage({options: {resize: 'auto'}}))).toEqual([])
         expect(findTemplatePreloadLinks(smartImage({src: {...media, mimeType: 'video/mp4'}}))).toEqual([])
-        expect(findTemplatePreloadLinks(smartImage({src: {_localized: true, de: media}}))).toEqual([])
         expect(findTemplatePreloadLinks({$for: {d: 'items', c: smartImage()}})).toEqual([])
         expect(findTemplatePreloadLinks({t: 'div', $is: 'false', c: [smartImage()]})).toEqual([])
+    })
+
+    it('preloads a localized image only if every language gets the same image', () => {
+        // DEFAULT_LANGUAGE is de: languages without a value fall back to it (_t)
+        expect(findTemplatePreloadLinks(smartImage({src: {_localized: true, de: [media]}}))).toEqual([imageLink])
+        expect(findTemplatePreloadLinks(smartImage({src: {_localized: true, de: media, en: [{...media, alt: {en: 'x'}}], fr: ''}}))).toEqual([imageLink])
+        expect(findTemplatePreloadLinks(smartImage({src: JSON.stringify({_localized: true, de: [media]})}))).toEqual([imageLink])
+        // another image for a language / no value for the fallback language / no image for a language
+        expect(findTemplatePreloadLinks(smartImage({src: {_localized: true, de: [media], en: [{...media, _id: 'x'}]}}))).toEqual([])
+        expect(findTemplatePreloadLinks(smartImage({src: {_localized: true, en: [media]}}))).toEqual([])
+        expect(findTemplatePreloadLinks(smartImage({src: {_localized: true, de: [media], en: []}}))).toEqual([])
+        expect(findTemplatePreloadLinks(smartImage({src: {_localized: true, de: [{...media, mimeType: 'video/mp4'}]}}))).toEqual([])
+        expect(findTemplatePreloadLinks(smartImage({src: {_localized: true, de: '$.item{item.image}'}}))).toEqual([])
+    })
+
+    it('walks into a tag with a placeholder only in its classes', () => {
+        expect(findTemplatePreloadLinks({t: "div${notouch?'.notouch':''}", c: [smartImage()]})).toEqual([imageLink])
+        expect(findTemplatePreloadLinks({t: "div.page${x}", c: [smartImage()]})).toEqual([imageLink])
+        expect(findTemplatePreloadLinks({t: "${tag}", c: [smartImage()]})).toEqual([])
+        expect(findTemplatePreloadLinks({t: "$.item{item.link?'Link':'#'}", c: [smartImage()]})).toEqual([])
     })
 
     it('preloads a responsive image per breakpoint with a media query', () => {
@@ -74,6 +95,23 @@ describe('preloadLinks', () => {
         const images = [1, 2, 3, 4, 1].map(i => smartImage({src: `/img${i}.jpg`, options: undefined}))
         expect(findTemplatePreloadLinks(images).length).toBe(3)
         expect(findTemplatePreloadLinks([smartImage(), smartImage()])).toEqual([imageLink])
+    })
+
+    it('puts the links of the page before those of the components, at most 3', () => {
+        expect(limitTemplateLinks(['a', 'b', 'a', 'c', 'd'])).toEqual(['a', 'b', 'c'])
+        expect(limitTemplateLinks([])).toEqual([])
+    })
+
+    it('finds the links in the template of a component once per minute', () => {
+        const key = 'www.example.com|site/layout-links-' + Date.now()
+        const body = template => JSON.stringify({data: {cmsPage: {slug: 'site/layout', template: JSON.stringify(template)}}})
+        const layout = {t: '#div', c: [{t: "div${notouch?'.notouch':''}", c: [{t: 'header', c: smartImage()}, {t: '$children'}]}]}
+        expect(componentHeadInfo(key, Buffer.from(body(layout))).links).toEqual([imageLink])
+        // changed text within the minute: the result found before is used
+        expect(componentHeadInfo(key, body({t: 'div'})).links).toEqual([imageLink])
+        expect(componentHeadInfo(key + '-none', body({t: 'div', c: smartImage({fetchpriority: undefined})})).links).toEqual([])
+        expect(componentHeadInfo(key + '-invalid', '{"data":{"cmsPage":{"template":"{fetchpriority"}}}').links).toEqual([])
+        expect(componentHeadInfo(key + '-text', 'fetchpriority').links).toEqual([])
     })
 
     it('detects templates that may contain links', () => {

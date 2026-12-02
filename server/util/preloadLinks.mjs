@@ -6,7 +6,8 @@
  With the tags in the html it requests them in parallel to the main bundle.
 
  - SmartImage of the page template with fetchpriority="high" -> preload of the url the client
-   requests for it (Util.getImageObject), with high priority
+   requests for it (Util.getImageObject), with high priority. A localized image only if every
+   language gets the same image (the links are kept per template, not per language)
  - slider (element slider) with data-fetchpriority="high" -> the same for its first image, if the
    order of the slides is fixed (not randomized)
  - <link rel="preload"> / <link rel="preconnect"> of the page template -> the same tag in the head.
@@ -16,11 +17,19 @@
    applied only once its @import has loaded - without the preload the chain html -> css -> font file
    only starts then
 
+ The templates of the preloaded components (usually the layout, e.g. its logo) are scanned as well:
+ at most once per minute per component (componentHeadInfo), after the links of the page.
+
  Only elements that are always rendered with fixed values are used: nothing below
  $for / $loop / $if / $is / $ifexist, no placeholders (${...}, $.x{...}, ###) in the values.
+ A tag with a placeholder only in its classes (div${x?'.a':''}) is still walked into.
  */
 import Util, {RESPONSIVE_BREAKPOINTS, RESPONSIVE_MAX_WIDTH} from '../../client/util/index.mjs'
 import {isDynamicValue} from '../../extensions/cms/util/cmsIncludes.mjs'
+import config from '../../gensrc/config.mjs'
+
+// language _t falls back to on the client (util/i18n.mjs)
+const {DEFAULT_LANGUAGE} = config
 
 // a preload with high priority competes with the main bundle - only worth it for the few elements
 // above the fold
@@ -76,6 +85,26 @@ export const mayContainPreloadLinks = template =>
     template.indexOf('fetchpriority') >= 0 || template.indexOf('fetchPriority') >= 0 ||
     template.indexOf('"preload"') >= 0 || template.indexOf('"preconnect"') >= 0
 
+// Util.getImageObject resolves a localized image with _t: the value of the language, otherwise the
+// one of DEFAULT_LANGUAGE. The links are kept per template (not per language) -> only used if every
+// language gets the same image: a value for DEFAULT_LANGUAGE (no language ends up without an image)
+// and all other values build the same url
+const localizedImageSource = (localized) => {
+    const sourceOf = value => smartImageSource(typeof value === 'string' ? {src: value} : value)
+    const source = localized[DEFAULT_LANGUAGE] ? sourceOf(localized[DEFAULT_LANGUAGE]) : null
+    if (!source) {
+        return null
+    }
+    const key = JSON.stringify(source)
+    for (const lang in localized) {
+        // an empty value falls back to DEFAULT_LANGUAGE (an empty array does not)
+        if (lang !== '_localized' && localized[lang] && JSON.stringify(sourceOf(localized[lang])) !== key) {
+            return null
+        }
+    }
+    return source
+}
+
 // image value of a SmartImage reduced to what its url is built of, null if the url is not fixed
 const smartImageSource = (src, options) => {
     if (!src || isDynamicValue(typeof src === 'string' ? src : JSON.stringify(src)) ||
@@ -90,13 +119,16 @@ const smartImageSource = (src, options) => {
             return null
         }
     }
+    if (image && image.constructor === Object && image._localized) {
+        return localizedImageSource(image)
+    }
     if (Array.isArray(image)) {
         image = image[0]
     }
     if (image && typeof image === 'object') {
         if (image._localized || (!image._id && !image.src) ||
             (typeof image.mimeType === 'string' && !image.mimeType.startsWith('image/'))) {
-            // the url depends on the language / no media / a video is no image
+            // a localized media inside an array / no media / a video is no image
             return null
         }
         // only what the url is built of (the alt text would need the translations of the client)
@@ -243,6 +275,10 @@ const elementPreloadLink = (node) => {
     return tagName === 'link' ? templateLinkTag(p) : null
 }
 
+// tag whose only placeholder is in its classes, e.g. div${notouch?'.notouch':''}: the element and
+// its children are rendered in any case (only the class changes)
+const RE_TAG_WITH_DYNAMIC_CLASS = /^[a-z][a-z0-9-]*(?:\.[\w-]+)*\$\{/
+
 /**
  * <link> tags for the head from a page template
  * @param json parsed template
@@ -266,6 +302,9 @@ export const findTemplatePreloadLinks = (json) => {
             }
         }
         if (typeof node.t === 'string' && isDynamicValue(node.t)) {
+            if (RE_TAG_WITH_DYNAMIC_CLASS.test(node.t)) {
+                walk(node.c)
+            }
             return
         }
         const link = elementPreloadLink(node)
@@ -276,6 +315,21 @@ export const findTemplatePreloadLinks = (json) => {
     }
     walk(json)
     return links
+}
+
+/**
+ * Links of the page followed by those of its components: without duplicates, at most MAX_TEMPLATE_LINKS
+ * @param {Array<String>} links
+ * @returns {Array<String>}
+ */
+export const limitTemplateLinks = (links) => {
+    const result = []
+    for (let i = 0; i < links.length && result.length < MAX_TEMPLATE_LINKS; i++) {
+        if (result.indexOf(links[i]) < 0) {
+            result.push(links[i])
+        }
+    }
+    return result
 }
 
 /**
@@ -298,29 +352,52 @@ export const findFontCssUrls = (text) => {
     return urls
 }
 
-// The json text of a preloaded component (usually the layout) is new on every request and long
-// (~130 KB for the layout of a site, one scan ~20-40 µs), but its style rarely changes. So it is
-// scanned at most every COMPONENT_FONTS_TTL_MS per component - a changed import is in the head
-// after that time at the latest (it is only a hint). key: host + slug of the component
-const COMPONENT_FONTS_TTL_MS = 60000
-const COMPONENT_FONTS_MAX_ENTRIES = 2000
-const componentFontCache = new Map()
+// <link> tags from the template in the json text of a cmsPage response, [] if it has none
+const componentTemplateLinks = (text) => {
+    // quick check on the text (quotes are escaped there) before anything is parsed
+    if (typeof text !== 'string' || (text.indexOf('fetchpriority') < 0 && text.indexOf('fetchPriority') < 0 &&
+        text.indexOf('preload') < 0 && text.indexOf('preconnect') < 0)) {
+        return []
+    }
+    try {
+        const template = JSON.parse(text)?.data?.cmsPage?.template
+        return typeof template === 'string' && mayContainPreloadLinks(template) ? findTemplatePreloadLinks(JSON.parse(template)) : []
+    } catch (e) {
+        return []
+    }
+}
 
-// content: json text or its bytes (decoded only when it is scanned)
-export const componentFontCssUrls = (key, content) => {
+// The json text of a preloaded component (usually the layout) is new on every request and long
+// (~130 KB for the layout of a site, one font scan ~20-40 µs, parse of text + template < 1 ms),
+// but its style and template rarely change. So it is scanned at most every COMPONENT_SCAN_TTL_MS
+// per component - a change is in the head after that time at the latest (it is only a hint).
+// key: host + slug of the component
+const COMPONENT_SCAN_TTL_MS = 60000
+const COMPONENT_SCAN_MAX_ENTRIES = 2000
+const componentScanCache = new Map()
+
+/**
+ * What the head needs from a preloaded component: web fonts of its style, links of its template
+ * @param key host + slug of the component
+ * @param content json text of the api response or its bytes (decoded only when it is scanned)
+ * @returns {{fontUrls: Array<String>, links: Array<String>}} kept result - don't change it
+ */
+export const componentHeadInfo = (key, content) => {
     const now = Date.now()
-    let entry = componentFontCache.get(key)
+    let entry = componentScanCache.get(key)
     if (!entry || entry.expires < now) {
-        if (!entry && componentFontCache.size >= COMPONENT_FONTS_MAX_ENTRIES) {
+        if (!entry && componentScanCache.size >= COMPONENT_SCAN_MAX_ENTRIES) {
             // bounded, the oldest entry is removed first
-            componentFontCache.delete(componentFontCache.keys().next().value)
+            componentScanCache.delete(componentScanCache.keys().next().value)
         }
         const text = Buffer.isBuffer(content) ? content.toString('utf8') : content
-        entry = {urls: findFontCssUrls(text), expires: now + COMPONENT_FONTS_TTL_MS}
-        componentFontCache.set(key, entry)
+        entry = {fontUrls: findFontCssUrls(text), links: componentTemplateLinks(text), expires: now + COMPONENT_SCAN_TTL_MS}
+        componentScanCache.set(key, entry)
     }
-    return entry.urls
+    return entry
 }
+
+export const componentFontCssUrls = (key, content) => componentHeadInfo(key, content).fontUrls
 
 /**
  * Preload of the Google Fonts css and preconnect to the host of the font files

@@ -3447,7 +3447,17 @@ class JsonDomHelper extends React.Component {
             if (form) {
                 const fields = form.state.fields
                 let groupKeyMap = {}
-                Object.keys(fields).forEach(key => {
+                // fields with a template (e.g. the <video> markup of the video element) read other values of the
+                // component (_comp.$set...) -> they have to be evaluated after the plain fields, otherwise they
+                // use the old values (the field order of the form is the display order, not the dependency order).
+                // Among each other they are ordered by templateOrder (default 0)
+                const templateRank = key => {
+                    const opt = !key.startsWith('!') && currentElement.options && currentElement.options[key]
+                    return opt && opt.template ? 1 + (opt.templateOrder || 0) : 0
+                }
+                const fieldKeys = Object.keys(fields)
+                fieldKeys.sort((a, b) => (templateRank(a) - templateRank(b)) || (fieldKeys.indexOf(a) - fieldKeys.indexOf(b)))
+                fieldKeys.forEach(key => {
                     let val = fields[key]
                     if(isString(val)){
                         val = val.replace(/`/g, function(m,o,s){ var p=s[o-1]; return (p==='$'||p==='\\') ? m : '\\`' })
