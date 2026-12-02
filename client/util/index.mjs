@@ -13,8 +13,9 @@ const DATE_FORMATS = {}
 const OBJECT_ID = /^[0-9a-f]{24}$/i
 const ABSOLUTE_URL = /^https?:\/\//
 const IMAGE_PARAM_KEYS = ['quality', 'removebg', 'flop', 'flip', 'position', 'noenlarge', 'crop']
-const RESPONSIVE_BREAKPOINTS = [720, 1024, 1200, 1400]
-const RESPONSIVE_MAX_WIDTH = 1600
+// widths of responsive images (resize.responsive) - also used for the preloads of the server (preloadLinks.mjs)
+export const RESPONSIVE_BREAKPOINTS = [720, 1024, 1200, 1400]
+export const RESPONSIVE_MAX_WIDTH = 1600
 
 const Util = {
     getType: getType,

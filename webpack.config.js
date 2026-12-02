@@ -56,6 +56,15 @@ const readSsrFallbackScript = () => {
     }
 }
 
+// Loading animation util/appLoader.css, minified: part of every index html, the comments stay in
+// the source file only
+const readAppLoaderCss = () => fs.readFileSync(path.join(__dirname, 'util/appLoader.css'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/\s*([{}:;,>])\s*/g, '$1')
+    .replace(/;}/g, '}')
+    .trim()
+
 const APP_VALUES = {
     DEV_MODE,
     BUILD_NUMBER,
@@ -68,6 +77,8 @@ const APP_VALUES = {
     // fallback to the server side rendered page (see util/browserSupport.mjs). One source for
     // index.html, index.min.html and the hostrule templates: ${SSR_FALLBACK_SCRIPT}
     SSR_FALLBACK_SCRIPT: readSsrFallbackScript(),
+    // index.html, index.min.html and the hostrule templates: <style>${APP_LOADER_CSS}</style>
+    APP_LOADER_CSS: readAppLoaderCss(),
     ...APP_CONFIG.options
 }
 

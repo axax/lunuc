@@ -168,6 +168,22 @@ const imageOptionsAll = (key, {srcKey} = {}) => ({
     }
 })
 
+// load priority of a single image (prop fetchpriority). "high" for the main image at the top of the page
+// (LCP): rendered without lazy loading and preloaded by the server in the html head (preloadLinks.mjs).
+// Not for images in loops (gallery, slider) - high priority for all of them would be wrong
+export const priorityOptions = key => ({
+    [`${key}fetchpriority`]: {
+        label: _t('elements.image.priority'),
+        thirdWidth: true,
+        tab: IMAGE_OPTIMIZATION_TAB,
+        enum: [
+            {value: '', name: _t('elements.image.priorityAuto')},
+            {value: 'high', name: _t('elements.image.priorityHigh')},
+            {value: 'low', name: _t('elements.image.priorityLow')}
+        ]
+    }
+})
+
 export const lazyImageOptions = key => ({
     [`${key}lazyImage_width`]: {
         advanced: true,

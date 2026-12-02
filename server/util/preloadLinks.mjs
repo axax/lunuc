@@ -17,7 +17,7 @@
  Only elements that are always rendered with fixed values are used: nothing below
  $for / $loop / $if / $is / $ifexist, no placeholders (${...}, $.x{...}, ###) in the values.
  */
-import Util from '../../client/util/index.mjs'
+import Util, {RESPONSIVE_BREAKPOINTS, RESPONSIVE_MAX_WIDTH} from '../../client/util/index.mjs'
 import {isDynamicValue} from '../../extensions/cms/util/cmsIncludes.mjs'
 
 // a preload with high priority competes with the main bundle - only worth it for the few elements
@@ -74,15 +74,10 @@ export const mayContainPreloadLinks = template =>
     template.indexOf('fetchpriority') >= 0 || template.indexOf('fetchPriority') >= 0 ||
     template.indexOf('"preload"') >= 0 || template.indexOf('"preconnect"') >= 0
 
-// url the client requests for a SmartImage with this src and options, null if it is not fixed
-const smartImageUrl = (src, options) => {
+// image value of a SmartImage reduced to what its url is built of, null if the url is not fixed
+const smartImageSource = (src, options) => {
     if (!src || isDynamicValue(typeof src === 'string' ? src : JSON.stringify(src)) ||
         (options && isDynamicValue(JSON.stringify(options)))) {
-        return null
-    }
-    const resize = options && options.resize
-    if (resize && (resize === 'auto' || resize.responsive)) {
-        // depends on the width of the window
         return null
     }
     let image = src
@@ -107,12 +102,53 @@ const smartImageUrl = (src, options) => {
     } else if (typeof image !== 'string') {
         return null
     }
+    return image
+}
+
+const imageUrl = (image, options) => {
     try {
         const url = Util.getImageObject(image, options).src
         return url && !url.startsWith('data:') ? url : null
     } catch (e) {
         return null
     }
+}
+
+const preloadImageTag = (url, media) =>
+    `<link rel="preload" as="image" href="${escapeAttribute(url)}" fetchpriority="high"${media ? ` media="${media}"` : ''}>`
+
+// Responsive image (resize.responsive / 'auto'): the client picks the width from window.innerWidth
+// (Util.getImageObject) - one preload per breakpoint with a media query for the same window widths
+const responsivePreloadTags = (image, options) => {
+    const resize = options.resize
+    const ranges = []
+    let min = 0
+    for (const bp of RESPONSIVE_BREAKPOINTS.concat(Infinity)) {
+        // same calculation as in Util.getImageObject
+        let w = bp === Infinity ? RESPONSIVE_MAX_WIDTH : bp, h
+        if (resize.width < w) {
+            w = resize.width
+        }
+        if (resize.minWidth > w) {
+            w = resize.minWidth
+        }
+        if (resize.width && resize.height) {
+            h = Math.ceil((w / resize.width) * resize.height)
+        }
+        const url = imageUrl(image, {...options, resize: {width: w, height: h}})
+        if (!url) {
+            return null
+        }
+        const last = ranges[ranges.length - 1]
+        if (last && last.url === url) {
+            last.max = bp
+        } else {
+            ranges.push({url, min, max: bp})
+        }
+        min = bp + 1
+    }
+    return ranges.map(({url, min, max}) => preloadImageTag(url, ranges.length === 1 ? '' :
+        [min > 0 ? `(min-width: ${min}px)` : '', max !== Infinity ? `(max-width: ${max}px)` : ''].filter(Boolean).join(' and '))).join('')
 }
 
 // the <link> of a template element with rel preload / preconnect, null if a value is not fixed
@@ -148,8 +184,16 @@ const elementPreloadLink = ({t, p}) => {
         if ((p.fetchpriority || p.fetchPriority) !== 'high' || p.inlineSvg) {
             return null
         }
-        const url = smartImageUrl(p.src, p.options)
-        return url ? `<link rel="preload" as="image" href="${escapeAttribute(url)}" fetchpriority="high">` : null
+        const image = smartImageSource(p.src, p.options)
+        if (!image) {
+            return null
+        }
+        const resize = p.options && p.options.resize
+        if (resize && (resize === 'auto' || resize.responsive)) {
+            return resize === 'auto' ? null : responsivePreloadTags(image, p.options)
+        }
+        const url = imageUrl(image, p.options)
+        return url ? preloadImageTag(url) : null
     }
     return tagName === 'link' ? templateLinkTag(p) : null
 }

@@ -29,11 +29,17 @@ describe('preloadLinks', () => {
         expect(findTemplatePreloadLinks(smartImage({fetchpriority: undefined}))).toEqual([])
         expect(findTemplatePreloadLinks(smartImage({src: '$.item{item.image}'}))).toEqual([])
         expect(findTemplatePreloadLinks(smartImage({options: {resize: {width: '${width}'}}}))).toEqual([])
-        expect(findTemplatePreloadLinks(smartImage({options: {resize: {width: 1600, responsive: true}}}))).toEqual([])
+        expect(findTemplatePreloadLinks(smartImage({options: {resize: 'auto'}}))).toEqual([])
         expect(findTemplatePreloadLinks(smartImage({src: {...media, mimeType: 'video/mp4'}}))).toEqual([])
         expect(findTemplatePreloadLinks(smartImage({src: {_localized: true, de: media}}))).toEqual([])
         expect(findTemplatePreloadLinks({$for: {d: 'items', c: smartImage()}})).toEqual([])
         expect(findTemplatePreloadLinks({t: 'div', $is: 'false', c: [smartImage()]})).toEqual([])
+    })
+
+    it('preloads a responsive image per breakpoint with a media query', () => {
+        const [links] = findTemplatePreloadLinks(smartImage({options: {resize: {responsive: true, width: 800, height: 400}}}))
+        expect(links).toBe('<link rel="preload" as="image" href="/uploads/60570d30e7b556231a2a277a/-/cv-creator.png?width=720&amp;height=360" fetchpriority="high" media="(max-width: 720px)">' +
+            '<link rel="preload" as="image" href="/uploads/60570d30e7b556231a2a277a/-/cv-creator.png?width=800&amp;height=400" fetchpriority="high" media="(min-width: 721px)">')
     })
 
     it('takes static <link rel="preload|preconnect"> of the template into the head', () => {

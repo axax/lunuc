@@ -1,0 +1,83 @@
+/*
+ Loading animation of every index html (index.html, index.min.html, hostrule *.template):
+ included at build time as APP_LOADER_CSS (webpack.config.js), minified, comments stay here.
+
+ - only while #app is empty: gone as soon as the app (or the server side rendered page) is there
+ - invisible for the first 400ms -> a fast page never flashes a loader
+ - position fixed, no text and no image: no layout shift and no LCP candidate
+ - color per hostrule in htmlHead: <style>:root{--lunuc-loader-color:#239442}</style>
+ - browsers without css variables (IE11) get the default color
+*/
+#app:empty {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    color: #2980b9;
+    color: var(--lunuc-loader-color, #2980b9);
+    opacity: 0;
+    pointer-events: none;
+    animation: lunuc-loader-in .3s ease-out .4s forwards;
+}
+
+/* indeterminate bar on top */
+#app:empty:before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 40%;
+    height: 3px;
+    background: currentColor;
+    background: linear-gradient(90deg, rgba(255, 255, 255, 0), currentColor 50%, rgba(255, 255, 255, 0));
+    animation: lunuc-loader-bar 1.4s cubic-bezier(.4, 0, .2, 1) infinite;
+}
+
+/* spinner in the middle, neutral track -> works on light and dark backgrounds */
+#app:empty:after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 36px;
+    height: 36px;
+    margin: -18px 0 0 -18px;
+    border: 3px solid rgba(128, 128, 128, .2);
+    border-top-color: currentColor;
+    border-radius: 50%;
+    animation: lunuc-loader-spin .8s linear infinite;
+}
+
+@keyframes lunuc-loader-in {
+    to {
+        opacity: 1;
+    }
+}
+
+@keyframes lunuc-loader-bar {
+    from {
+        transform: translateX(-100%);
+    }
+    to {
+        transform: translateX(250%);
+    }
+}
+
+@keyframes lunuc-loader-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #app:empty:before {
+        animation: none;
+        width: 100%;
+        opacity: .4;
+    }
+
+    #app:empty:after {
+        animation-duration: 2.4s;
+    }
+}

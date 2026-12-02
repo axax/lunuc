@@ -22,6 +22,7 @@ import {
     lazyImageOptions,
     marginOptions,
     observeOptions,
+    priorityOptions,
     SCREENSHOT_TAB,
     SLIDES_TAB,
     sizeOptions,
@@ -141,6 +142,7 @@ export const buildBaseElements = () => [
             ...imgFigureOptions('p_'),
             ...classOptions('p_'),
             ...imageOptions('p_'),
+            ...priorityOptions('p_'),
             // FIX: srcKey was hardcoded to c_0_p_src before -> ratio hint was dead here
             ...sizeOptions('p_', {srcKey: 'p_src'}),
             ...lazyImageOptions('$observe_'),
