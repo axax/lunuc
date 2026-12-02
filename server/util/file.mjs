@@ -233,8 +233,10 @@ const findRootComponents = (json) => {
             item.$for !== undefined || item.$loop !== undefined || item.$observe?.waitVisible) {
             continue
         }
-        const {slug, props, component} = item.p
-        if (typeof slug !== 'string' || !slug || slug.includes('${') || slug.startsWith('@') || component) {
+        const {props, component} = item.p
+        // component picker (p.component) before p.slug - same as the client (JsonDom Cms, cmsIncludes)
+        const slug = Array.isArray(component) && component.length > 0 ? component[0]?.slug : item.p.slug
+        if (typeof slug !== 'string' || !slug || slug.includes('${') || slug.startsWith('@')) {
             continue
         }
         // props.$ ends up in the variables (props) - only plain components are preloaded
