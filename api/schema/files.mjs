@@ -252,7 +252,7 @@ export const filesSchemaRaw = `
         gitPush(space: String!): GitResult
         gitPull(space: String!): GitResult
         writeFile(space: String!, path: String!, content: String!, expectedMtime: Float, backup: Boolean, force: Boolean): FileWriteResult
-        fileOperation(space: String!, path: String!, operation: String!, newName: String): FileOperationResult
+        fileOperation(space: String!, path: String!, operation: String!, newName: String, target: String): FileOperationResult
         deleteFiles(space: String!, paths: [String]!): FileOperationResult
     }
 `

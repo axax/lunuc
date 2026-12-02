@@ -32,7 +32,7 @@ export const LIST_QUERY = 'query listFiles($space:String!,$dir:String){listFiles
 export const READ_QUERY = 'query readFile($space:String!,$path:String!,$backup:Boolean){readFile(space:$space,path:$path,backup:$backup){path content size mtime mode owner writable binary tooLarge hasBackup}}'
 export const SEARCH_QUERY = 'query searchFiles($space:String!,$dir:String,$text:String!){searchFiles(space:$space,dir:$dir,text:$text){truncated timedOut hits{path line text count}}}'
 export const WRITE_MUTATION = 'mutation writeFile($space:String!,$path:String!,$content:String!,$expectedMtime:Float,$backup:Boolean,$force:Boolean){writeFile(space:$space,path:$path,content:$content,expectedMtime:$expectedMtime,backup:$backup,force:$force){path mtime size backup}}'
-export const OPERATION_MUTATION = 'mutation fileOperation($space:String!,$path:String!,$operation:String!,$newName:String){fileOperation(space:$space,path:$path,operation:$operation,newName:$newName){status path}}'
+export const OPERATION_MUTATION = 'mutation fileOperation($space:String!,$path:String!,$operation:String!,$newName:String,$target:String){fileOperation(space:$space,path:$path,operation:$operation,newName:$newName,target:$target){status path}}'
 export const DELETE_MUTATION = 'mutation deleteFiles($space:String!,$paths:[String]!){deleteFiles(space:$space,paths:$paths){status path}}'
 export const TOKEN_QUERY = 'query fileTokenLink($space:String!,$path:String!){fileTokenLink(space:$space,path:$path){token}}'
 
@@ -175,6 +175,14 @@ export const readListWidth = () => {
     return typeof width === 'number' && width >= MIN_LIST_WIDTH ? width : DEFAULT_LIST_WIDTH
 }
 export const storeListWidth = (width) => writeJson(LIST_WIDTH_KEY, width)
+
+// last location of the file browser {space, dir, file}: opened again when the url has no space
+const LOCATION_KEY = 'lunucFilesLocation'
+export const readLocation = () => {
+    const value = readJson(LOCATION_KEY, null)
+    return value && typeof value.space === 'string' ? value : null
+}
+export const storeLocation = (location) => writeJson(LOCATION_KEY, location)
 
 // terminal below the editor: {open, height}
 const TERMINAL_KEY = 'lunucFilesTerminal'

@@ -545,7 +545,8 @@ export const filesResolver = (db) => ({
             const stat = await fs.stat(abs)
             return {path: rel, mtime: stat.mtimeMs, size: stat.size, backup: backupWritten}
         },
-        fileOperation: async ({space, path: rel, operation, newName}, {context}) => {
+        // target: folder (relative to the space) for operation 'move'
+        fileOperation: async ({space, path: rel, operation, newName, target}, {context}) => {
             await checkFileAccess(db, context)
             const {abs, base} = resolvePath(space, rel)
             const sibling = () => {
@@ -578,6 +579,31 @@ export const filesResolver = (db) => ({
                 const target = sibling()
                 await fs.cp(abs, target, {recursive: true, errorOnExist: true, force: false, verbatimSymlinks: true, preserveTimestamps: true})
                 return {status: 'ok', path: path.relative(base, target)}
+            } else if (operation === 'move') {
+                const {abs: targetDir} = resolvePath(space, target || '')
+                if (!(await fs.stat(targetDir)).isDirectory()) {
+                    throw new Error('Target is not a folder')
+                }
+                const dest = path.join(targetDir, path.basename(abs))
+                if (dest === abs) {
+                    return {status: 'ok', path: rel}
+                }
+                // a folder can not be moved into itself or one of its subfolders
+                if (isInside(abs, dest)) {
+                    throw new Error('A folder can not be moved into itself')
+                }
+                if (await exists(dest)) {
+                    throw new Error('Target already exists')
+                }
+                try {
+                    await fs.rename(abs, dest)
+                } catch (e) {
+                    if (e.code !== 'EXDEV') throw e
+                    // other file system (e.g. another disk): copy and remove
+                    await fs.cp(abs, dest, {recursive: true, errorOnExist: true, force: false, verbatimSymlinks: true, preserveTimestamps: true})
+                    await fs.rm(abs, {recursive: true})
+                }
+                return {status: 'ok', path: path.relative(base, dest)}
             } else if (operation === 'delete') {
                 await removePaths([abs])
                 return {status: 'ok', path: rel}

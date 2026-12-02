@@ -28,8 +28,9 @@ export const SortButton = ({sortKey, sort, onSort, children}) => <button type="b
 /*
  * one row of the tree. entry: list entry with path (e.g. '/client/app.js') and depth (0 = root of the list).
  * expanded: folder is open. gitMark: letter of gitCode (file) or 'dir' (folder with changes)
+ * dropTarget: files can be dropped here (folder highlighted), dnd: drag & drop handlers of the container
  */
-export const EntryRow = ({entry, selected, checked, expanded, gitMark, onOpen, onCheck, onMenu}) => {
+export const EntryRow = ({entry, selected, checked, expanded, gitMark, dropTarget, dnd, onOpen, onCheck, onMenu}) => {
     const dir = isDir(entry)
     const Icon = entry.type === 'link' && !dir ? LinkIcon : dir ? FolderIcon : InsertDriveFileIcon
     const openMenu = (e) => {
@@ -38,7 +39,12 @@ export const EntryRow = ({entry, selected, checked, expanded, gitMark, onOpen, o
         onMenu(entry, {left: e.clientX + 2, top: e.clientY - 6})
     }
     const CheckIcon = checked ? CheckBoxIcon : CheckBoxOutlineBlankIcon
-    return <StyledRow data-selected={selected} data-checked={checked} data-path={entry.path}
+    return <StyledRow data-selected={selected} data-checked={checked} data-path={entry.path} data-drop={dropTarget ? 'true' : undefined}
+                      draggable={!!dnd}
+                      onDragStart={dnd && ((e) => dnd.start(e, entry))}
+                      onDragOver={dnd && ((e) => dnd.over(e, entry))}
+                      onDrop={dnd && ((e) => dnd.drop(e, entry))}
+                      onDragEnd={dnd && dnd.end}
                       onClick={(e) => {
                           // cmd/ctrl: toggle, shift: range (like the Finder)
                           if (e.metaKey || e.ctrlKey || e.shiftKey) {

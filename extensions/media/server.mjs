@@ -248,7 +248,8 @@ Hook.on('FileUpload', async ({db, req, context, file, data, response}) => {
 
 
             if(data.keepFileName){
-                finalName = file.originalFilename
+                // only the name: a path in the file name must not leave the upload dir
+                finalName = path.basename(file.originalFilename || '') || finalName
             }
 
         }else{

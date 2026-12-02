@@ -21,16 +21,18 @@ import NoteAddIcon from '@mui/icons-material/NoteAdd'
 import DeleteIcon from '@mui/icons-material/Delete'
 import SelectAllIcon from '@mui/icons-material/SelectAll'
 import Util from 'client/util/index.mjs'
+import UploadUtil from 'client/util/upload.js'
+import DriveFileMoveIcon from '@mui/icons-material/DriveFileMove'
 import PropTypes from 'prop-types'
 import {client} from '../middleware/graphql'
 import FileDrop from '../components/FileDrop'
 import {_t} from 'util/i18n.mjs'
 import {
     SPACES_QUERY, LIST_QUERY, SEARCH_QUERY, OPERATION_MUTATION, DELETE_MUTATION, GIT_STATUS_QUERY, MAX_DELETE_NAMES,
-    tr, notify, errorMessage, joinPath, splitPath, isValidName, isDir, readRecent, addRecent, updateUrl, download, gitCode,
+    tr, notify, showError, errorMessage, joinPath, splitPath, isValidName, isDir, readRecent, addRecent, updateUrl, download, gitCode,
     MAX_TABS, tabKey, readTabs, storeTabs, readExpanded, storeExpanded, readEdited, addEdited, createStatusStore,
     readListWidth, storeListWidth, DEFAULT_LIST_WIDTH, MIN_LIST_WIDTH, isMod, shortcut,
-    readTerminal, storeTerminal, DEFAULT_TERMINAL_HEIGHT, MIN_TERMINAL_HEIGHT
+    readTerminal, storeTerminal, DEFAULT_TERMINAL_HEIGHT, MIN_TERMINAL_HEIGHT, readLocation, storeLocation
 } from '../components/files/util'
 import {
     StyledSpaces, StyledLayout, StyledPanel, StyledToolbar, StyledHeader, StyledRows, StyledSelectionBar,
@@ -75,12 +77,14 @@ const FilesContainer = (props) => {
     const params = useMemo(() => Util.extractQueryParams(), [])
 
     const [spaces, setSpaces] = useState([])
-    const [space, setSpace] = useState(props.space || params.space || '.')
-    const [dir, setDir] = useState(params.dir || '')
-    const [file, setFile] = useState(props.file ? joinPath('', props.file) : (params.file || null))
+    // without space in the url (or props): the last location (space, folder, file) of the file browser
+    const [lastLocation] = useState(() => !props.editOnly && !props.space && !params.space ? readLocation() : null)
+    const [space, setSpace] = useState(props.space || params.space || (lastLocation && lastLocation.space) || '.')
+    const [dir, setDir] = useState(params.dir || (lastLocation && lastLocation.dir) || '')
+    const [file, setFile] = useState(props.file ? joinPath('', props.file) : (params.file || (lastLocation && lastLocation.file) || null))
     // tree: listFiles result per loaded folder ('' = root of the space), expanded folders (kept per space)
     const [tree, setTree] = useState({})
-    const [expanded, setExpandedState] = useState(() => readExpanded(props.space || params.space || '.'))
+    const [expanded, setExpandedState] = useState(() => readExpanded(props.space || params.space || (lastLocation && lastLocation.space) || '.'))
     const expandedRef = useRef(expanded)
     const [listError, setListError] = useState(null)
     const [loading, setLoading] = useState(false)
@@ -99,7 +103,11 @@ const FilesContainer = (props) => {
         }
         setDialogState(d)
     }
+    // upload overlay: folder the files go to (default the root of the list)
     const [showDrop, setShowDrop] = useState(false)
+    const [uploadTarget, setUploadTarget] = useState(null)
+    // folder under the pointer while dragging (dir of the list for the root), see dnd
+    const [dropTarget, setDropTarget] = useState(null)
     const [recent, setRecent] = useState(readRecent)
     const dropTimerRef = useRef(null)
     // tab of the list panel: 'files', 'recent' or 'git' (changes)
@@ -155,8 +163,21 @@ const FilesContainer = (props) => {
     const gitRequestRef = useRef({id: 0, running: false, again: false, space: null})
 
     useEffect(() => {
-        client.query({query: SPACES_QUERY}).then(response => setSpaces(response.data.fileSpaces || [])).catch(() => {})
+        client.query({query: SPACES_QUERY}).then(response => {
+            const list = response.data.fileSpaces || []
+            setSpaces(list)
+            // the stored space no longer exists (e.g. project folder removed): back to the application
+            if (lastLocation && !list.some(s => s.value === lastLocation.space)) {
+                setSpace('.')
+                setDir('')
+                setFile(null)
+            }
+        }).catch(() => {})
     }, [])
+
+    useEffect(() => {
+        if (!editOnly) storeLocation({space, dir, file})
+    }, [space, dir, file, editOnly])
 
     const currentSpace = spaces.find(s => s.value === space)
     const spaceName = currentSpace ? currentSpace.name : space
@@ -558,6 +579,115 @@ const FilesContainer = (props) => {
         return response.data.fileOperation
     })
 
+    // moves files / folders (paths) into the folder target; open tabs and expanded folders follow
+    const moveEntries = async (paths, target) => {
+        const moves = []
+        for (const p of paths) {
+            // already there, or a folder into itself
+            if (splitPath(p).dir === target || target === p || target.indexOf(p + '/') === 0) continue
+            try {
+                const response = await client.mutate({mutation: OPERATION_MUTATION, silent: true, variables: {space, path: p, operation: 'move', target}})
+                moves.push([p, joinPath('', response.data.fileOperation.path)])
+            } catch (e) {
+                showError(tr('moveError', {name: splitPath(p).name, message: errorMessage(e)}))
+            }
+        }
+        if (!moves.length) return
+        const moved = (p) => {
+            for (const [from, to] of moves) {
+                if (p === from) return to
+                if (p.indexOf(from + '/') === 0) return to + p.substring(from.length)
+            }
+            return null
+        }
+        setTabs(prev => prev.map(t => t.space === space && moved(t.path) ? {...t, path: moved(t.path)} : t))
+        const nextExpanded = new Set([...expandedRef.current].map(d => moved(d) || d))
+        if (target !== dir) nextExpanded.add(target)
+        setExpanded(nextExpanded)
+        setChecked(new Set())
+        if (file && moved(file)) navigate(space, dir, moved(file))
+        loadList()
+        notify(moves.length === 1 ? tr('moved', {name: splitPath(moves[0][0]).name, target: target || '/'}) :
+            tr('movedMulti', {count: moves.length, target: target || '/'}))
+    }
+
+    // uploads files (from the desktop) into the folder target, one after the other
+    const uploadFiles = async (fileList, target) => {
+        const list = [...fileList].filter(f => f && f.name)
+        if (!list.length) return
+        let done = 0
+        for (const f of list) {
+            notify(tr('uploading', {name: f.name, index: done + 1, count: list.length}))
+            const ok = await new Promise(resolve => UploadUtil.uploadData({
+                blob: f, fileName: f.name, uploadTo: '/graphql/upload',
+                data: {keepFileName: true, createMediaEntry: false, uploadDir: space + target},
+                onLoad: (e) => {
+                    const result = e.target.response
+                    const status = result && (typeof result === 'string' ? JSON.parse(result) : result).status
+                    if (status !== 'success') showError(tr('uploadError', {name: f.name}))
+                    resolve(status === 'success')
+                },
+                onError: () => {
+                    showError(tr('uploadError', {name: f.name}))
+                    resolve(false)
+                }
+            }))
+            if (ok) done++
+        }
+        if (target !== dir && !expandedRef.current.has(target)) {
+            setExpanded(new Set([...expandedRef.current, target]))
+        }
+        loadList()
+        if (done) notify(tr('uploaded', {count: done, target: target || '/'}))
+    }
+
+    /*
+     * drag & drop in the tree: rows are dragged to move them (with the selection), files from the desktop are
+     * uploaded. Target: the folder under the pointer (or the folder of the file under it), else the root.
+     */
+    const DRAG_TYPE = 'application/x-lunuc-files'
+    const dragKind = (e) => {
+        const types = Array.prototype.slice.call((e.dataTransfer && e.dataTransfer.types) || [])
+        return types.indexOf(DRAG_TYPE) >= 0 ? 'move' : types.indexOf('Files') >= 0 ? 'upload' : null
+    }
+    const dnd = {
+        start: (e, entry) => {
+            const paths = checked.has(entry.path) ? checkedEntries.map(c => c.path) : [entry.path]
+            e.dataTransfer.setData(DRAG_TYPE, JSON.stringify({space, paths}))
+            e.dataTransfer.setData('text/plain', paths.join('\n'))
+            e.dataTransfer.effectAllowed = 'move'
+        },
+        over: (e, entry) => {
+            const kind = dragKind(e)
+            if (!kind) return
+            e.preventDefault()
+            e.stopPropagation()
+            e.dataTransfer.dropEffect = kind === 'move' ? 'move' : 'copy'
+            const target = entry ? (isDir(entry) ? entry.path : entry.parent) : dir
+            if (target !== dropTarget) setDropTarget(target)
+        },
+        drop: (e, entry) => {
+            const kind = dragKind(e)
+            if (!kind) return
+            e.preventDefault()
+            e.stopPropagation()
+            const target = entry ? (isDir(entry) ? entry.path : entry.parent) : dir
+            setDropTarget(null)
+            if (kind === 'move') {
+                try {
+                    const data = JSON.parse(e.dataTransfer.getData(DRAG_TYPE))
+                    // only inside the same space
+                    if (data.space === space) moveEntries(data.paths, target)
+                } catch (err) {
+                    // no data
+                }
+            } else {
+                uploadFiles(e.dataTransfer.files, target)
+            }
+        },
+        end: () => setDropTarget(null)
+    }
+
     /*
      * visible rows of the tree (depth first). With a filter: matching entries and the folders leading to them.
      * Expanded folders that are not loaded yet show a loading row.
@@ -642,7 +772,13 @@ const FilesContainer = (props) => {
         }},
         isDir(menu.entry) && {name: tr('createFileHere'), icon: 'add', onClick: () => setDialog({key: 'name', operation: 'touch', parent: menu.entry.path, value: ''})},
         isDir(menu.entry) && {name: tr('createFolderHere'), icon: 'folder', onClick: () => setDialog({key: 'name', operation: 'mkdir', parent: menu.entry.path, value: ''})},
+        isDir(menu.entry) && {name: tr('uploadHere'), icon: 'upload', onClick: () => showUpload(menu.entry.path)},
         isDir(menu.entry) && {name: tr('openAsRoot'), icon: 'tree', onClick: () => navigate(space, menu.entry.path, file)},
+        {name: checked.has(menu.entry.path) && checked.size > 1 ? tr('moveSelected', {count: checkedEntries.length}) : tr('moveTo'), icon: 'launch',
+            onClick: () => setDialog({
+                key: 'move', value: menu.entry.parent || '/',
+                entries: checked.has(menu.entry.path) && checked.size > 1 ? checkedEntries : [menu.entry]
+            })},
         !isDir(menu.entry) && {name: tr('download'), icon: 'download', onClick: () => download(space, menu.entry.path, menu.entry.name)},
         {name: tr(checked.has(menu.entry.path) ? 'deselect' : 'select'), icon: 'done', onClick: () => checkEntry(menu.entry)},
         checked.has(menu.entry.path) && checked.size > 1 ?
@@ -818,8 +954,10 @@ const FilesContainer = (props) => {
         </StyledPane>
     })
 
-    const showUpload = () => {
+    // target: folder for the upload (from the menu of a folder), else the root of the list
+    const showUpload = (target) => {
         clearTimeout(dropTimerRef.current)
+        setUploadTarget(typeof target === 'string' ? target : null)
         setShowDrop(true)
     }
 
@@ -851,6 +989,8 @@ const FilesContainer = (props) => {
                                            selected={file === entry.path}
                                            checked={checked.has(entry.path)}
                                            expanded={expanded.has(entry.path)}
+                                           dropTarget={dropTarget !== null && isDir(entry) && dropTarget === entry.path}
+                                           dnd={dnd}
                                            gitMark={gitMarks.get(entry.path)}
                                            onOpen={openEntry}
                                            onCheck={checkEntry}
@@ -898,11 +1038,7 @@ const FilesContainer = (props) => {
                                  setDialog({key: 'delete', entries: checkedEntries})
                              }
                          }}
-                         onDragEnter={(e) => {
-                             if (e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') >= 0) {
-                                 showUpload()
-                             }
-                         }}>
+>
                 <StyledTabs value={listView} onChange={(e, v) => changeView(v)} variant="fullWidth">
                     <Tab value="files" label={tr('git.tabFiles')}/>
                     <Tab value="recent" label={tr('tabRecent')}/>
@@ -958,6 +1094,10 @@ const FilesContainer = (props) => {
                         <IconButton size="small" aria-label={tr('selectAll')}
                                     onClick={() => setChecked(new Set(selectable.map(e => e.path)))}><SelectAllIcon fontSize="small"/></IconButton>
                     </Tooltip>
+                    <Tooltip title={tr('moveSelected', {count: checkedEntries.length})}>
+                        <IconButton size="small" aria-label={tr('moveSelected', {count: checkedEntries.length})}
+                                    onClick={() => setDialog({key: 'move', value: dir || '/', entries: checkedEntries})}><DriveFileMoveIcon fontSize="small"/></IconButton>
+                    </Tooltip>
                     <Tooltip title={tr('deleteSelected', {count: checkedEntries.length})}>
                         <IconButton size="small" color="error" aria-label={tr('deleteSelected', {count: checkedEntries.length})}
                                     onClick={() => setDialog({key: 'delete', entries: checkedEntries})}><DeleteIcon fontSize="small"/></IconButton>
@@ -971,7 +1111,13 @@ const FilesContainer = (props) => {
                     <SortButton sortKey="size" sort={sort} onSort={onSort}>{tr('size')}</SortButton>
                     <SortButton sortKey="mtime" sort={sort} onSort={onSort}>{tr('modified')}</SortButton>
                 </StyledHeader>}
-                <StyledRows ref={rowsRef} data-selecting={checkedEntries.length > 0}>{listContent}</StyledRows>
+                <StyledRows ref={rowsRef} data-selecting={checkedEntries.length > 0}
+                            data-drop-root={dropTarget !== null && dropTarget === dir ? 'true' : undefined}
+                            onDragOver={(e) => dnd.over(e, null)}
+                            onDrop={(e) => dnd.drop(e, null)}
+                            onDragLeave={(e) => {
+                                if (!e.currentTarget.contains(e.relatedTarget)) setDropTarget(null)
+                            }}>{listContent}</StyledRows>
 
                 </>}
 
@@ -982,13 +1128,13 @@ const FilesContainer = (props) => {
                     }
                 }}>
                     <div style={{display: 'flex', alignItems: 'center', marginBottom: '0.5rem'}}>
-                        <Typography variant="subtitle2" style={{flex: 1}}>{tr('uploadTo', {path: spaceName + (dir || '/')})}</Typography>
+                        <Typography variant="subtitle2" style={{flex: 1}}>{tr('uploadTo', {path: spaceName + ((uploadTarget !== null ? uploadTarget : dir) || '/')})}</Typography>
                         <IconButton size="small" aria-label={_t('core.cancel')} onClick={() => setShowDrop(false)}><CloseIcon fontSize="small"/></IconButton>
                     </div>
                     <FileDrop maxSize={10000000} multi style={{width: '100%', height: '100%'}}
                               accept="*/*"
                               uploadTo="/graphql/upload"
-                              data={{keepFileName: true, createMediaEntry: false, uploadDir: space + dir}}
+                              data={{keepFileName: true, createMediaEntry: false, uploadDir: space + (uploadTarget !== null ? uploadTarget : dir)}}
                               resizeImages={false}
                               onSuccess={() => {
                                   loadList()
@@ -1073,6 +1219,26 @@ const FilesContainer = (props) => {
                                                              actions={[{key: 'no', label: _t('core.cancel'), type: 'primary'}, {key: 'yes', label: tr('discard')}]}>
             {dialog.unsaved.length === 1 ? tr('closeTabText', {name: splitPath(dialog.unsaved[0].path).name}) :
                 tr('closeTabsText', {count: dialog.unsaved.length})}
+        </SimpleDialog>}
+
+        {dialog && dialog.key === 'move' && <SimpleDialog open title={dialog.entries.length === 1 ?
+            tr('moveTitle', {name: dialog.entries[0].name}) : tr('moveSelected', {count: dialog.entries.length})}
+                                                         onClose={(e) => {
+                                                             const {entries: toMove, value} = dialog
+                                                             setDialog(null)
+                                                             if (e.key === 'move') {
+                                                                 const target = '/' + value.trim().replace(/^\/+|\/+$/g, '')
+                                                                 moveEntries(toMove.map(x => x.path), target === '/' ? '' : target)
+                                                             }
+                                                         }}
+                                                         actions={[{key: 'cancel', label: _t('core.cancel')}, {key: 'move', label: tr('move'), type: 'primary'}]}>
+            <TextField autoFocus fullWidth size="small" value={dialog.value} helperText={tr('moveHelp')}
+                       inputProps={{list: 'lunuc-move-folders'}}
+                       onChange={(e) => setDialog({...dialog, value: e.target.value})}/>
+            {/* known folders (loaded in the tree) as suggestions */}
+            <datalist id="lunuc-move-folders">
+                {['/', ...Object.keys(tree).filter(d => d)].sort().map(d => <option key={d} value={d}/>)}
+            </datalist>
         </SimpleDialog>}
 
         {dialog && dialog.key === 'name' && <SimpleDialog open onClose={closeNameDialog}

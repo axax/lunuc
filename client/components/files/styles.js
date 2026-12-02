@@ -130,10 +130,12 @@ export const StyledHeader = styled('div')(({theme}) => ({
     '& svg': {fontSize: '0.875rem'}
 }))
 
-export const StyledRows = styled('div')(() => ({
+export const StyledRows = styled('div')(({theme}) => ({
     flex: 1,
     overflow: 'auto',
-    minHeight: 0
+    minHeight: 0,
+    // files dragged over the empty part of the list: they go to the root of the list
+    '&[data-drop-root="true"]': {boxShadow: `inset 0 0 0 2px ${theme.palette.primary.main}`}
 }))
 
 export const StyledRow = styled('div')(({theme}) => ({
@@ -147,6 +149,8 @@ export const StyledRow = styled('div')(({theme}) => ({
     '&:hover': {background: theme.palette.action.hover},
     '&[data-selected="true"]': {background: theme.palette.action.selected},
     '&[data-checked="true"]': {background: theme.palette.action.selected, boxShadow: `inset 3px 0 0 ${theme.palette.primary.main}`},
+    // folder under the pointer while dragging files (upload / move)
+    '&[data-drop="true"]': {background: theme.palette.action.selected, boxShadow: `inset 0 0 0 2px ${theme.palette.primary.main}`, borderRadius: '4px'},
     '& > [data-name]': {display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0},
     '& > [data-name] svg': {fontSize: '1.125rem', flexShrink: 0, color: theme.palette.text.secondary},
     // tree: arrow of a folder (rotated when open), placeholder of the same width for files
