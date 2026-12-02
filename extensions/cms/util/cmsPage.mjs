@@ -212,19 +212,27 @@ export const getCmsPage = async ({db, context, headers, ...params}) => {
                 ? slugFallback.slugContexts.filter(ctx => typeof ctx === 'string' && ctx.length > 0)
                 : []
 
-            slugCandidates = [
-                modSlug,
-                ...extraContexts.map(ctx => ctx + (slug.length > 0 ? '/' : '') + slug)
-            ]
+            if (extraContexts.some(ctx => slug === ctx || slug.startsWith(ctx + '/'))) {
+                // The slug already carries one of the slugContexts, e.g. the links of pages shared
+                // with another site (/pokerhelden/turniere on a site with slugContext
+                // pokerhelden/pokerraum): taken as it is, like a slug with the own slugContext.
+                // Prefixing it would only give slugs that don't exist (ctx/ctx/...)
+                slugCandidates = [slug]
+            } else {
+                slugCandidates = [
+                    modSlug,
+                    ...extraContexts.map(ctx => ctx + (slug.length > 0 ? '/' : '') + slug)
+                ]
 
-            // The bare slug becomes a candidate ONLY when slugFallback opts in -
-            // never implicitly, and never ahead of a slugContext.
-            if (slugFallback.default === true || (Array.isArray(slugFallback.exceptions) && pathMatches(slug, slugFallback.exceptions))) {
-                slugCandidates.push(slug)
+                // The bare slug becomes a candidate ONLY when slugFallback opts in -
+                // never implicitly, and never ahead of a slugContext.
+                if (slugFallback.default === true || (Array.isArray(slugFallback.exceptions) && pathMatches(slug, slugFallback.exceptions))) {
+                    slugCandidates.push(slug)
+                }
+
+                // drop duplicates, keeping the first (= highest priority) occurrence
+                slugCandidates = [...new Set(slugCandidates)]
             }
-
-            // drop duplicates, keeping the first (= highest priority) occurrence
-            slugCandidates = [...new Set(slugCandidates)]
         } else {
             // No slugContext applies - either there is no hostrule, or the slug
             // already carries the context. The requested slug is the only candidate.
