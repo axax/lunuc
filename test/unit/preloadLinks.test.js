@@ -53,6 +53,23 @@ describe('preloadLinks', () => {
             .toEqual(['<link rel="preload" as="image" href="/a.jpg&quot; onload=&quot;x">'])
     })
 
+    it('preloads the first image of a slider marked with data-fetchpriority high', () => {
+        // structure of the element slider (baseElements.mjs)
+        const slider = (p, $set) => ({
+            t: 'section', p: {'data-element-key': 'slider', 'data-fetchpriority': 'high', ...p},
+            $set: [{key: '__sliderData', value: [{image: [media]}, {image: [{...media, _id: 'x'}]}], chunk: '1', ...$set}],
+            c: [{t: 'ul', c: {$for: {$d: '__sliderData', s: 'slide', c: {t: 'li', c: [{$for: {$d: 'slide.data', s: 'item',
+                c: {t: '#', c: [{t: 'div.slide-title', $is: 'true'}, {t: 'SmartImage', $is: 'true', p: {src: '$.item{_e(item.image)}', options}}]}}}]}}}}]
+        })
+        expect(findTemplatePreloadLinks(slider())).toEqual([imageLink])
+        expect(findTemplatePreloadLinks(slider({'data-fetchpriority': ''}))).toEqual([])
+        // random order: the first slide is only known in the browser
+        expect(findTemplatePreloadLinks(slider({}, {chunkOptions: {randomize: '1'}}))).toEqual([])
+        expect(findTemplatePreloadLinks(slider({}, {chunkOptions: {randomize: false}}))).toEqual([imageLink])
+        expect(findTemplatePreloadLinks(slider({}, {value: [{image: [{...media, mimeType: 'video/mp4'}]}]}))).toEqual([])
+        expect(findTemplatePreloadLinks(slider({}, {value: []}))).toEqual([])
+    })
+
     it('returns at most 3 different links', () => {
         const images = [1, 2, 3, 4, 1].map(i => smartImage({src: `/img${i}.jpg`, options: undefined}))
         expect(findTemplatePreloadLinks(images).length).toBe(3)

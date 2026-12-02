@@ -368,8 +368,9 @@ const FilesContainer = (props) => {
         setSpace(newSpace)
         setDir(newDir)
         setFile(newFile || null)
-        setFilter('')
+        // filter and search stay while only the file changes (e.g. a click in the filtered tree)
         if (newSpace !== space || newDir !== dir) {
+            setFilter('')
             setSearch(null)
             setChecked(new Set())
             anchorRef.current = null
@@ -563,26 +564,28 @@ const FilesContainer = (props) => {
      */
     const entries = useMemo(() => {
         const f = filter.trim().toLowerCase()
-        const walk = (d, depth) => {
+        // all: inside a folder that matches the filter everything is shown (its content is not filtered)
+        const walk = (d, depth, all) => {
             const node = tree[d]
             if (!node) return []
             const rows = []
             sortEntries(node.entries, sort).forEach(e => {
                 const path = joinPath(d, e.name)
                 const row = {...e, path, parent: d, depth}
+                const matches = all || !f || e.name.toLowerCase().indexOf(f) >= 0
                 const open = isDir(e) && expanded.has(path)
                 let children = []
                 if (open) {
-                    children = tree[path] ? walk(path, depth + 1) :
-                        (f ? [] : [{placeholder: true, path: path + '/…', depth: depth + 1}])
+                    children = tree[path] ? walk(path, depth + 1, matches) :
+                        (matches ? [{placeholder: true, path: path + '/…', depth: depth + 1}] : [])
                 }
-                if (!f || e.name.toLowerCase().indexOf(f) >= 0 || children.length) {
+                if (matches || children.length) {
                     rows.push(row, ...children)
                 }
             })
             return rows
         }
-        return walk(dir, 0)
+        return walk(dir, 0, false)
     }, [tree, expanded, dir, filter, sort])
     const selectable = useMemo(() => entries.filter(e => !e.placeholder), [entries])
 
@@ -1025,6 +1028,8 @@ const FilesContainer = (props) => {
                                  onClose={() => setQuickOpen(false)}
                                  onOpen={(p) => {
                                      setQuickOpen(false)
+                                     // the file must be visible in the tree
+                                     setFilter('')
                                      reveal(p)
                                      navigate(space, dir, p)
                                  }}/>}

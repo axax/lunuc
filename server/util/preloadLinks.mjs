@@ -7,8 +7,10 @@
 
  - SmartImage of the page template with fetchpriority="high" -> preload of the url the client
    requests for it (Util.getImageObject), with high priority
+ - slider (element slider) with data-fetchpriority="high" -> the same for its first image, if the
+   order of the slides is fixed (not randomized)
  - <link rel="preload"> / <link rel="preconnect"> of the page template -> the same tag in the head.
-   For an image the template only knows at runtime (e.g. the first image of a slider)
+   For an image the template only knows at runtime
  - Google Fonts imported in a style (@import url(https://fonts.googleapis.com/...)) -> preload of the
    css and preconnect to the host of the font files. The style is only added by the client and is
    applied only once its @import has loaded - without the preload the chain html -> css -> font file
@@ -174,26 +176,69 @@ const templateLinkTag = (p) => {
     return tag + '>'
 }
 
-const elementPreloadLink = ({t, p}) => {
+// preload tag(s) of a SmartImage with the image value src and the props p
+const smartImagePreloadTags = (src, p) => {
+    if (p.inlineSvg) {
+        return null
+    }
+    const image = smartImageSource(src, p.options)
+    if (!image) {
+        return null
+    }
+    const resize = p.options && p.options.resize
+    if (resize && (resize === 'auto' || resize.responsive)) {
+        return resize === 'auto' ? null : responsivePreloadTags(image, p.options)
+    }
+    const url = imageUrl(image, p.options)
+    return url ? preloadImageTag(url) : null
+}
+
+// first SmartImage below node (its template in the loop of a slider)
+const findSmartImage = (node) => {
+    if (!node || typeof node !== 'object') {
+        return null
+    }
+    if (Array.isArray(node)) {
+        for (let i = 0; i < node.length; i++) {
+            const found = findSmartImage(node[i])
+            if (found) {
+                return found
+            }
+        }
+        return null
+    }
+    if (node.t === 'SmartImage') {
+        return node.p && typeof node.p === 'object' ? node : null
+    }
+    return findSmartImage(node.$for ? node.$for.c : node.c)
+}
+
+const SLIDER_DATA_KEY = '__sliderData'
+
+// Element slider (baseElements.mjs): the slides are in $set __sliderData, the first slide is shown
+// first - unless the order is random (chunkOptions.randomize, Util.chunkArray)
+const sliderPreloadTags = (node) => {
+    const sliderData = Array.isArray(node.$set) && node.$set.find(e => e && e.key === SLIDER_DATA_KEY)
+    if (!sliderData || !Array.isArray(sliderData.value) || !sliderData.value[0] ||
+        (sliderData.chunkOptions && sliderData.chunkOptions.randomize)) {
+        return null
+    }
+    const image = findSmartImage(node.c)
+    return image ? smartImagePreloadTags(sliderData.value[0].image, image.p) : null
+}
+
+const elementPreloadLink = (node) => {
+    const {t, p} = node
     if (typeof t !== 'string' || !p || typeof p !== 'object') {
         return null
     }
     const tagName = t.split('.')[0]
     if (tagName === 'SmartImage') {
         // only images that are marked as important - the same images ElementWatch renders right away
-        if ((p.fetchpriority || p.fetchPriority) !== 'high' || p.inlineSvg) {
-            return null
-        }
-        const image = smartImageSource(p.src, p.options)
-        if (!image) {
-            return null
-        }
-        const resize = p.options && p.options.resize
-        if (resize && (resize === 'auto' || resize.responsive)) {
-            return resize === 'auto' ? null : responsivePreloadTags(image, p.options)
-        }
-        const url = imageUrl(image, p.options)
-        return url ? preloadImageTag(url) : null
+        return (p.fetchpriority || p.fetchPriority) === 'high' ? smartImagePreloadTags(p.src, p) : null
+    }
+    if (p['data-element-key'] === 'slider') {
+        return p['data-fetchpriority'] === 'high' ? sliderPreloadTags(node) : null
     }
     return tagName === 'link' ? templateLinkTag(p) : null
 }

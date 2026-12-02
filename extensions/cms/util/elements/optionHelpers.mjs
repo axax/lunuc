@@ -170,8 +170,9 @@ const imageOptionsAll = (key, {srcKey} = {}) => ({
 
 // load priority of a single image (prop fetchpriority). "high" for the main image at the top of the page
 // (LCP): rendered without lazy loading and preloaded by the server in the html head (preloadLinks.mjs).
-// Not for images in loops (gallery, slider) - high priority for all of them would be wrong
-export const priorityOptions = key => ({
+// Not for all images of a loop (gallery) - high priority for all of them would be wrong. Slider: only
+// 'high' for its first image (data-fetchpriority, preloadLinks.mjs), the others are loaded later anyway
+export const priorityOptions = (key, withLow = true) => ({
     [`${key}fetchpriority`]: {
         label: _t('elements.image.priority'),
         thirdWidth: true,
@@ -179,7 +180,7 @@ export const priorityOptions = key => ({
         enum: [
             {value: '', name: _t('elements.image.priorityAuto')},
             {value: 'high', name: _t('elements.image.priorityHigh')},
-            {value: 'low', name: _t('elements.image.priorityLow')}
+            ...(withLow ? [{value: 'low', name: _t('elements.image.priorityLow')}] : [])
         ]
     }
 })

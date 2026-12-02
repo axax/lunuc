@@ -1094,6 +1094,8 @@ export const buildBaseElements = () => [
                 tab: EXTENDED_TAB
             },
             ...lazyImageOptions('c_1_c_$for_c_c_1_$for_c_c_1_$observe_'),
+            // first image of the slider preloaded by the server (preloadLinks.mjs)
+            ...priorityOptions('p_data-', false),
             ...invisibleOptions('p_'),
             // NOTE: observe stays on the root element on purpose. Moving it to the
             // slide image prefix would change where the value is persisted and

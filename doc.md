@@ -261,8 +261,11 @@ For the main image above the fold (usually the LCP element) mark it as important
   Other SmartImages that are inside the viewport when they are loaded get high priority automatically.
 + The server puts `<link rel="preload" as="image" fetchpriority="high">` with the same url into the head of the
   html, so the image loads in parallel to the main bundle (`server/util/preloadLinks.mjs`). Only if src and
-  options are fixed: no placeholders, no `resize.responsive`, not below `$for` / `$loop` / `$if` / `$is` / `$ifexist`.
-+ For an image that is only known at runtime (e.g. the first image of a slider) write the preload yourself - static
+  options are fixed: no placeholders, not below `$for` / `$loop` / `$if` / `$is` / `$ifexist`. A responsive image
+  (`resize.responsive`) gets one preload per breakpoint with a media query, `resize: 'auto'` none.
++ Slider (element slider): `"data-fetchpriority": "high"` on the slider (editor: image optimization → loading
+  priority) preloads its first image the same way. Not if the order of the slides is random (`chunkOptions.randomize`).
++ For an image that is only known at runtime write the preload yourself - static
   `link` elements with `rel` preload / preconnect are taken into the head as well (keep the url in sync with the image):
   `{"t": "link", "$inlineEditor": false, "p": {"rel": "preload", "as": "image", "fetchpriority": "high", "href": "/uploads/<id>/-/name.jpg?width=450&height=300&format=webp&quality=85"}}`
 + Google Fonts imported in the style of a page or of its layout (`@import url('https://fonts.googleapis.com/...')`)
