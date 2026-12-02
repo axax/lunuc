@@ -37,6 +37,8 @@ import {startPtySession, writePtySession, resizePtySession, killPtySession, getP
 
 const SKIP_CAPABILITY_CHECK = ['ls -l', 'pwd', 'ls', 'ping lunuc.com']
 const ENDOFCOMMAND = '__ENDOFCOMMAND__\n'
+// a console without input is reset after this time (also the upper limit for users without run_command)
+const DEFAULT_RUN_TIMEOUT = 600000
 
 const execs = {}
 
@@ -69,6 +71,9 @@ const luCommand = (command) => {
 const killExec = (id) => {
     killPtySession(id)
     if (execs[id]) {
+        // the reset timer of this console - otherwise it fired later and killed a new console with the same
+        // id (e.g. the guest console of system/console after ctrl+c)
+        clearTimeout(execs[id].execTimeout)
         //execs[id].kill('SIGINT')
         if (execs[id].exitCode === null) {
             process.kill(-execs[id].pid, 'SIGKILL')
@@ -111,6 +116,15 @@ export const systemResolver = (db) => ({
                 Util.checkIfUserIsLoggedIn(context)
                 // the commands without capability check must not be written into the console of another user
                 await checkExecOwner(db, context, currentId)
+                if (!await Util.userHasCapability(db, context, CAPABILITY_RUN_COMMAND)) {
+                    // without run_command only the fixed command is chosen, never how it runs: sync blocked
+                    // the whole api (execSync of "ping lunuc.com" never ends) and timeout 0 kept the
+                    // process running forever
+                    sync = false
+                    if (!(timeout > 0) || timeout > DEFAULT_RUN_TIMEOUT) {
+                        timeout = DEFAULT_RUN_TIMEOUT
+                    }
+                }
             }
 
             if (scope === 'lu') {
@@ -191,7 +205,7 @@ export const systemResolver = (db) => ({
                                     id: currentId
                                 }
                             })
-                        }, timeout || 600000)
+                        }, timeout || DEFAULT_RUN_TIMEOUT)
                     }
                 }
             }
@@ -326,7 +340,8 @@ export const systemResolver = (db) => ({
             }
         },
         backups: async ({type}, {context}) => {
-            Util.checkIfUserIsLoggedIn(context)
+            // names and sizes of the backups - only for users who may manage them (like the backup tab)
+            await Util.checkIfUserHasCapability(db, context, CAPABILITY_MANAGE_BACKUPS)
 
             const files = listBackups(type, {includePending: true})
 

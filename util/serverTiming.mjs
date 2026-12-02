@@ -54,9 +54,11 @@ let elWindowElu = null
 
 const nsToMs = (ns) => ns / 1e6
 
+// only what eventLoopEntry shows - histogram.mean costs ~15 µs per call (it was computed for every
+// response with a Server-Timing header, static files included, but never used)
 const snapshot = () => {
     const h = elHistogram
-    return h && h.count > 0 ? {p99: nsToMs(h.percentile(99)), max: nsToMs(h.max), mean: nsToMs(h.mean)} : null
+    return h && h.count > 0 ? {p99: nsToMs(h.percentile(99)), max: nsToMs(h.max)} : null
 }
 
 if (SERVER_TIMING_ENABLED) {

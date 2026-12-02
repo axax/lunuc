@@ -27,6 +27,11 @@ const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
  is used as fallback. Usernames stay case-sensitive.
  */
 export const findUserForLogin = async (db, {username, domain}) => {
+    if (typeof username !== 'string') {
+        // only a plain name - an object would be a mongodb operator in the queries below
+        // (e.g. username[$regex]=^adm from the urlencoded login form, see /graphql/login)
+        return null
+    }
     const domainMatch = domain ? {$in: [domain, '$ALL']} : {$in: [null, '', '$ALL']}
     const userCollection = db.collection('User')
 

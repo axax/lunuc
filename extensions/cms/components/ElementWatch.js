@@ -32,12 +32,27 @@ const getPooledObserver = (rootMargin, threshold) => {
 // An image that is marked as important (loading="eager" or fetchpriority="high") is rendered right
 // away, like an image that has already been loaded before: no placeholder, no observer and no
 // preloading with new Image(). So the browser requests it with the first render and with the
-// priority set on the element (the Image() preloader ignores fetchpriority).
+// priority set on the element.
 // Only if no option of $observe is set (apart from "if") - otherwise the element behaves as before.
 const isEagerImage = (tagName, eleProps, $observe) =>
     tagName === 'SmartImage' && !eleProps.inlineSvg &&
     (eleProps.loading === 'eager' || eleProps.fetchpriority === 'high' || eleProps.fetchPriority === 'high') &&
     !Object.keys($observe || {}).some(key => key !== 'if' && $observe[key])
+
+// Is the element of an IntersectionObserver entry inside the viewport (not only inside the rootMargin)?
+// intersectionRect already respects clipping by the parents (e.g. the hidden slides of a slider)
+const isInViewport = (entry) => {
+    const rect = entry && entry.intersectionRect
+    return !!rect && rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0 &&
+        rect.top < window.innerHeight && rect.left < window.innerWidth
+}
+
+// Priority of the Image() that preloads a SmartImage: the fetchpriority of the element, otherwise
+// "high" for an image inside the viewport. A detached Image() is requested with low priority, while
+// the browser gives an <img> in the viewport high priority - and an image above the fold is
+// usually the LCP element. Images that are only inside the rootMargin keep the default
+const preloadPriority = (eleProps, entry) =>
+    eleProps.fetchpriority || eleProps.fetchPriority || (isInViewport(entry) ? 'high' : '')
 
 class ElementWatch extends React.Component {
     static hasLoaded = {}
@@ -325,7 +340,8 @@ class ElementWatch extends React.Component {
     }
 
 
-    makeVisible(ele) {
+    // entry: IntersectionObserver entry that made the element visible (not set if forced visible)
+    makeVisible(ele, entry) {
         const {tagSrc} = this.state
         const {$observe, eleProps, tagName, jsonDom} = this.props
 
@@ -345,6 +361,11 @@ class ElementWatch extends React.Component {
                     this.fetchSvg()
                 } else {
                     const img = this._image = new Image()
+                    const priority = preloadPriority(eleProps, entry)
+                    if (priority) {
+                        // before src - the request starts with it
+                        img.setAttribute('fetchpriority', priority)
+                    }
 
                     const timeout = this.setTimeoutSafe(() => {
                         // gifs can be shown even if they are not fully loaded
@@ -409,7 +430,7 @@ class ElementWatch extends React.Component {
                         this.setStateSafe({inFlipMode: true, inViewport: entry.isIntersecting})
                     } else if (entry.isIntersecting) {
                         this.unobserve(item)
-                        this.makeVisible(ele)
+                        this.makeVisible(ele, entry)
                     }
                 }
 

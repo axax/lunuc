@@ -7,11 +7,38 @@ import {clientAddress} from "../../util/host.mjs";
 
 
 
+// compiled exceptions (same semantics as new RegExp(exception) per request before - checked on every
+// request of a proxied host). Keys come from the hostrules, the cap is only a safety net
+const exceptionRegexCache = new Map()
+const EXCEPTION_REGEX_CACHE_MAX = 1000
+const exceptionRegex = (exception) => {
+    let regex = exceptionRegexCache.get(exception)
+    if (!regex) {
+        regex = new RegExp(exception)
+        if (exceptionRegexCache.size >= EXCEPTION_REGEX_CACHE_MAX) {
+            exceptionRegexCache.clear()
+        }
+        exceptionRegexCache.set(exception, regex)
+    }
+    return regex
+}
+
+// error of the target: 502 if nothing was sent yet, otherwise the response is cut off (a clean end would
+// look like a complete response). Before, writeHead after the headers threw outside of any try/catch
+const sendProxyError = (res) => {
+    if (!res.headersSent) {
+        res.writeHead(502)
+        res.end('Proxy error')
+    } else if (!res.writableEnded) {
+        res.destroy()
+    }
+}
+
 export function isUrlValidForPorxing(urlPathname, hostrule) {
     if(hostrule.reverseProxy){
         if(hostrule.reverseProxy.exceptions){
             for(const exception of hostrule.reverseProxy.exceptions){
-                const regex = new RegExp(exception)
+                const regex = exceptionRegex(exception)
                 if (regex.test(urlPathname)) {
                     // URL matches an exception pattern, skip validation
                     return false
@@ -56,8 +83,10 @@ export async function actAsReverseProxy(req, res, { parsedUrl, hostrule, host })
             );
 
             session.on('error', err => {
-                console.log(err)
-                throw err; // Fallback to HTTP/1.1
+                // asynchronous: the try/catch below can't fall back to HTTP/1.1 anymore - the rethrow
+                // ended as uncaught exception and the request hung until its timeout
+                console.log('Reverse proxy http2 session error', err)
+                sendProxyError(res)
             });
             delete http2Headers.cookie
             const proxyReq = session.request(http2Headers);
@@ -82,8 +111,7 @@ export async function actAsReverseProxy(req, res, { parsedUrl, hostrule, host })
 
             proxyReq.on('error', err => {
                 console.log('Proxy error', err);
-                res.writeHead(502);
-                res.end('Proxy error');
+                sendProxyError(res)
                 session.close();
             });
 
@@ -127,7 +155,6 @@ export async function actAsReverseProxy(req, res, { parsedUrl, hostrule, host })
 
     proxyReq.on('error', err => {
         console.log('Proxy error', err);
-        res.writeHead(502);
-        res.end('Proxy error');
+        sendProxyError(res)
     });
 }

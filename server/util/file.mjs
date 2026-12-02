@@ -28,6 +28,13 @@ import {decodeToken} from '../../api/util/jwt.mjs'
 import Hook from '../../util/hook.cjs'
 import {SERVER_TIMING_ENABLED, timingEntry, eventLoopEntry} from '../../util/serverTiming.mjs'
 import {API_CONNECT_HOST} from '../../util/apiHost.mjs'
+import {
+    componentFontCssUrls,
+    findFontCssUrls,
+    findTemplatePreloadLinks,
+    fontPreloadLinks,
+    mayContainPreloadLinks
+} from './preloadLinks.mjs'
 
 // JSON.stringify for embedding inside an inline <script>: the value stays
 // identical for the JS parser, but '</script>' / '<!--' in the data can no
@@ -53,7 +60,7 @@ const config = getDynamicConfig()
 // instead of fetch: fetch (undici) costs ~1.5ms more per request on loopback.
 const apiPreloadAgent = new http.Agent({keepAlive: true, maxSockets: 256, keepAliveMsecs: 10000})
 
-// POST to the api graphql endpoint, resolves {statusCode, headers, text}.
+// POST to the api graphql endpoint, resolves {statusCode, headers, body} (body: Buffer, decoded only where needed).
 // Header values that are undefined/null are left out (fetch sent them as 'undefined')
 const postToApi = ({body, headers, signal}) => new Promise((resolve, reject) => {
     const payload = JSON.stringify(body)
@@ -74,7 +81,7 @@ const postToApi = ({body, headers, signal}) => new Promise((resolve, reject) => 
     }, (apiRes) => {
         const chunks = []
         apiRes.on('data', chunk => chunks.push(chunk))
-        apiRes.on('end', () => resolve({statusCode: apiRes.statusCode, headers: apiRes.headers, text: Buffer.concat(chunks).toString('utf8')}))
+        apiRes.on('end', () => resolve({statusCode: apiRes.statusCode, headers: apiRes.headers, body: Buffer.concat(chunks)}))
         apiRes.on('error', reject)
         apiRes.on('aborted', () => reject(new Error('api response aborted')))
     })
@@ -82,13 +89,78 @@ const postToApi = ({body, headers, signal}) => new Promise((resolve, reject) => 
     apiReq.end(payload)
 })
 
-// same escaping as jsonForScript, but on json text that is embedded unchanged
-// ('<' only occurs inside json strings, where \u003c is equivalent)
-const RE_LS = new RegExp('\u2028', 'g'), RE_PS = new RegExp('\u2029', 'g')
-const jsonTextForScript = (text) => text
-    .replace(/</g, '\\u003c')
-    .replace(RE_LS, '\\u2028')
-    .replace(RE_PS, '\\u2029')
+// Same escaping as jsonForScript, but on the bytes of a json text that is embedded unchanged (api
+// response): no decode + replace + encode of the long text. '<' only occurs inside json strings, where
+// the escape is equivalent. Neither '<' (0x3c) nor the utf-8 bytes of U+2028 / U+2029 can be part of
+// another character, so the bytes are replaced directly
+const escapedChar = code => Buffer.from('\\u' + code)
+const SCRIPT_ESCAPES = [
+    [Buffer.from('<'), escapedChar('003c')],
+    [Buffer.from([0xe2, 0x80, 0xa8]), escapedChar('2028')],
+    [Buffer.from([0xe2, 0x80, 0xa9]), escapedChar('2029')]
+]
+const jsonBytesForScript = (bytes) => {
+    const next = SCRIPT_ESCAPES.map(([search]) => bytes.indexOf(search))
+    const parts = []
+    let start = 0
+    for (;;) {
+        // the nearest of the three
+        let e = -1
+        for (let i = 0; i < next.length; i++) {
+            if (next[i] >= 0 && (e < 0 || next[i] < next[e])) {
+                e = i
+            }
+        }
+        if (e < 0) {
+            break
+        }
+        const [search, replacement] = SCRIPT_ESCAPES[e]
+        parts.push(bytes.subarray(start, next[e]), replacement)
+        start = next[e] + search.length
+        next[e] = bytes.indexOf(search, start)
+    }
+    if (parts.length === 0) {
+        return bytes
+    }
+    parts.push(bytes.subarray(start))
+    return Buffer.concat(parts)
+}
+
+// response of the api with a cmsPage and without errors (graphql puts "errors" before "data")
+const PAGE_RESPONSE_START = Buffer.from('{"data":{"cmsPage":{')
+const isPageResponse = (body) => body.subarray(0, PAGE_RESPONSE_START.length).equals(PAGE_RESPONSE_START)
+
+// The data of the page as the api has sent it (bytes) - identical to jsonForScript(result.data) once the
+// default fetchPolicy is set, but without stringify + decode + encode of the whole page (the api writes its
+// response with JSON.stringify and leaves out null fields). null if the response has another shape, then
+// the data is serialized as before. Must be called before the default fetchPolicy is set
+const DEFAULT_FETCH_POLICY = Buffer.from(',"fetchPolicy":"cache-first"')
+const pageDataBytes = (body, result) => {
+    const cmsPage = result.data.cmsPage
+    const keys = Object.keys(result)
+    if (!body || keys[0] !== 'data' || Object.keys(result.data).length !== 1 || Object.keys(cmsPage).length === 0 ||
+        // an empty fetchPolicy is replaced in place - not done on the bytes
+        (cmsPage.fetchPolicy !== undefined && !cmsPage.fetchPolicy) || !isPageResponse(body)) {
+        return null
+    }
+    // after the data: the other top level fields of the response (e.g. isAuth) - small values
+    let end = '}'
+    for (let i = keys.length - 1; i > 0; i--) {
+        end = ',' + JSON.stringify(keys[i]) + ':' + JSON.stringify(result[keys[i]]) + end
+    }
+    const endBytes = Buffer.from(end)
+    const dataEnd = body.length - endBytes.length
+    // the data ('{"data":' = 8 bytes before it) ends with the closing braces of cmsPage and data
+    if (dataEnd < PAGE_RESPONSE_START.length + 2 || !body.subarray(dataEnd).equals(endBytes) ||
+        body[dataEnd - 1] !== 0x7d || body[dataEnd - 2] !== 0x7d) {
+        return null
+    }
+    const data = body.subarray(8, dataEnd)
+    return cmsPage.fetchPolicy === undefined
+        // the default becomes the last field of cmsPage - like the property set in parseAndSendFile
+        ? Buffer.concat([data.subarray(0, data.length - 2), DEFAULT_FETCH_POLICY, data.subarray(data.length - 2)])
+        : data
+}
 
 // Cms components at the root of a page template (typically the layout that wraps the whole
 // page) are preloaded together with the page and written into the client cache. The Cms
@@ -121,15 +193,16 @@ const rememberPreloadComponents = (key, slugs) => {
 // Components that are preloaded into the html are removed from the `includes` of the page
 // (option "include" of a Cms component, extensions/cms/util/cmsIncludes.mjs), otherwise they would be
 // in the html twice. A marker without data stays, so the client knows that the component is
-// in its cache and does not request it again with the next page (meta.includes in withCms.js)
+// in its cache and does not request it again with the next page (meta.includes in withCms.js).
+// Returns true if the includes were changed
 export const removePreloadedIncludes = (cmsPage, preloadedSlugs) => {
     if (!cmsPage || !cmsPage.includes || preloadedSlugs.length === 0) {
-        return
+        return false
     }
     try {
         const includes = JSON.parse(cmsPage.includes)
         if (!Array.isArray(includes)) {
-            return
+            return false
         }
         let changed = false
         includes.forEach(include => {
@@ -142,20 +215,16 @@ export const removePreloadedIncludes = (cmsPage, preloadedSlugs) => {
         if (changed) {
             cmsPage.includes = JSON.stringify(includes)
         }
+        return changed
     } catch (e) {
         // includes stay as they are
+        return false
     }
 }
 
-// slugs of the Cms components at the root of a template that are rendered unconditionally
+// slugs of the Cms components at the root of a template (parsed) that are rendered unconditionally
 // and request exactly {dynamic: true, slug} - the same variables (= cache key) the client uses
-const parsePreloadComponents = (template) => {
-    let json
-    try {
-        json = JSON.parse(template)
-    } catch (e) {
-        return []
-    }
+const findRootComponents = (json) => {
     const slugs = []
     const roots = Array.isArray(json) ? json : [json]
     for (const item of roots) {
@@ -182,6 +251,28 @@ const parsePreloadComponents = (template) => {
     return slugs
 }
 
+// <link> tags (preload / preconnect) in the head of the html, see preloadLinks.mjs.
+// LUNUC_PRELOAD_LINKS=false -> old behaviour
+const PRELOAD_LINKS_ENABLED = process.env.LUNUC_PRELOAD_LINKS !== 'false'
+
+// What the html of a page needs from its template: the root components that are preloaded with the
+// page and the <link> tags for the head - both from one JSON.parse
+const NO_TEMPLATE_INFO = {slugs: [], links: []}
+const hasPreloadLinks = (template) => PRELOAD_LINKS_ENABLED && mayContainPreloadLinks(template)
+
+const parseTemplateInfo = (template) => {
+    let json
+    try {
+        json = JSON.parse(template)
+    } catch (e) {
+        return NO_TEMPLATE_INFO
+    }
+    return {
+        slugs: template.indexOf('"Cms"') >= 0 ? findRootComponents(json) : [],
+        links: hasPreloadLinks(template) ? findTemplatePreloadLinks(json) : []
+    }
+}
+
 // The result only depends on the template, so it is kept per template: the template is then not
 // parsed again on every request of the page. The key is the template itself - a changed template
 // is a different key, nothing has to be invalidated. LRU, bounded by entries and by the total
@@ -192,29 +283,55 @@ const PRELOAD_TEMPLATE_MEMO_MAX_TEMPLATE_CHARS = 512 * 1024
 const preloadTemplateMemo = new Map()
 let preloadTemplateMemoChars = 0
 
-export const findPreloadComponents = (template) => {
-    if (!template || template.indexOf('"Cms"') < 0) {
-        return []
+const getTemplateInfo = (template) => {
+    if (!template || typeof template !== 'string' ||
+        (template.indexOf('"Cms"') < 0 && !hasPreloadLinks(template))) {
+        return NO_TEMPLATE_INFO
     }
-    if (typeof template !== 'string' || template.length > PRELOAD_TEMPLATE_MEMO_MAX_TEMPLATE_CHARS) {
-        return parsePreloadComponents(template)
+    if (template.length > PRELOAD_TEMPLATE_MEMO_MAX_TEMPLATE_CHARS) {
+        return parseTemplateInfo(template)
     }
-    let slugs = preloadTemplateMemo.get(template)
-    if (slugs) {
+    let info = preloadTemplateMemo.get(template)
+    if (info) {
         // re-insert: the first key of the Map is always the least recently used one
         preloadTemplateMemo.delete(template)
     } else {
-        slugs = parsePreloadComponents(template)
+        info = parseTemplateInfo(template)
         preloadTemplateMemoChars += template.length
     }
-    preloadTemplateMemo.set(template, slugs)
+    preloadTemplateMemo.set(template, info)
     while (preloadTemplateMemo.size > PRELOAD_TEMPLATE_MEMO_MAX_ENTRIES || preloadTemplateMemoChars > PRELOAD_TEMPLATE_MEMO_MAX_CHARS) {
         const oldest = preloadTemplateMemo.keys().next().value
         preloadTemplateMemo.delete(oldest)
         preloadTemplateMemoChars -= oldest.length
     }
-    // a copy, so a caller can never change the kept result
-    return slugs.slice()
+    return info
+}
+
+// a copy, so a caller can never change the kept result
+export const findPreloadComponents = (template) => getTemplateInfo(template).slugs.slice()
+
+// <link> tags for the head of a page: from its template (LCP image) and from the styles of the
+// page and of its preloaded components (web fonts - usually in the style of the layout).
+// Per request: memo lookup of the template + scan of the page style, the texts of the components
+// are only scanned again after a minute (componentFontCssUrls)
+const headPreloadLinks = (cmsPage, hostKey, componentSlugs, componentBodies) => {
+    if (!PRELOAD_LINKS_ENABLED) {
+        return ''
+    }
+    let fontUrls = findFontCssUrls(cmsPage.style)
+    for (let i = 0; i < componentBodies.length; i++) {
+        if (componentBodies[i]) {
+            fontUrls = fontUrls.concat(componentFontCssUrls(hostKey + '|' + componentSlugs[i], componentBodies[i]))
+        }
+    }
+    return getTemplateInfo(cmsPage.template).links.join('') + fontPreloadLinks(fontUrls)
+}
+
+// tags at the end of the head of the html (no head -> unchanged)
+const insertIntoHead = (html, tags) => {
+    const pos = tags ? html.indexOf('</head>') : -1
+    return pos < 0 ? html : html.substring(0, pos) + tags + html.substring(pos)
 }
 
 const {UPLOAD_DIR} = config
@@ -1051,7 +1168,8 @@ export const parseAndSendFile = async (req, res, {filename, headers, statusCode,
             // not for bots: many of them don't run javascript and would never load the components
             const preloadComponents = PRELOAD_COMPONENTS_ENABLED && !isBot
             const componentQuery = getCmsPageQuery({dynamic: true}),
-                componentPageKey = (req.headers[HOSTRULE_HEADER] || host) + '|' + slug,
+                hostKey = req.headers[HOSTRULE_HEADER] || host,
+                componentPageKey = hostKey + '|' + slug,
                 componentFetches = {}
             const fetchComponent = (componentSlug) => {
                 if (!componentFetches[componentSlug]) {
@@ -1059,10 +1177,10 @@ export const parseAndSendFile = async (req, res, {filename, headers, statusCode,
                         query: componentQuery,
                         variables: {dynamic: true, slug: componentSlug}
                     }, AbortSignal.timeout(PRELOAD_COMPONENTS_TIMEOUT_MS)).then(response => {
-                        // embedded as it is (no parse + stringify): only a plain result without
-                        // errors is used - graphql puts "errors" before "data"
-                        if (response.statusCode === 200 && response.text.startsWith('{"data":{"cmsPage":{')) {
-                            return response.text
+                        // embedded as it is (bytes, no parse + stringify): only a plain result
+                        // without errors is used
+                        if (response.statusCode === 200 && isPageResponse(response.body)) {
+                            return response.body
                         }
                         return null
                     }).catch(error => {
@@ -1081,41 +1199,51 @@ export const parseAndSendFile = async (req, res, {filename, headers, statusCode,
                 }
             }
 
+            // the response of the page as bytes - embedded without stringify if possible (pageDataBytes)
+            let pageBody
             apiFetch({
                 query,
                 variables: Object.assign({}, variables, {meta: JSON.stringify({referer: req.headers.referer})})
             }).then(response => {
                 // pass the api timings through to the browser (diagnostic only)
                 timing.api = response.headers['server-timing']
-                return JSON.parse(response.text)
+                pageBody = response.body
+                return JSON.parse(pageBody.toString('utf8'))
             })
                 .then(async result => {
-                    let componentsContent = ''
+                    // the html is put together from strings and bytes (componentParts, additionalContent)
+                    let componentParts = [], componentSlugs = [], componentBodies = [], includesChanged = false
                     if (preloadComponents && result?.data?.cmsPage) {
                         try {
-                            const componentSlugs = findPreloadComponents(result.data.cmsPage.template)
+                            componentSlugs = findPreloadComponents(result.data.cmsPage.template)
                             rememberPreloadComponents(componentPageKey, componentSlugs)
                             const componentResults = await Promise.all(componentSlugs.map(fetchComponent))
-                            removePreloadedIncludes(result.data.cmsPage, componentSlugs.filter((slug, index) => !!componentResults[index]))
-                            componentResults.forEach((componentText, index) => {
-                                if (componentText) {
+                            componentBodies = componentResults
+                            includesChanged = removePreloadedIncludes(result.data.cmsPage, componentSlugs.filter((slug, index) => !!componentResults[index]))
+                            componentResults.forEach((componentBody, index) => {
+                                if (componentBody) {
                                     // same variables as the client (getGqlVariables) -> same cache key
-                                    componentsContent += `
+                                    componentParts.push(`
     event.detail.client.writeQuery({
         query: '${componentQuery}',
         variables: ${jsonForScript({dynamic: true, slug: componentSlugs[index]})},
-        data: (${jsonTextForScript(componentText)}).data
-    })`
+        data: (`, jsonBytesForScript(componentBody), `).data
+    })`)
                                 }
                             })
                         } catch (error) {
                             console.warn('preload components failed', error)
-                            componentsContent = ''
+                            componentParts = []
                         }
                     }
                     timing.preload = performance.now() - preloadStart
-                    let additionalContent = `/*time${Date.now() - startTime}ms*/\n`
+                    let additionalContent = [`/*time${Date.now() - startTime}ms*/\n`]
                     if (result?.data?.cmsPage) {
+                        // LCP image and web fonts are requested while the main bundle loads - inserted
+                        // before the data, which is placed in the body
+                        finalContent = insertIntoHead(finalContent, headPreloadLinks(result.data.cmsPage, hostKey, componentSlugs, componentBodies))
+                        // before the default fetchPolicy below (the bytes get it themselves)
+                        const pageData = includesChanged ? null : pageDataBytes(pageBody, result)
                         if (!result.data.cmsPage.fetchPolicy) {
                             result.data.cmsPage.fetchPolicy = 'cache-first'
                         }
@@ -1126,7 +1254,7 @@ export const parseAndSendFile = async (req, res, {filename, headers, statusCode,
                         }
 
                         // inline script -> must stay ES5 (IE11): no arrow functions, no computed keys etc.
-                        additionalContent += `
+                        additionalContent.push(`
 window.addEventListener('appReady', function (event) {
     _app_.clientId = '${clientId}'
     _app_.defaultFetchPolicy = {}
@@ -1134,9 +1262,9 @@ window.addEventListener('appReady', function (event) {
     event.detail.client.writeQuery({
         query: '${query}',
         variables: ${jsonForScript(variables)},
-        data: ${jsonForScript(result.data)}
-    })${componentsContent}
-})`
+        data: `, pageData ? jsonBytesForScript(pageData) : jsonForScript(result.data), `
+    })`, ...componentParts, `
+})`)
 
                         headers['x-no-serviceworker-cache'] = true
                         if (slug === '404') {
@@ -1146,11 +1274,12 @@ window.addEventListener('appReady', function (event) {
                         }
                     } else {
                         statusCode = 404
-                        additionalContent = `_app_.show404=true`
+                        additionalContent = ['_app_.show404=true']
                     }
-                    // replacer function: '$' patterns in the data must be inserted literally
-                    finalContent = finalContent.replace(PRELOAD_DATA_PLACEHOLDER, () => additionalContent)
-                    compressContentAndSend(req, res, finalContent, statusCode, data, headers, timing)
+                    // the template with the data instead of the placeholder (first occurrence, like replace)
+                    const pos = finalContent.indexOf(PRELOAD_DATA_PLACEHOLDER)
+                    compressContentAndSend(req, res, pos < 0 ? finalContent : [finalContent.substring(0, pos),
+                        ...additionalContent, finalContent.substring(pos + PRELOAD_DATA_PLACEHOLDER.length)], statusCode, data, headers, timing)
                 })
                 .catch(error => {
                     console.error('parseAndSendFile Error:', error)
@@ -1207,7 +1336,12 @@ const withVary = (headers) => {
     return {...headers, 'Vary': 'Accept-Encoding'}
 }
 
-const compressContentAndSend = (req, res, finalContent, statusCode, data, headers, timing) => {
+// content: a string or an array of strings and Buffers (the preload data is embedded as bytes)
+const contentToBody = (content) => Array.isArray(content)
+    ? Buffer.concat(content.map(part => typeof part === 'string' ? Buffer.from(part) : part))
+    : content
+
+const compressContentAndSend = (req, res, content, statusCode, data, headers, timing) => {
     const acceptEncoding = req.headers['accept-encoding']
     // same detection as sendFile for br, unchanged check for gzip
     const encoding = acceptEncoding
@@ -1216,6 +1350,7 @@ const compressContentAndSend = (req, res, finalContent, statusCode, data, header
 
     if (encoding) {
         const compressStart = performance.now()
+        const body = contentToBody(content)
         const done = (err, compressed) => {
             if (!err) {
                 const timingValue = SERVER_TIMING_ENABLED ? buildIndexServerTiming(req, timing, performance.now() - compressStart, encoding) : undefined
@@ -1236,7 +1371,7 @@ const compressContentAndSend = (req, res, finalContent, statusCode, data, header
             }
         }
         if (encoding === 'br') {
-            const input = Buffer.from(finalContent)
+            const input = typeof body === 'string' ? Buffer.from(body) : body
             zlib.brotliCompress(input, {
                 params: {
                     [zlib.constants.BROTLI_PARAM_QUALITY]: INDEX_BROTLI_QUALITY,
@@ -1245,21 +1380,22 @@ const compressContentAndSend = (req, res, finalContent, statusCode, data, header
                 }
             }, done)
         } else {
-            zlib.gzip(finalContent, INDEX_GZIP_OPTIONS, done)
+            zlib.gzip(body, INDEX_GZIP_OPTIONS, done)
         }
     } else {
         // If compression is not accepted, send the uncompressed data.
         // Buffer.byteLength: Content-Length must be bytes, not string length
         // (differs as soon as the HTML contains umlauts or other multi-byte chars)
+        const body = contentToBody(content)
         const timingValue = SERVER_TIMING_ENABLED ? buildIndexServerTiming(req, timing) : undefined
         const timingHeader = timingValue ? {'Server-Timing': timingValue} : null
         res.writeHead(statusCode, withVary({
             'Last-Modified': data.mtime.toUTCString(),
-            'Content-Length': Buffer.byteLength(finalContent),
+            'Content-Length': Buffer.byteLength(body),
             ...timingHeader,
             ...headers
         }))
-        res.write(finalContent)
+        res.write(body)
         res.end()
     }
 }
@@ -1287,9 +1423,10 @@ const UPLOAD_MAX_AGE = envSeconds('LUNUC_UPLOAD_MAX_AGE', 300) // 5 min
 const UPLOAD_STALE_WHILE_REVALIDATE = envSeconds('LUNUC_UPLOAD_STALE_WHILE_REVALIDATE', 30 * 24 * 60 * 60) // 30 days
 export const UPLOAD_CACHE_CONTROL = `public, max-age=${UPLOAD_MAX_AGE}` +
     (UPLOAD_STALE_WHILE_REVALIDATE > 0 ? `, stale-while-revalidate=${UPLOAD_STALE_WHILE_REVALIDATE}` : ', must-revalidate')
-// private uploads (the access is checked by the server): unchanged - after max-age the browser must
-// always wait for that check before it shows its copy
-const PRIVATE_UPLOAD_CACHE_CONTROL = 'public, max-age=60, must-revalidate'
+// private uploads (the access is checked by the server): after max-age the browser must always wait for
+// that check before it shows its copy. "private": only the browser of the user may keep a copy - with
+// "public" a shared cache (CDN, proxy) could serve the file to visitors without access for a minute
+const PRIVATE_UPLOAD_CACHE_CONTROL = 'private, max-age=60, must-revalidate'
 
 // may a missing file be loaded from another server? Asks the hook UploadedFileFetchAllowed (media
 // extension: not for a private or a deleted media) - only for missing files

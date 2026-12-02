@@ -225,7 +225,8 @@ ${finalHtml}
 
             break
         } catch (e) {
-            console.log('sendMail Error', e)
+            // recipient/subject/slug so the error can be assigned to a mail (e.g. attachment url failed)
+            console.error(`sendMail Error (to: ${message.to}, subject: ${subject}, slug: ${slug})`, e)
             mailResponse = e
             if (currentMailSettings.second && currentMailSettings.useSecond!==false) {
                 currentMailSettings = currentMailSettings.second
@@ -235,6 +236,20 @@ ${finalHtml}
         }
     }
 
+    if (mailResponse instanceof Error) {
+        // only after the final attempt (incl. fallback settings) -> extensions/log writes a Log entry
+        Hook.call('OnMailError', {
+            db, context, error: mailResponse, location: 'sendMail',
+            meta: {
+                slug, to: message.to, cc: message.cc, subject: message.subject,
+                // only name/url of attachments (content can be big)
+                attachments: message.attachments && message.attachments.map(a => ({
+                    filename: a.filename,
+                    path: isString(a.path) && !isDataUri(a.path) ? a.path : undefined
+                }))
+            }
+        })
+    }
     Hook.call('mailSent', {db, context, slug, mailResponse, req, message})
     return mailResponse
 }

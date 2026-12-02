@@ -1036,7 +1036,14 @@ const app = (USE_HTTPX ? httpx : http).createServer(options, async function (req
         try {
             urlPathname = decodeURIComponent(parsedUrl.pathname)
         } catch (e) {
-            urlPathname = decodeURIComponentSafe(parsedUrl.pathname)
+            try {
+                urlPathname = decodeURIComponentSafe(parsedUrl.pathname)
+            } catch (e2) {
+                // not decodable at all (e.g. "/%80" is no valid utf-8): no file or page has this path. Before,
+                // the URIError ended in the catch below (500 and a stack trace in the log per scanner request)
+                sendError(res, 400, 'Bad Request')
+                return
+            }
         }
 
 

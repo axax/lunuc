@@ -19,7 +19,8 @@ export const trackMail = async ({db, context, slug, mailResponse, req, message})
         html: message.html,
         attachments: message.attachments,
         slug,
-        response: mailResponse,
+        // an Error would be stored as {} in mongo -> keep the message so failed mails are visible
+        response: mailResponse instanceof Error ? {error: mailResponse.message, code: mailResponse.code} : mailResponse,
         createdBy
     }
 

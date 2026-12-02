@@ -30,7 +30,8 @@ const LOCALIZED_FIELDS = ['keyword', 'description']
 const SPEC_CACHE = new Map()
 const SPEC_CACHE_MAX = 500
 
-const isDynamicValue = value => typeof value === 'string' &&
+// a value with a placeholder (${...}, $.x{...}, ###) - it is only known when the client renders it
+export const isDynamicValue = value => typeof value === 'string' &&
     (value.indexOf('${') >= 0 || value.indexOf('$.') >= 0 || value.indexOf('###') >= 0)
 
 const toIncludeSpec = (p) => {

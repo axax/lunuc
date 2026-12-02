@@ -32,6 +32,15 @@ const beforeUpload = (res, req, upload_dir) => {
 }
 
 
+// formidable stores every received file in the temp dir (os.tmpdir()) and never removes it. The hooks
+// copy / extract the file, afterwards it is deleted - before, every upload (also the anonymous ones and
+// the dumps of up to 10GB) stayed in the temp dir until the next reboot
+const removeTempFile = (file) => {
+    if (file && file.filepath) {
+        fs.promises.unlink(file.filepath).catch(() => {})
+    }
+}
+
 // max upload size for users that are not logged in (default 100MB), env value in MB
 const ANONYMOUS_MAX_FILE_SIZE = (parseInt(process.env.LUNUC_ANONYMOUS_UPLOAD_MAX_MB) || 100) * 1024 * 1024
 
@@ -106,6 +115,7 @@ export const handleUpload = db => async (req, res) => {
             // run the registered FileUpload hooks
             form.on('file', async (field, file) => {
                 if (finished) {
+                    removeTempFile(file)
                     return
                 }
                 count++
@@ -121,6 +131,9 @@ export const handleUpload = db => async (req, res) => {
                         res.end(JSON.stringify({status: 'aborted', message: e.message}))
                     }
                     return
+                } finally {
+                    // the hooks are done with it (copied to the upload dir)
+                    removeTempFile(file)
                 }
                 count--
                 tryFinish()
@@ -183,6 +196,7 @@ const handleDumpUpload = (req, res, formOptions, onFile) => {
     let fileError = null
     form.on('file', (field, file) => {
         if (fileError || finished) {
+            removeTempFile(file)
             return
         }
         try {
@@ -190,6 +204,9 @@ const handleDumpUpload = (req, res, formOptions, onFile) => {
         } catch (e) {
             console.error('dump upload: processing failed', file.filepath, e.message)
             fileError = e.message
+        } finally {
+            // onFile is synchronous: the dump is extracted / restored at this point
+            removeTempFile(file)
         }
     })
 

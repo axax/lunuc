@@ -76,7 +76,15 @@ const getCookieValue = (cookieHeader, name) => {
         return null
     }
     const match = cookieHeader.split(';').map(p => p.trim()).find(p => p.startsWith(name + '='))
-    return match ? decodeURIComponent(match.substring(name.length + 1)) : null
+    if (!match) {
+        return null
+    }
+    try {
+        return decodeURIComponent(match.substring(name.length + 1))
+    } catch (e) {
+        // malformed %-sequence: no valid token (before: the URIError failed the whole request with 500)
+        return null
+    }
 }
 
 /**
@@ -94,7 +102,10 @@ const sanitizeRedirectTarget = (target) => {
     if (!target || typeof target !== 'string') {
         return '/'
     }
-    if (!target.startsWith('/') || target.startsWith('//') || target.includes('://')) {
+    if (!target.startsWith('/') || target.startsWith('//') || target.includes('://') ||
+        // browsers read "\" as "/" and drop tabs and line breaks in urls: "/\evil.com" or "/<tab>/evil.com"
+        // became "//evil.com" - a redirect to another host (Node allows a tab in the Location header)
+        /[\\\x00-\x1f\x7f]/.test(target)) {
         return '/'
     }
     return target

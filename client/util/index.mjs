@@ -399,7 +399,7 @@ const Util = {
             data.alt = alt
         }
 
-        data.src = image.src || `${_app_.config.UPLOAD_URL}/${image._id}` +
+        data.src = image.src || `${config.UPLOAD_URL}/${image._id}` +
             (image.name ? `/${config.PRETTYURL_SEPERATOR}/${image.name}` : '')
 
         if (!data.alt) {

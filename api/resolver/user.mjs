@@ -542,7 +542,13 @@ export const userResolver = (db) => ({
                 slug: mailTemplate,
                 recipient: user.email,
                 subject: mailSubject,
-                body: `{"url":"${mailUrl}${mailUrl && mailUrl.indexOf('?') >= 0 ? '&' : '?'}token=${user.signupToken}","name":"${user.username || user.email}","meta":${JSON.stringify(user.meta)}}`,
+                // JSON.stringify instead of a template string: a quote in the url or the name (or a user
+                // without meta: "meta":undefined) produced invalid json
+                body: JSON.stringify({
+                    url: `${mailUrl}${mailUrl && mailUrl.indexOf('?') >= 0 ? '&' : '?'}token=${user.signupToken}`,
+                    name: user.username || user.email,
+                    meta: user.meta
+                }),
                 req
             })
 
@@ -671,7 +677,12 @@ export const userResolver = (db) => ({
                         slug: mailTemplate,
                         recipient: email,
                         subject: mailSubject,
-                        body: `{"url":"${mailUrl}${mailUrl && mailUrl.indexOf('?') >= 0 ? '&' : '?'}token=${signupToken}","name":"${username || email}","meta":${JSON.stringify(meta)}}`,
+                        // JSON.stringify: a quote in the url or the user name broke the json (or added fields)
+                        body: JSON.stringify({
+                            url: `${mailUrl}${mailUrl && mailUrl.indexOf('?') >= 0 ? '&' : '?'}token=${signupToken}`,
+                            name: username || email,
+                            meta
+                        }),
                         req
                     })
                 }

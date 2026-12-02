@@ -621,7 +621,7 @@ const Util = {
     },
     checkIfUserIsLoggedIn: (context) => {
         if (!context || !context.username) {
-            throw new ApiError(_t('core.not.logged.in'), 'authentication_error')
+            throw new ApiError(_t('core.not.logged.in', context?.lang), 'authentication_error')
         }
     },
     isUserLoggedIn: (context) => {
@@ -630,7 +630,9 @@ const Util = {
     checkIfUserHasCapability: async (db, context, capability) => {
         const hasCapability = await Util.userHasCapability(db, context, capability)
         if (!hasCapability) {
-            throw new Error(_t('core.user.missing.permission',context.language,{capability}))
+            // the language of the request is context.lang (context.language never existed - the message was
+            // always in the default language, and without a context this line threw a TypeError)
+            throw new Error(_t('core.user.missing.permission', context?.lang, {capability}))
         }
     },
     userById: async (db, id) => {
@@ -805,8 +807,9 @@ const Util = {
             if (id) {
                 userRole = (await db.collection('UserRole').findOne({_id: new ObjectId(id)}))
             }
-            // fallback to minimal user role
-            if (userRole === null) {
+            // fallback to minimal user role - also for a user without role (undefined: the property access
+            // below threw a TypeError, e.g. on the login of such a user)
+            if (!userRole) {
                 userRole = (await db.collection('UserRole').findOne({name: 'subscriber'}))
             }
 
@@ -957,7 +960,12 @@ const Util = {
 
         if (!filter) return { parts: {}, rest: [], groups: [], _parseMs: 0 }
 
-        const tokenize = (str) => {
+        // Nesting of parentheses: real filters have a few levels. Every list query takes a filter, also
+        // from visitors without login - thousands of "(" cost O(n²) until the stack overflowed (50'000 "("
+        // blocked the event loop for over a second, longer filters for minutes). Now an error right away.
+        const MAX_NESTING = 50
+
+        const tokenize = (str, level = 0) => {
             const tokens = []
             const len = str.length
             let i = 0
@@ -970,16 +978,20 @@ const Util = {
                     let depth = 1, j = i + 1
                     while (j < len && depth > 0) {
                         const cc = str.charCodeAt(j)
-                        if (cc === 40 && str.charCodeAt(j-1) !== 92) depth++
+                        if (cc === 40 && str.charCodeAt(j-1) !== 92) {
+                            if (++depth + level > MAX_NESTING) {
+                                throw new Error(`Filter is nested too deeply (more than ${MAX_NESTING} levels of parentheses)`)
+                            }
+                        }
                         else if (cc === 41 && str.charCodeAt(j-1) !== 92) depth--
                         j++
                     }
                     if (depth > 0) {
                         const inner = str.substring(i + 1)
-                        tokens.push(...tokenize(inner))
+                        tokens.push(...tokenize(inner, level + 1))
                         break
                     }
-                    tokens.push({ type: 'group', tokens: tokenize(str.substring(i + 1, j - 1)) })
+                    tokens.push({ type: 'group', tokens: tokenize(str.substring(i + 1, j - 1), level + 1) })
                     i = j
                     continue
                 }

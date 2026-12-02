@@ -35,13 +35,26 @@ export const verifyTokenAndResponse = (req, res, token, parsedUrl) => {
 
             if (decoded.mediaIds) {
                 zipAndSendMedias(res, decoded, req)
-            } else if (!await sendFileFromDir(req, res, {
-                // absPath: absolute path checked when the token was signed (fileTokenLink, api/resolver/files.mjs),
-                // filePath: relative to the application root (getTokenLink, e.g. backups)
-                filename: decoded.absPath || path.join(ROOT_DIR, decoded.filePath),
-                neverCompress: true, headers: decoded.absPath ? fileBrowserHeaders(decoded) : {}, parsedUrl
-            })) {
+            } else if (typeof decoded.absPath !== 'string' && typeof decoded.filePath !== 'string') {
+                // a valid token without a file (other tokens are signed with the same key, e.g. the login) -
+                // before, path.join(ROOT_DIR, undefined) threw in this callback and the request was never answered
                 sendError(res, 404)
+            } else {
+                try {
+                    if (!await sendFileFromDir(req, res, {
+                        // absPath: absolute path checked when the token was signed (fileTokenLink, api/resolver/files.mjs),
+                        // filePath: relative to the application root (getTokenLink, e.g. backups)
+                        filename: decoded.absPath || path.join(ROOT_DIR, decoded.filePath),
+                        neverCompress: true, headers: decoded.absPath ? fileBrowserHeaders(decoded) : {}, parsedUrl
+                    })) {
+                        sendError(res, 404)
+                    }
+                } catch (e) {
+                    console.error('tokenlink: sending the file failed', e)
+                    if (!res.headersSent) {
+                        sendError(res, 500)
+                    }
+                }
             }
 
         } else {

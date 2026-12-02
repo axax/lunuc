@@ -20,6 +20,10 @@ const clampDimension = (value, fallback) => {
     }
     return Math.min(n, MAX_DIMENSION)
 }
+// longest wait after the page load (options.delay). Url and options of a screenshot come from the
+// request, also without login - an unlimited delay kept a browser context open as long as requested.
+// The cms elements use 10-15s
+const MAX_SCREENSHOT_DELAY_MS = 30000
 
 // screenshots run in one shared Chrome (own context per screenshot) instead of starting a new
 // Chrome for every screenshot - closed after 2 minutes without screenshots
@@ -31,6 +35,8 @@ const SCREENSHOT_LAUNCH_OPTIONS = {acceptInsecureCerts: true, protocolTimeout: 6
 const isBrowserFailure = (e) => e?.name === 'ProtocolError' || /Target closed|Session closed|timed out/i.test(e?.message || '')
 
 export const doScreenCapture = async (url, filename, options, cookies) => {
+    // without options (e.g. {"screenshot":{"url":"..."}}) reading options.width threw
+    options = options && typeof options === 'object' ? options : {}
 
     if(isTemporarilyBlocked({requestTimeInMs: 2000, requestPerTime: 6,requestBlockForInMs:30000, key:'doScreenCapture'})){
         return {location: `/lunucapi/system/genimage?width=${options.width || 600}&height=${options.height || 600}&text=Server%20busy.%20Please%20try%20again%20later&statusCode=503`, statusCode: 302}
@@ -126,7 +132,7 @@ export const doScreenCapture = async (url, filename, options, cookies) => {
         await page.setViewport({width: viewportWidth, height: viewportHeight})
 
         if (options.delay) {
-            await ApiUtil.sleep(options.delay)
+            await ApiUtil.sleep(Math.min(Math.max(parseInt(options.delay, 10) || 0, 0), MAX_SCREENSHOT_DELAY_MS))
         }
         if (options.padding) {
             let t, l, b, r
@@ -161,6 +167,16 @@ export const doScreenCapture = async (url, filename, options, cookies) => {
         // output location - an arbitrary file write anywhere Node could
         // write, with attacker-controlled screenshot bytes as content.
         const {path: _ignoredPath, ...safeScreenshotOptions} = options || {}
+        if (safeScreenshotOptions.clip && typeof safeScreenshotOptions.clip === 'object') {
+            // limited like the viewport: a huge clip or scale from the request let chrome allocate gigabytes
+            const clip = safeScreenshotOptions.clip
+            safeScreenshotOptions.clip = {
+                ...clip,
+                width: Math.min(Number(clip.width) || 0, MAX_DIMENSION),
+                height: Math.min(Number(clip.height) || 0, MAX_DIMENSION),
+                scale: Math.min(Number(clip.scale) || 1, 2)
+            }
+        }
 
         await page.screenshot({
             fullPage: false,

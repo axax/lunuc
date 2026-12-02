@@ -297,7 +297,8 @@ Hook.on('typeBeforeCreate', ({type, data, req}) => {
     }
 })
 
-Hook.on('OnMailError', async ({db, context, error}) => {
+// mailclient (imap) and sendMail (api/util/mail.mjs) -> location/meta optional
+Hook.on('OnMailError', async ({db, context, error, location, meta}) => {
 
     let finalContent
     if(context){
@@ -306,12 +307,17 @@ Hook.on('OnMailError', async ({db, context, error}) => {
         finalContent = {lang: config.DEFAULT_LANGUAGE }
     }
 
-  await GenericResolver.createEntity(db, {context: finalContent}, 'Log', {
-      location: 'mailclient',
-      type: 'mailError',
-      message: error.message,
-      meta: {}
-  })
+  try {
+      // skipCheck: sendMail also runs for visitors without login (public forms)
+      await GenericResolver.createEntity(db, {context: finalContent}, 'Log', {
+          location: location || 'mailclient',
+          type: 'mailError',
+          message: error.message,
+          meta: meta || {}
+      }, {skipCheck: true})
+  } catch (e) {
+      console.warn('OnMailError: log failed', e.message)
+  }
 })
 
 Hook.on('ExtensionApiError', async ({db, req, error, slug}) => {

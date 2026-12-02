@@ -250,6 +250,26 @@ In this example the type FileDrop is extended under the name ImageDrop. Now the 
 ```    
 
 
+**Main image of a page (LCP) and preloads in the html**
+
+The page is rendered by the client, so the browser finds its images only after the main bundle has run.
+For the main image above the fold (usually the LCP element) mark it as important:
+```json
+{"t": "SmartImage", "p": {"src": "...", "fetchpriority": "high", "options": {"resize": {"width": 1600, "height": 600}, "webp": true}}}
+```
++ The client renders it right away with high priority (no lazy loading, see `isEagerImage` in `ElementWatch.js`).
+  Other SmartImages that are inside the viewport when they are loaded get high priority automatically.
++ The server puts `<link rel="preload" as="image" fetchpriority="high">` with the same url into the head of the
+  html, so the image loads in parallel to the main bundle (`server/util/preloadLinks.mjs`). Only if src and
+  options are fixed: no placeholders, no `resize.responsive`, not below `$for` / `$loop` / `$if` / `$is` / `$ifexist`.
++ For an image that is only known at runtime (e.g. the first image of a slider) write the preload yourself - static
+  `link` elements with `rel` preload / preconnect are taken into the head as well (keep the url in sync with the image):
+  `{"t": "link", "$inlineEditor": false, "p": {"rel": "preload", "as": "image", "fetchpriority": "high", "href": "/uploads/<id>/-/name.jpg?width=450&height=300&format=webp&quality=85"}}`
++ Google Fonts imported in the style of a page or of its layout (`@import url('https://fonts.googleapis.com/...')`)
+  get a preload of the css and a preconnect to fonts.gstatic.com automatically. The style of a component (layout) is
+  checked at most once a minute, a changed import is in the head after that time at the latest.
++ Only the template of the page itself is checked (not included components), max. 3 links. `LUNUC_PRELOAD_LINKS=false` turns it off.
+
 #### The scope
 
 Within a template all scope properties (See the section scope below) are accessible. For example if you want to access the parent scope just write ${parent.scope} or if you want to use data that has been resolved by the Data Resolver just type ${data.ProductCategory.total}

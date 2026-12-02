@@ -8,7 +8,7 @@ import {resolver} from './resolver/index.mjs'
 import {dbConnection, dbPreparation, MONGO_URL, BACKUP_MONGO_URL} from './database.mjs'
 import {auth} from './auth.mjs'
 import {hasLoginToken} from './util/sessionContext.mjs'
-import {formatAndLogError} from './error.mjs'
+import {formatAndLogError, redactSensitive} from './error.mjs'
 import {handleUpload, handleMediaDumpUpload, handleDbDumpUpload, handleHostruleDumpUpload} from './upload.mjs'
 import {handlePrintPdf} from './util/printPdf.mjs'
 import Hook from '../util/hook.cjs'
@@ -71,7 +71,7 @@ const COMPRESSION_LEVEL = 4
 // max size of a JSON request body (see the body parser below)
 // without login: public forms send attachments as base64 in the request (e.g. job applications),
 // env LUNUC_ANONYMOUS_JSON_MAX_MB to allow bigger ones
-const JSON_BODY_LIMIT_ANONYMOUS = (parseInt(process.env.LUNUC_ANONYMOUS_JSON_MAX_MB) || 30) * 1024 * 1024 // 5 MB
+const JSON_BODY_LIMIT_ANONYMOUS = (parseInt(process.env.LUNUC_ANONYMOUS_JSON_MAX_MB) || 30) * 1024 * 1024 // default 30 MB
 const JSON_BODY_LIMIT_LOGGED_IN = 200 * 1024 * 1024 // 200 MB
 
 // Graceful shutdown (systemd sends SIGTERM on stop / restart, Ctrl+C sends SIGINT):
@@ -323,22 +323,26 @@ export const start = (done) => {
 
                 }).catch((error) => {
                     console.warn('graphql error', error)
-                    res.writeHead(500, {'content-type': 'application/json'})
-                    // JSON.stringify instead of string interpolation - an error
-                    // message containing quotes would otherwise produce broken JSON
-                    res.end(JSON.stringify({
-                        errors: [{
-                            message: `Error in graphql. Probably there is something wrong with the schema or the resolver: ${error.message}`
-                        }]
-                    }))
+                    // the error can come after the response was sent (e.g. from res.json) - writeHead would throw again
+                    if (!res.headersSent) {
+                        res.writeHead(500, {'content-type': 'application/json'})
+                        // JSON.stringify instead of string interpolation - an error
+                        // message containing quotes would otherwise produce broken JSON
+                        res.end(JSON.stringify({
+                            errors: [{
+                                message: `Error in graphql. Probably there is something wrong with the schema or the resolver: ${error.message}`
+                            }]
+                        }))
+                    }
 
+                    // passwords, tokens etc. are redacted before they are logged (same as formatAndLogError)
                     const errorContext = {
                         message: error.message,
                         name: error.name,
                         stack: error.stack,
-                        body: req.body,                       // enthält query + variables
-                        query: req.body && req.body.query,
-                        variables: req.body && req.body.variables,
+                        body: redactSensitive(req.body),      // enthält query + variables
+                        query: redactSensitive(req.body && req.body.query),
+                        variables: redactSensitive(req.body && req.body.variables),
                         operationName: req.body && req.body.operationName,
                         url: req.originalUrl,
                         method: req.method,
@@ -363,7 +367,15 @@ export const start = (done) => {
                 try {
                     if (req.body && req.body.username) {
 
-                        const result = await resolvers.Query.login(req.body, req)
+                        // only plain strings: the urlencoded parser (extended) turns username[$ne]=x into an object
+                        const {username, password, domain, meta} = req.body
+                        const asString = value => typeof value === 'string' ? value : undefined
+                        const result = await resolvers.Query.login({
+                            username: asString(username),
+                            password: asString(password),
+                            domain: asString(domain),
+                            meta: asString(meta)
+                        }, req)
                         if (!result.user) {
                             res.send(`invalid login`)
                         } else {
