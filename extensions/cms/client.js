@@ -48,7 +48,9 @@ export default () => {
     // own error page of the site (hostrule.page404, see server/util/file.mjs and client/components/routing/Routes.js)
     Hook.on('Render404', ({result, location, history}) => {
         if (_app_.page404) {
-            result.component = <CmsViewContainer slug={_app_.page404} location={location} history={history}
+            // own key: otherwise React reuses this instance for the next page (same component type at
+            // the same place) and keeps showing the 404 page after a click on a link
+            result.component = <CmsViewContainer key="page404" slug={_app_.page404} location={location} history={history}
                                                  user={_app_.user} editMode={false}/>
         }
     })
