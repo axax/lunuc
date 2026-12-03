@@ -24,7 +24,9 @@ const INFO_QUERY = `query systemUpdateInfo($fetch:Boolean){systemUpdateInfo(fetc
     commits{hash shortHash date author subject}}}`
 const STATUS_FIELDS = 'running task state restart force exitCode from to startedAt finishedAt log'
 const STATUS_QUERY = `query systemUpdateStatus{systemUpdateStatus{${STATUS_FIELDS}}}`
-const START_MUTATION = `mutation startSystemUpdate($restart:String,$force:Boolean){startSystemUpdate(restart:$restart,force:$force){${STATUS_FIELDS}}}`
+const START_MUTATION = `mutation startSystemUpdate($restart:String,$force:Boolean,$mode:String){startSystemUpdate(restart:$restart,force:$force,mode:$mode){${STATUS_FIELDS}}}`
+// tasks of shell/start.sh (-m), status.task is the mode
+const LUNUC_TASKS = ['update', 'rebuild', 'restart']
 
 const StyledLog = styled('pre')(({theme}) => ({
     background: theme.palette.mode === 'dark' ? '#111' : '#1e1e1e',
@@ -59,7 +61,7 @@ class SystemUpdatePanel extends React.Component {
         info: null, infoLoading: false, infoError: null,
         runtime: null, runtimeLoading: false, runtimeError: null,
         status: null, phase: 'idle', startError: null, showLog: false,
-        // dialog: null | update | node | mongoPatch | mongoUpgrade | fcv
+        // dialog: null | update | rebuild | restart | node | mongoPatch | mongoUpgrade | fcv
         dialog: null, restart: 'all', force: false, nodeVersion: '', mongoBackup: true, fcvMessage: null
     }
 
@@ -194,7 +196,12 @@ class SystemUpdatePanel extends React.Component {
             installed: versionWithCommit(info.currentVersion, info.current),
             available: info.behind > 0 ? versionWithCommit(info.latestVersion, info.latest) : '–',
             chip,
-            action: {label: _t('SystemUpdate.updateDots'), dialog: 'update', primary: info.behind > 0, reason: info.cannotUpdateReason || info.error}
+            actions: [
+                // without git: only the launcher has to work, git errors don't matter
+                {label: _t('SystemUpdate.rebuildDots'), dialog: 'rebuild', reason: info.cannotUpdateReason},
+                {label: _t('SystemUpdate.restartDots'), dialog: 'restart', reason: info.cannotUpdateReason},
+                {label: _t('SystemUpdate.updateDots'), dialog: 'update', primary: info.behind > 0, reason: info.cannotUpdateReason || info.error}
+            ]
         }
     }
 
@@ -270,11 +277,48 @@ class SystemUpdatePanel extends React.Component {
         }
     }
 
+    /** rebuild / restart of the current checkout, without git (shell/start.sh -m rebuild|restart) */
+    lunucLocalDialog(mode) {
+        const {info, restart} = this.state
+        const hasLocalChanges = (info?.dirtyFiles?.length || 0) > 0
+        return {
+            title: _t(mode === 'rebuild' ? 'SystemUpdate.rebuildTitle' : 'SystemUpdate.restartTitle'),
+            label: _t(mode === 'rebuild' ? 'SystemUpdate.rebuildNow' : 'SystemUpdate.restartNow'),
+            mutation: START_MUTATION,
+            variables: {mode, restart, force: false},
+            content: <>
+                <FormControl size="small" sx={{minWidth: 220, mt: 1, mb: 2}}>
+                    <InputLabel id="system-local-restart">{_t('SystemUpdate.restart')}</InputLabel>
+                    <Select labelId="system-local-restart" label={_t('SystemUpdate.restart')} value={restart}
+                            onChange={e => this.setState({restart: e.target.value})}>
+                        <MenuItem value="all">{_t('SystemUpdate.restartAll')}</MenuItem>
+                        <MenuItem value="api">{_t('SystemUpdate.restartApi')}</MenuItem>
+                        <MenuItem value="client">{_t('SystemUpdate.restartClient')}</MenuItem>
+                        {mode === 'rebuild' && <MenuItem value="none">{_t('SystemUpdate.restartNone')}</MenuItem>}
+                    </Select>
+                </FormControl>
+                <Typography>{_t(mode === 'rebuild' ? 'SystemUpdate.rebuildText' : 'SystemUpdate.restartText', {
+                    restart, commit: info?.current?.shortHash || '?'
+                })}</Typography>
+                {mode === 'rebuild' && hasLocalChanges && <Typography color="warning.main" sx={{mt: 1}}>
+                    {_t('SystemUpdate.rebuildLocalChanges', {count: info.dirtyFiles.length})}</Typography>}
+            </>
+        }
+    }
+
+    openDialog(dialog) {
+        const state = {dialog, startError: null}
+        // "no restart" makes no sense for a restart
+        if (dialog === 'restart' && this.state.restart === 'none') state.restart = 'all'
+        this.setState(state)
+    }
+
     /* --------------------------------------------------------- layout ---- */
 
     getDialog(mongo) {
         const {dialog, runtime, nodeVersion, mongoBackup} = this.state
         if (dialog === 'update') return this.lunucDialog()
+        if (dialog === 'rebuild' || dialog === 'restart') return this.lunucLocalDialog(dialog)
         if (!runtime) return null
         if (dialog === 'node') return nodeDialog(runtime.node, {nodeVersion, onVersion: v => this.setState({nodeVersion: v})})
         if (dialog) return mongoDialog(dialog, runtime.mongodb, {serverSeries: mongo?.serverSeries, mongoBackup, onBackup: b => this.setState({mongoBackup: b})})
@@ -284,9 +328,17 @@ class SystemUpdatePanel extends React.Component {
     renderAction(action) {
         if (!action) return null
         const button = <Button size="small" variant={action.primary ? 'contained' : 'outlined'} disabled={this.isBusy() || !!action.reason}
-                               onClick={() => this.setState({dialog: action.dialog, startError: null})}>{action.label}</Button>
+                               onClick={() => this.openDialog(action.dialog)}>{action.label}</Button>
         // a disabled button gets no mouse events -> span for the tooltip
-        return action.reason ? <Tooltip title={action.reason}><span>{button}</span></Tooltip> : button
+        return action.reason ? <Tooltip key={action.dialog} title={action.reason}><span>{button}</span></Tooltip> :
+            <React.Fragment key={action.dialog}>{button}</React.Fragment>
+    }
+
+    renderActions(row) {
+        if (row.actions) {
+            return <Box sx={{display: 'inline-flex', gap: 1, flexWrap: 'wrap', justifyContent: 'flex-end'}}>{row.actions.map(a => this.renderAction(a))}</Box>
+        }
+        return this.renderAction(row.action)
     }
 
     renderRow(name, row, loading) {
@@ -296,7 +348,7 @@ class SystemUpdatePanel extends React.Component {
                 <td className="mono">{row.installed}</td>
                 <td className="mono">{row.available}</td>
                 <td><Chip size="small" color={row.chip.color} label={row.chip.label}/></td>
-                <td>{this.renderAction(row.action)}</td>
+                <td>{this.renderActions(row)}</td>
             </> : <td colSpan={4}>{loading ? <LinearProgress/> : '–'}</td>}
         </tr>
     }
@@ -305,22 +357,28 @@ class SystemUpdatePanel extends React.Component {
         const {status, phase, startError, showLog} = this.state
         const busy = this.isBusy()
         const task = status?.task || 'update'
+        const lunucTask = LUNUC_TASKS.indexOf(task) >= 0
+        const runningText = phase === 'restarting' ? 'SystemUpdate.restarting' :
+            task === 'rebuild' ? 'SystemUpdate.rebuildRunning' : task === 'restart' ? 'SystemUpdate.restartRunning' : 'SystemUpdate.running'
+        const doneText = task === 'update' ? 'SystemUpdate.done' : task === 'rebuild' ? 'SystemUpdate.rebuildDone' :
+            task === 'restart' ? 'SystemUpdate.restartDone' : 'SystemRuntime.done'
+        const failedText = task === 'restart' ? 'SystemUpdate.restartFailed' : lunucTask ? 'SystemUpdate.failed' : 'SystemRuntime.failed'
 
         return <>
             {startError && <Typography color="error" gutterBottom>{startError}</Typography>}
 
             {busy && <Box sx={{mb: 2}}>
                 <LinearProgress sx={{mb: 1}}/>
-                <Typography>{phase === 'restarting' ? _t('SystemUpdate.restarting') : _t('SystemUpdate.running')}</Typography>
+                <Typography>{_t(runningText)}</Typography>
             </Box>}
 
             {phase === 'done' && <Box sx={{mb: 2, display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap'}}>
                 <Typography color="success.main">
-                    {_t(task === 'update' ? 'SystemUpdate.done' : 'SystemRuntime.done', {from: status?.from || '?', to: status?.to || '?'})}</Typography>
+                    {_t(doneText, {from: status?.from || '?', to: status?.to || '?'})}</Typography>
                 <Button variant="contained" size="small" onClick={() => location.reload()}>{_t('SystemUpdate.reload')}</Button>
             </Box>}
 
-            {phase === 'failed' && <Typography color="error" gutterBottom>{_t(task === 'update' ? 'SystemUpdate.failed' : 'SystemRuntime.failed')}</Typography>}
+            {phase === 'failed' && <Typography color="error" gutterBottom>{_t(failedText)}</Typography>}
 
             {status && (status.log || status.startedAt) &&
                 <ExpansionPanel disableGutters expanded={showLog || busy || phase === 'failed'} onChange={(e, expanded) => this.setState({showLog: expanded})}

@@ -2,7 +2,10 @@
  * System update (/admin/system -> tab "Update").
  *
  * - getSystemUpdateInfo: compares the local checkout with its git tracking branch (git fetch + rev-list)
- * - startSystemUpdate:   runs shell/start.sh -r <restart> (git pull, npm install, build, restart services)
+ * - startSystemUpdate:   runs shell/start.sh -m <mode> -r <restart>
+ *                        update:  git pull, npm install, build, restart services
+ *                        rebuild: build the current checkout and restart (no git)
+ *                        restart: only restart the services
  * - getSystemUpdateStatus: state + log of the running / last update
  *
  * The update must survive the restart of lunuc-api (start.sh restarts the api at the end, and systemd kills
@@ -38,6 +41,7 @@ const LOG_FILE = path.join(UPDATE_DIR, 'update.log')
 const STATUS_FILE = path.join(UPDATE_DIR, 'status.json')
 const UNIT_NAME = 'lunuc-update'
 const RESTART_OPTIONS = ['all', 'api', 'client', 'none']
+const UPDATE_MODES = ['update', 'rebuild', 'restart']
 const FETCH_CACHE_MS = 5 * 60 * 1000
 const MAX_COMMITS = 50
 const MAX_LOG_BYTES = 64 * 1024
@@ -278,9 +282,17 @@ export const launchTask = async (task, args = [], {beforeLaunch} = {}) => {
     return {...status, running: true}
 }
 
-export const startSystemUpdate = async ({restart = 'all', force = false}) => {
+export const startSystemUpdate = async ({restart = 'all', force = false, mode = 'update'}) => {
+    if (UPDATE_MODES.indexOf(mode) < 0) {
+        throw new Error(`Invalid mode "${mode}"`)
+    }
     if (RESTART_OPTIONS.indexOf(restart) < 0) {
         throw new Error(`Invalid restart option "${restart}"`)
     }
-    return launchTask('update', ['-r', restart, ...(force ? ['-f'] : [])])
+    if (mode === 'restart' && restart === 'none') {
+        throw new Error('Restart needs all, api or client')
+    }
+    // force (git reset --hard) only concerns the update with git
+    const args = ['-m', mode, '-r', restart, ...(force && mode === 'update' ? ['-f'] : [])]
+    return launchTask('update', args)
 }

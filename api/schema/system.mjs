@@ -252,7 +252,7 @@ export const systemSchemaRaw = `
     	ptyStart(id: String, cols: Int, rows: Int, cwd: String): RunResult
     	ptyWrite(id: String!, data: String!): RunResult
     	ptyResize(id: String!, cols: Int!, rows: Int!): RunResult
-    	startSystemUpdate(restart: String, force: Boolean): SystemUpdateStatus
+    	startSystemUpdate(restart: String, force: Boolean, mode: String): SystemUpdateStatus
     	startNodeUpdate(version: String!): SystemUpdateStatus
     	startMongoUpdate(series: String!, backup: Boolean): SystemUpdateStatus
     	setMongoFeatureCompatibility(version: String!): GenericResult

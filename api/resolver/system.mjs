@@ -770,9 +770,10 @@ export const systemResolver = (db) => ({
             await resizePtySession(id, cols, rows)
             return {id}
         },
-        startSystemUpdate: async ({restart, force}, {context}) => {
+        // mode: update (git pull + build + restart), rebuild (build + restart) or restart
+        startSystemUpdate: async ({restart, force, mode}, {context}) => {
             await Util.checkIfUserHasCapability(db, context, CAPABILITY_RUN_COMMAND)
-            return startSystemUpdate({restart: restart || 'all', force: !!force})
+            return startSystemUpdate({restart: restart || 'all', force: !!force, mode: mode || 'update'})
         },
         startNodeUpdate: async ({version}, {context}) => {
             await Util.checkIfUserHasCapability(db, context, CAPABILITY_RUN_COMMAND)

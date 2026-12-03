@@ -1,5 +1,8 @@
 /**
  * Styles of the inline editor (outlines of rows / cols, empty elements, invisible elements ...).
+ * The background / text color of the preview area are in PREVIEW_STYLE: they apply in the admin layout of a page
+ * also with the inline editor switched off (otherwise a page without own text color inherits the light text of
+ * the dark admin theme and the text changes its color when the edit mode is switched).
  * They are no longer part of the style of a page: they are added as first <style> of the document while
  * at least one JsonDomHelper is mounted (util/editorStyle.js), so only pages that can be edited get them.
  *
@@ -21,14 +24,17 @@
  *   --editor-empty-label       text in empty elements (default 'leer', none: '')
  *   --editor-invisible-outline color of the outline of invisible elements
  */
-export const EDITOR_STYLE = `/* preview area of the page in the admin */
-main[data-layout-content=true]{
+/* preview area of the page in the admin, in the document while the admin layout of a page (CmsViewEditorContainer)
+   is mounted, with and without inline editor (util/editorStyle.js) */
+export const PREVIEW_STYLE = `main[data-layout-content=true]{
   background-color:var(--editor-content-bg, #fff);
   /* text color to the background: otherwise a page without own text color inherits the light text of the
      dark admin theme and is not readable on the white background */
   color:var(--editor-content-color, #000);
 }
-[data-force-inline-editor=true]{
+`
+
+export const EDITOR_STYLE = `[data-force-inline-editor=true]{
   padding:0.75rem;
 }
 [_inlineeditor=true]{

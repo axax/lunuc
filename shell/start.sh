@@ -2,8 +2,12 @@
 #
 # Update lunuc: git pull, npm install, build and restart the services.
 #
-#   start.sh -r all|api|client|none [-f]
+#   start.sh [-m update|rebuild|restart] -r all|api|client|none [-f]
 #
+#   -m  mode (default: update)
+#       update   git pull, npm install, build, restart
+#       rebuild  only build the current checkout (no git, no npm install) and restart
+#       restart  only restart the services (-r none is not allowed)
 #   -f  force: local changes and local commits are overwritten with the tracking branch
 #       (git reset --hard). Changes are saved with "git stash" first, "git stash list" shows them.
 #       Untracked and ignored files (dbscripts, uploads, local_tmp, ...) are not touched.
@@ -18,28 +22,48 @@
 
 set -e
 
+MODE=update
 RESTART=none
 FORCE=false
-while getopts r:f flag
+while getopts m:r:f flag
 do
     case "${flag}" in
+        m) MODE=${OPTARG};;
         r) RESTART=${OPTARG};;
         f) FORCE=true;;
-        *) echo "usage: $0 [-r all|api|client|none] [-f]"; exit 2;;
+        *) echo "usage: $0 [-m update|rebuild|restart] [-r all|api|client|none] [-f]"; exit 2;;
     esac
 done
+
+case "$MODE" in
+    update|rebuild|restart) ;;
+    *) echo "invalid mode: $MODE (update|rebuild|restart)"; exit 2;;
+esac
 
 case "$RESTART" in
     all|api|client|none) ;;
     *) echo "invalid restart option: $RESTART (all|api|client|none)"; exit 2;;
 esac
 
+if [ "$MODE" = "restart" ] && [ "$RESTART" = "none" ]; then
+    echo "mode restart needs -r all|api|client"; exit 2
+fi
+if [ "$MODE" != "update" ]; then
+    # force only concerns git
+    FORCE=false
+fi
+
 cd "$(dirname "$0")"
 cd ..
 ROOT_DIR=$(pwd)
 
-TASK=update
-FAIL_MESSAGE="services were not restarted"
+# shown as task in /admin/system -> Update
+TASK=$MODE
+if [ "$MODE" = "restart" ]; then
+    FAIL_MESSAGE="restart failed"
+else
+    FAIL_MESSAGE="services were not restarted"
+fi
 . "$ROOT_DIR/shell/lib/update-common.sh"
 
 # git refuses repos owned by another user ("dubious ownership"), e.g. when run as root
@@ -47,12 +71,18 @@ GIT="git -c safe.directory=$ROOT_DIR"
 
 FROM=$($GIT rev-parse --short HEAD 2>/dev/null || echo "")
 TO=""
+if [ "$MODE" != "update" ]; then
+    # no git: the checkout stays as it is
+    TO=$FROM
+fi
 
 write_status running
 
-echo "=== $(date) update lunuc in $ROOT_DIR as $(id -un), restart: $RESTART, force: $FORCE"
+echo "=== $(date) $MODE lunuc in $ROOT_DIR as $(id -un), restart: $RESTART, force: $FORCE"
 
-if [ "$FORCE" = true ]; then
+if [ "$MODE" != "update" ]; then
+    echo "=== no git pull ($MODE), checkout: $FROM"
+elif [ "$FORCE" = true ]; then
     echo "=== git fetch + reset --hard (force)"
     $GIT fetch
     if [ -n "$($GIT status --porcelain --untracked-files=no)" ]; then
@@ -64,23 +94,27 @@ else
     echo "=== git pull"
     $GIT pull --ff-only
 fi
-TO=$($GIT rev-parse --short HEAD)
-write_status running
-echo "version: $FROM -> $TO"
+if [ "$MODE" = "update" ]; then
+    TO=$($GIT rev-parse --short HEAD)
+    write_status running
+    echo "version: $FROM -> $TO"
 
-echo "=== npm install"
-npm install --legacy-peer-deps
+    echo "=== npm install"
+    npm install --legacy-peer-deps
 
-echo "=== npm run postinstall"
-npm run postinstall
+    echo "=== npm run postinstall"
+    npm run postinstall
+fi
 
-echo "=== npm run build"
-npm run build
+if [ "$MODE" != "restart" ]; then
+    echo "=== npm run build"
+    npm run build
 
-# compile the api code into the babel cache now, while the old api is still running
-# -> the restart doesn't have to (api/util/babelRegister.cjs)
-echo "=== babel cache"
-BABEL_ENV=api node api/util/babelRegister.cjs warm || echo "babel cache could not be prepared - the api compiles on start"
+    # compile the api code into the babel cache now, while the old api is still running
+    # -> the restart doesn't have to (api/util/babelRegister.cjs)
+    echo "=== babel cache"
+    BABEL_ENV=api node api/util/babelRegister.cjs warm || echo "babel cache could not be prepared - the api compiles on start"
+fi
 
 # status before the restart: if this script runs inside lunuc-api it gets killed by the restart
 write_status restarting 0 "$(now_utc)"
@@ -90,6 +124,7 @@ echo "=== restart $RESTART"
 # The client runs as cluster primary + worker (server/clusterPrimary.mjs). A reload (SIGHUP) replaces the
 # worker without downtime. Only possible if the running primary knows the reload protocol and its own code
 # did not change with this update - otherwise a normal restart.
+# Mode restart always restarts for real (that is what the admin asked for, e.g. a hanging primary).
 CLIENT_PRIMARY_FILE="$ROOT_DIR/local_tmp/client-primary.json"
 CLIENT_RELOAD_FILE="$ROOT_DIR/local_tmp/client-reload.json"
 CLIENT_RELOAD_TIMEOUT=150
@@ -98,6 +133,7 @@ CLIENT_RELOAD_TIMEOUT=150
 # (-> npm -> node). Only valid if the process belongs to lunuc-client.service.
 CLIENT_PRIMARY_PID=""
 client_can_reload() {
+    [ "$MODE" != "restart" ] || return 1
     systemctl is-active --quiet lunuc-client || return 1
     [ -f "$CLIENT_PRIMARY_FILE" ] || return 1
     CLIENT_PRIMARY_PID=$(node -e '
@@ -108,6 +144,10 @@ client_can_reload() {
     grep -q "lunuc-client.service" "/proc/$CLIENT_PRIMARY_PID/cgroup" 2>/dev/null || return 1
     [ -n "$FROM" ] || return 1
     $GIT diff --quiet "$FROM" HEAD -- server/index.mjs server/clusterPrimary.mjs || return 1
+    if [ "$MODE" = "rebuild" ]; then
+        # rebuild of a checkout with local changes: the primary code may differ from the running one
+        $GIT diff --quiet HEAD -- server/index.mjs server/clusterPrimary.mjs || return 1
+    fi
 }
 
 reload_client() {
@@ -150,4 +190,4 @@ then
 fi
 
 write_status success 0 "$(now_utc)"
-echo "=== update finished"
+echo "=== $MODE finished"

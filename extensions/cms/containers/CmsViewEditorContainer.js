@@ -100,6 +100,7 @@ import {
 import {deepMergeOptional} from '../../../util/deepMerge.mjs'
 import {onExternalHistory} from '../util/editHistory.mjs'
 import {openTab} from '../../../client/util/window'
+import {acquirePreviewStyle, releasePreviewStyle} from '../util/editorStyle'
 
 const StyledBox = styled(Box)(({theme})=>({
     display: 'flex',
@@ -404,6 +405,13 @@ class CmsViewEditorContainer extends React.Component {
             setEditorZIndexActive(true)
         }
 
+        if (!dynamic && !this.isLocal) {
+            // background / text color of the preview area also without inline editor: otherwise a page without
+            // own text color inherits the light text of the dark admin theme (util/editorStyle.js)
+            this._previewStyle = true
+            acquirePreviewStyle()
+        }
+
         if (!dynamic && history) {
             this._handleSaveEvent = () => {
                 this.saveCmsPage()
@@ -454,6 +462,10 @@ class CmsViewEditorContainer extends React.Component {
             window.removeEventListener('pagehide', this._handlePageHide)
             window.removeEventListener('online', this._handleOnline)
             this._handlePageHide = this._handleOnline = null
+        }
+        if (this._previewStyle) {
+            this._previewStyle = false
+            releasePreviewStyle()
         }
         clearTimeout(this._saveRetryTimeout)
         if (this._unblockHistory) {
