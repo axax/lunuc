@@ -433,8 +433,8 @@ of the document while at least one inline editor helper (JsonDomHelper, GenericD
 A page overwrites them in its own style (same specificity is enough, the page style comes later, no `!important` there).
 Only the gap around containers (rows, container, background …) is `!important`; a page changes it with the variable,
 e.g. `[_inlineeditor=true].row{ --editor-container-padding:0 }`. Further variables (e.g. for a dark design):
-`--editor-content-bg`, `--editor-container-bg`, `--editor-outline`, `--editor-empty-bg`, `--editor-empty-label`,
-`--editor-invisible-outline` (see the comment in `editorStyle.mjs`). The markers take no space (outline instead
+`--editor-content-bg`, `--editor-content-color`, `--editor-container-bg`, `--editor-outline`, `--editor-empty-bg`, `--editor-empty-label`,
+`--editor-custom-outline`, `--editor-query-outline`, `--editor-invisible-outline` (see the comment in `editorStyle.mjs`). The markers take no space (outline instead
 of border), so the page breaks in the editor like on the live page.
 Blocks between `//<!!#REMOVE` and `//!!#REMOVE>` are still removed from the style for visitors.
 
