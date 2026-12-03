@@ -30,12 +30,22 @@ export const getCmsPageQuery = (props, state)=>{
 }
 
 // opened as installed app (home screen, dock, "Als App installieren"): the page without editor.
-// The display mode does not change while the page is open -> checked once
+// Checked once, then only changed by the media query event: Chrome, Edge and Brave move the open tab
+// into the app window after the installation (no reload) -> reload once, so the editor is gone
 let installedApp
 const isInstalledApp = () => {
     if (installedApp === undefined) {
-        installedApp = !!((window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
-            window.navigator.standalone)
+        const query = window.matchMedia && window.matchMedia('(display-mode: standalone)')
+        installedApp = !!((query && query.matches) || window.navigator.standalone)
+        if (query && query.addEventListener) {
+            query.addEventListener('change', (e) => {
+                const wasInstalledApp = installedApp
+                installedApp = e.matches
+                if (installedApp && !wasInstalledApp && Util.hasCapability(_app_.user, CAPABILITY_VIEW_CMS_EDITOR)) {
+                    window.location.reload()
+                }
+            })
+        }
     }
     return installedApp
 }
