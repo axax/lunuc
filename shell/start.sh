@@ -172,6 +172,61 @@ reload_client() {
     return 1
 }
 
+# macOS: the services are launchd daemons (static/install.sh -> /Library/LaunchDaemons/com.lunuc.<name>.plist)
+# with UserName = the installing user and KeepAlive. "launchctl kickstart" in the system domain needs root,
+# but the user may stop its own process: launchd starts it again right away. No sudo needed.
+LAUNCHD_WAIT=60
+
+launchd_pid() {
+    pid=$(launchctl print "system/com.lunuc.$1" 2>/dev/null | awk '$1 == "pid" && $2 == "=" {print $3; exit}')
+    if [ -z "$pid" ]; then
+        # fallback: the job process is "npm run <name>", started by launchd (ppid 1) as this user
+        pid=$(pgrep -P 1 -u "$(id -u)" -f "npm run $1( |\$)" 2>/dev/null | head -n 1)
+    fi
+    echo "$pid"
+}
+
+restart_launchd_service() {
+    name=$1
+    label="com.lunuc.$name"
+    if [ "$(id -u)" -eq 0 ]; then
+        launchctl kickstart -k "system/$label"
+        return
+    fi
+    old=$(launchd_pid "$name")
+    if [ -z "$old" ]; then
+        echo "$label is not running - start it once with: sudo launchctl kickstart -k system/$label"
+        return 1
+    fi
+    echo "stop $label (pid $old), launchd starts it again"
+    # launchd jobs run in their own process group, the group also contains node below npm
+    kill -TERM -- "-$old" 2>/dev/null || kill -TERM "$old"
+    i=0
+    while [ $i -lt $LAUNCHD_WAIT ]; do
+        sleep 1
+        new=$(launchd_pid "$name")
+        if [ -n "$new" ] && [ "$new" != "$old" ]; then
+            echo "$label is running again (pid $new)"
+            return 0
+        fi
+        i=$((i + 1))
+    done
+    echo "$label was not started again within ${LAUNCHD_WAIT}s (see logs/$name.log)"
+    return 1
+}
+
+# restart_service api|client
+restart_service() {
+    if [ "$(uname -s)" = "Darwin" ] && [ -f "/Library/LaunchDaemons/com.lunuc.$1.plist" ]; then
+        restart_launchd_service "$1"
+    elif command -v systemctl >/dev/null 2>&1; then
+        $SUDO systemctl restart "lunuc-$1"
+    else
+        echo "no service manager for lunuc-$1 (neither systemd nor launchd autostart)"
+        return 1
+    fi
+}
+
 if [ "$RESTART" = "all" ] || [ "$RESTART" = "client" ]
 then
     if client_can_reload; then
@@ -179,14 +234,14 @@ then
         reload_client
     else
         echo "restart lunuc-client"
-        $SUDO systemctl restart lunuc-client
+        restart_service client
     fi
 fi
 
 if [ "$RESTART" = "all" ] || [ "$RESTART" = "api" ]
 then
     # the client waits for the api during its restart (server/util/apiProxy.mjs), no 502 for visitors
-    $SUDO systemctl restart lunuc-api
+    restart_service api
 fi
 
 write_status success 0 "$(now_utc)"
