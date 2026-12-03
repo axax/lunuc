@@ -4,6 +4,7 @@ import {client} from '../../../client/middleware/graphql'
 import {_t} from '../../../util/i18n.mjs'
 import {DEFAULT_TEMPLATE_MINIMAL} from '../constants/cmsDefaults.mjs'
 import {pushExternalHistory} from '../util/editHistory.mjs'
+import {acquireEditorStyle, releaseEditorStyle} from '../util/editorStyle'
 
 /**
  * Edits a CmsEditor field of a GenericData entry directly on the page (inline), e.g. the content of a
@@ -14,7 +15,8 @@ import {pushExternalHistory} from '../util/editHistory.mjs'
  *    "p": {"dataId": "<id of the entry>", "genericType": "ThalGeschaeftsberichtBeitrag", "field": "content", "value": "<json>"}}
  *
  * The field is rendered in an own (local) cms editor: elements are edited and dragged in like in the form.
- * Until the pointer/focus reaches the content it is only rendered (no editor), see `active`; the optional prop
+ * Until the pointer/focus reaches the content it is only rendered (no editor), see `active`, but already with the
+ * editor styles (prop inlineEditorPreview of JsonDom), so nothing moves when the editor starts; the optional prop
  * `preview` (json) is shown instead of `value` in that state.
  * Every change is saved after a short delay as partial update of data.<field> (other fields stay untouched).
  * Each save is an entry in the undo / redo history of the page editor (label: prop `label`, util/editHistory.mjs).
@@ -111,6 +113,12 @@ function GenericDataContentEditor({dataId, genericType, field = 'content', value
     // A report with many entries would otherwise mount one full cms editor per entry on page load.
     const [active, setActive] = React.useState(false)
     const activate = React.useCallback(() => setActive(true), [])
+    // the preview has the attributes of the editor (inlineEditorPreview) but no JsonDomHelper yet,
+    // the editor styles must be there anyway (also if no other element of the page has a helper)
+    React.useEffect(() => {
+        acquireEditorStyle()
+        return releaseEditorStyle
+    }, [])
     const slotDefinition = React.useMemo(() => parseSlots(slots), [slots])
     // incremented when a version from the history is restored: the editor starts again with that content
     const [version, setVersion] = React.useState(0)
@@ -224,6 +232,9 @@ function GenericDataContentEditor({dataId, genericType, field = 'content', value
         {!active ? <CmsViewContainer key={'gdc-view-' + _id + '-' + field + '-' + version}
                                       slug=""
                                       _parentInlineEditor={false}
+                                      // the elements get the attribute of the editor (_inlineeditor), so the editor
+                                      // styles already apply and the content does not move when the editor starts
+                                      inlineEditorPreview={true}
                                       slots={slotDefinition}
                                       cmsData={previewData}/> :
         <CmsViewContainer key={'gdc-' + _id + '-' + field + '-' + version}

@@ -42,6 +42,7 @@ import {
     getCmsComponentSlug
 } from '../util/jsonDomUtil'
 import {ALLOW_DROP, JsonDomDraggable, onJsonDomDrag, onJsonDomDragEnd} from '../util/jsonDomDragUtil'
+import {acquireEditorStyle, releaseEditorStyle} from '../util/editorStyle'
 import config from 'gen/config-client'
 import {getJsonDomElements, MEDIA_PROJECTION, replaceUidPlaceholder, tabRank} from '../util/elements'
 import {EXTENDED_TAB} from '../util/elements/optionHelpers.mjs'
@@ -425,6 +426,8 @@ class JsonDomHelper extends React.Component {
 
     componentDidMount() {
         registerJsonDomHelper(this)
+        // styles of the inline editor (outlines of rows / cols ...), in the document while a helper is mounted
+        acquireEditorStyle()
         installColumnResize(JsonDomHelper)
         // the editor chrome is portaled to body - remember whether this element lives inside a dialog
         // (e.g. the cms editor field of a GenericForm), so the overlay is not hidden by its own dialog
@@ -1011,6 +1014,7 @@ class JsonDomHelper extends React.Component {
 
     componentWillUnmount() {
         unregisterJsonDomHelper(this)
+        releaseEditorStyle()
         if (JsonDomHelper.hoveredHelper === this) {
             JsonDomHelper.hoveredHelper = null
         }

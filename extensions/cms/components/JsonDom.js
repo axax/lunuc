@@ -1507,6 +1507,12 @@ class JsonDom extends React.Component {
                     if (className) {
                         eleProps.className = className + (eleProps.className ? ' ' + eleProps.className : '')
                     }
+                    if (this.props.inlineEditorPreview && !this.props.inlineEditor && $inlineEditor !== false) {
+                        // preview of an editor that is not started yet (e.g. GenericDataContent before the first
+                        // hover): only the attribute the JsonDomHelper sets, so the editor styles look the same
+                        // and nothing moves when the editor starts. No helper is mounted
+                        eleProps._inlineeditor = 'true'
+                    }
                     if (editMode &&
                         (($inlineEditor !== false && (!$inlineEditor || !isFalse($inlineEditor.if))) || _app_.JsonDom.inlineEditor === true) &&
                         _app_.JsonDom.inlineEditor !== false) {

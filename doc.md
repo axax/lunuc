@@ -424,6 +424,20 @@ Here is an example of a scope object:
 }
 ```
 
+### Style
+
+The styles of the inline editor (outlines of rows / cols, empty and invisible elements, preview area) are not part
+of the style of a page. They are in `extensions/cms/constants/editorStyle.mjs` and added as first `<style>`
+of the document while at least one inline editor helper (JsonDomHelper, GenericDataContent) is mounted, also on pages with `publicEdit`
+(`extensions/cms/util/editorStyle.js`); pages that can only be viewed never get them.
+A page overwrites them in its own style (same specificity is enough, the page style comes later, no `!important` there).
+Only the gap around containers (rows, container, background …) is `!important`; a page changes it with the variable,
+e.g. `[_inlineeditor=true].row{ --editor-container-padding:0 }`. Further variables (e.g. for a dark design):
+`--editor-content-bg`, `--editor-container-bg`, `--editor-outline`, `--editor-empty-bg`, `--editor-empty-label`,
+`--editor-invisible-outline` (see the comment in `editorStyle.mjs`). The markers take no space (outline instead
+of border), so the page breaks in the editor like on the live page.
+Blocks between `//<!!#REMOVE` and `//!!#REMOVE>` are still removed from the style for visitors.
+
 ### Events
 
 * beforeRender => is called before template is rendered

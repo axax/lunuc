@@ -1,0 +1,109 @@
+/**
+ * Styles of the inline editor (outlines of rows / cols, empty elements, invisible elements ...).
+ * They are no longer part of the style of a page: they are added as first <style> of the document while
+ * at least one JsonDomHelper is mounted (util/editorStyle.js), so only pages that can be edited get them.
+ *
+ * Goal: the page looks in the editor like the live page, the markers take no space (outline instead of border)
+ * and do not change the display of the elements.
+ * A page can overwrite the rules in its own style (same specificity is enough, the page style comes later),
+ * so avoid !important here. Exception: the gap around containers is forced.
+ * Pages adjust the editor styles with variables (e.g. for a dark design):
+ *   --editor-content-bg        background of the preview area in the admin (default #fff),
+ *                              e.g. html[data-theme="dark"]{ --editor-content-bg:#262624 }
+ *   --editor-container-padding gap around rows / containers (default 0.5rem), e.g. 0 for none
+ *   --editor-container-bg      background of rows / containers
+ *   --editor-outline           color of the dashed outline of the cols
+ *   --editor-empty-bg          background of empty elements
+ *   --editor-empty-label       text in empty elements (default 'leer', none: '')
+ *   --editor-invisible-outline color of the outline of invisible elements
+ */
+export const EDITOR_STYLE = `/* preview area of the page in the admin */
+main[data-layout-content=true]{
+  background-color:var(--editor-content-bg, #fff);
+}
+[data-force-inline-editor=true]{
+  padding:0.75rem;
+}
+[_inlineeditor=true]{
+  &[contenteditable=true]{
+    outline:none;
+  }
+  &.row,
+  &[data-element-key="container"],
+  &[data-element-key="background"],
+  &[data-element-key="query"],
+  &[data-element-key="grid"],
+  &[data-element-key="custom"]{
+    /* always a gap around containers in the editor (!important), changed with the variable */
+    padding:var(--editor-container-padding, 0.5rem) !important;
+    background-color:var(--editor-container-bg, rgba(128,128,128,0.06));
+    > .col[_inlineeditor=true]{
+      /* outline instead of border: no space, the cols break like on the live page */
+      outline:1px dashed var(--editor-outline, rgba(128,128,128,0.45));
+      outline-offset:-1px;
+    }
+  }
+  &[data-element-key="customElement"],
+  &[data-element-key="custom"]{
+    background-image:repeating-linear-gradient(135deg, rgba(255,0,0,0.05) 0 10px, transparent 10px 20px);
+  }
+  &[data-element-key="query"]{
+    background-image:repeating-linear-gradient(45deg, rgba(128,128,128,0.12) 0 10px, transparent 10px 20px);
+  }
+  &[data-element-key="richText"]{
+    padding-left:1px;
+  }
+  /* invisible elements (hidden for visitors): faded with an outline, background and content stay visible */
+  &[data-is-invisible="true"]{
+    opacity:0.55;
+    outline:2px dashed var(--editor-invisible-outline, rgb(234,179,8));
+    outline-offset:-2px;
+  }
+}
+/* empty elements: a minimal size so they can be selected, the display stays the same (no void elements like
+   img / input / hr, they have no content anyway). Not nested: the css preprocessor splits the commas in :is() */
+[_inlineeditor=true][data-isempty=true]:is(h1,h2,h3,h4,h5,h6,p,div,section,article,header,footer,nav,aside,ul,ol,li,blockquote,figure,figcaption,td,th,a,span,label,button,strong,b,em,i,small){
+  min-height:1rem;
+  min-width:1rem;
+  background-color:var(--editor-empty-bg, rgba(255,0,0,0.12));
+}
+/* inline elements ignore min-width / min-height */
+[_inlineeditor=true][data-isempty=true]:is(a,span,label,button,strong,b,em,i,small){
+  display:inline-block;
+}
+/* :empty is updated while typing (data-isempty only after the next render) */
+[_inlineeditor=true][data-isempty=true]:empty:not(ul,ol)::before{
+  content:var(--editor-empty-label, 'leer');
+  font-size:0.7rem;
+  opacity:0.5;
+  pointer-events:none;
+}
+/* images without source: a minimal size so they can be selected, other images stay as on the live page */
+img[_inlineeditor=true]:is(:not([src]),[src=""]){
+  min-width:1rem;
+  min-height:1rem;
+  background-color:var(--editor-empty-bg, rgba(255,0,0,0.12));
+}
+[data-element-key="screenshot"]:has(img[data-loading="true"]){
+  position:relative;
+  &::before{
+    content:'';
+    position:absolute;
+    top:50%;
+    left:50%;
+    width:48px;
+    height:48px;
+    margin:-24px 0 0 -24px;
+    box-sizing:border-box;
+    border:5px solid #fff;
+    border-bottom-color:#ff3d00;
+    border-radius:50%;
+    animation:lunuc-editor-spin 1s linear infinite;
+  }
+}
+@keyframes lunuc-editor-spin{
+  to{
+    transform:rotate(360deg);
+  }
+}
+`

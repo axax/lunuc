@@ -1,3 +1,6 @@
+// editor styles are in an own module: the client loads them lazily, only in edit mode
+export {EDITOR_STYLE} from './editorStyle.mjs'
+
 export const DEFAULT_DATA_RESOLVER = `[
   {
     "track": {
@@ -535,109 +538,6 @@ export const DEFAULT_STYLE_EDITOR = `//!#Grid
   }
 }
 //!#Editor
-//<!!#REMOVE
-/* editor preview area around the page. A page with a dark design for the dark
-   admin theme sets the variable, e.g. html[data-theme="dark"]{ --editor-content-bg:#262624 } */
-main[data-layout-content=true]{
-  background-color:var(--editor-content-bg, #fff);
-}
-[data-force-inline-editor=true]{
-  padding:0.75rem;
-}
-h1[data-isempty=true],
-h2[data-isempty=true],
-h3[data-isempty=true],
-h4[data-isempty=true],
-h5[data-isempty=true],
-h6[data-isempty=true],
-ul[data-isempty=true],
-p[data-isempty=true],
-a[data-isempty=true],
-section[data-isempty=true],
-div[data-isempty=true]{
-  min-height:1rem;
-  display:block;
-  content:'empty';
-  background: rgba(255,0,0,0.2);
-}
-[_inlineeditor=true]{
-  &[contenteditable=true]{
-    outline:none;
-  }
-  &.row,
-  &[data-element-key="container"],
-  &[data-element-key="background"],
-  &[data-element-key="query"],
-  &[data-element-key="grid"],
-  &[data-element-key="custom"]{
-    padding:0.5rem !important;
-    background: rgba(0,0,0,0.02);
-    > .col[_inlineeditor=true]{
-      border:dashed 1px rgba(0,0,0,0.1);
-    }
-  }
-  &[data-element-key="customElement"],
-  &[data-element-key="custom"]{
-    background: repeating-linear-gradient(
-    135deg,
-    rgba(255, 0, 0,0.05),
-    rgba(255, 0, 0,0.05) 10px,
-    transparent 10px,
-    transparent 20px
-    );
-  }
-  &[data-element-key="query"]{
-    background: repeating-linear-gradient(
-    45deg,
-    rgba(0, 0, 0,0.1),
-    rgba(0, 0, 0,0.1) 10px,
-    transparent 10px,
-    transparent 20px
-    );
-  }  
-  &[data-element-key="richText"]{
-    padding-left: 1px;
-  }
-  &[data-is-invisible="true"]{
-    background-color: yellow !important;
-  }
-}
-img[_inlineeditor=true]{
-  min-width:1rem;
-  min-height:1rem;
-  max-width: 100%;
-  height: auto;
-}
-[data-element-key="screenshot"]{
-  &:has(img[data-loading="true"]){
-    position: relative;
-    &:before {
-      content:'';
-      display: block;
-      width: 48px;
-      height: 48px;
-      position: absolute;
-      top:50%;
-      left:50%;
-      transform: translate(-50%,-50%);
-      border: 5px solid #FFF;
-      border-bottom-color: #FF3D00;
-      border-radius: 50%;
-      display: inline-block;
-      box-sizing: border-box;
-      animation: screenshotLoader 1s linear infinite;
-    }
-  }
-  @keyframes screenshotLoader {
-    0% {
-        transform: rotate(0deg);
-    }
-    100% {
-        transform: rotate(360deg);
-    }
-  } 
-}
-//!!#REMOVE>
 [data-is-invisible="true"]:not([_inlineeditor=true]){
   display:none !important;
 }
