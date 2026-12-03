@@ -14,6 +14,9 @@ import ColorizeIcon from '@mui/icons-material/Colorize'
  Field options:
  - presets: list of colors shown as swatches (default: some neutral colors)
  - alpha: false to hide the opacity slider (default true)
+ - themeColors: true to show the colors of the page as swatches too: all css variables --color-* that the page
+   defines on :root / html / body (e.g. in the style of its layout). The value is stored as var(--color-x), so
+   the element follows a later change of the theme color
  - placeholder, helperText, readOnly, fullWidth
 
  The value is stored as string: #rrggbb or #rrggbbaa (with opacity). Any other css color
@@ -28,11 +31,57 @@ const CHECKER = 'repeating-conic-gradient(#ccc 0% 25%, #fff 0% 50%) 50% / 10px 1
 const clamp = (v, min = 0, max = 1) => Math.min(max, Math.max(min, v))
 const toHex2 = n => Math.round(n).toString(16).padStart(2, '0')
 
+const THEME_COLOR_PREFIX = '--color-'
+const THEME_SELECTOR = /^(:root|html|body)$/
+
+// value of a css variable on the document (theme color of the page), '' if not defined
+const cssVarValue = (name) => {
+    if (typeof document === 'undefined') return ''
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+}
+
+// all --color-* variables the page defines on :root / html / body, as presets {value: 'var(--color-x)', name}
+const readThemeColors = () => {
+    if (typeof document === 'undefined') return []
+    const names = []
+    const scan = rules => {
+        for (const rule of rules) {
+            if (rule.cssRules && !rule.selectorText) {
+                // @media / @supports ...
+                scan(rule.cssRules)
+            } else if (rule.style && rule.selectorText &&
+                rule.selectorText.split(',').some(sel => THEME_SELECTOR.test(sel.trim()))) {
+                for (let i = 0; i < rule.style.length; i++) {
+                    const prop = rule.style[i]
+                    if (prop.startsWith(THEME_COLOR_PREFIX) && names.indexOf(prop) < 0) {
+                        names.push(prop)
+                    }
+                }
+            }
+        }
+    }
+    for (const sheet of Array.from(document.styleSheets)) {
+        try {
+            scan(sheet.cssRules)
+        } catch (e) {
+            // cross origin stylesheet (e.g. google fonts): rules not readable
+        }
+    }
+    return names.filter(name => cssVarValue(name)).map(name => ({
+        value: `var(${name})`,
+        name: `${name.substring(THEME_COLOR_PREFIX.length)} (${cssVarValue(name)})`
+    }))
+}
+
 let parseCtx
-// parse any css color into {r,g,b,a} (null if invalid or not resolvable, e.g. var(--x))
+// parse any css color into {r,g,b,a} (null if invalid or not resolvable). var(--x) is resolved on the document
 const parseColor = (str) => {
     if (!str || typeof str !== 'string') return null
     str = str.trim()
+    const varMatch = str.match(/^var\((--[^,)]+)(?:,([^)]*))?\)$/)
+    if (varMatch) {
+        return parseColor(cssVarValue(varMatch[1].trim()) || (varMatch[2] || '').trim())
+    }
     let m = str.match(/^#?([0-9a-f]{3,8})$/i)
     if (m && [3, 4, 6, 8].indexOf(m[1].length) >= 0) {
         let h = m[1]
@@ -164,9 +213,11 @@ const ColorPanel = ({hsv, setHsv, commit, alpha, presets, onPreset}) => {
 
 const ColorPicker = ({
                          name, label, value, onChange, onBlur, sx, className, fullWidth, readOnly,
-                         placeholder, helperText, error, presets, alpha, languageCode, endAdornment
+                         placeholder, helperText, error, presets, alpha, themeColors, languageCode, endAdornment
                      }) => {
     const [anchor, setAnchor] = React.useState(null)
+    // theme colors of the page, read when the panel is opened (the page style may change while editing)
+    const [pageColors, setPageColors] = React.useState([])
     const [hsv, setHsvState] = React.useState(() => rgbToHsv(parseColor(value) || {r: 74, g: 74, b: 74, a: 1}))
     const hsvRef = React.useRef(hsv)
     const strValue = value || ''
@@ -216,7 +267,12 @@ const ColorPicker = ({
                                <button type="button"
                                        aria-label="Farbe wählen"
                                        disabled={readOnly}
-                                       onClick={e => setAnchor(e.currentTarget)}
+                                       onClick={e => {
+                                           if (themeColors) {
+                                               setPageColors(readThemeColors())
+                                           }
+                                           setAnchor(e.currentTarget)
+                                       }}
                                        style={{
                                            width: 26, height: 26, padding: 0, borderRadius: 4, cursor: readOnly ? 'default' : 'pointer',
                                            border: '1px solid rgba(0,0,0,0.3)',
@@ -244,7 +300,7 @@ const ColorPicker = ({
                         setHsv={setHsv}
                         commit={commit}
                         alpha={alpha}
-                        presets={presets || DEFAULT_PRESETS}
+                        presets={[...pageColors, ...(presets || DEFAULT_PRESETS)]}
                         onPreset={color => {
                             const parsed = parseColor(color)
                             if (parsed) {

@@ -2,6 +2,8 @@ import {CAPABILITY_MANAGE_CMS_TEMPLATE} from '../../constants/index.mjs'
 import {_t} from '../../../../util/i18n.mjs'
 import {
     DEFAULT_TAB,
+    DIVIDER_TAB,
+    dividerOptions,
     EXTENDED_TAB,
     MARGIN_TAB,
     MISC_TAB,
@@ -854,11 +856,12 @@ export const buildBaseElements = () => [
             $inlineEditor: {elementKey: 'hr'},
             p: {['data-element-key']: 'hr'}
         },
+        // width / height / color first, the dialog opens on this tab
+        primaryTab: DIVIDER_TAB,
         options: {
+            ...dividerOptions(),
             ...marginOptions('p_'),
-            ...classOptions('p_'),
-            // no srcKey -> no aspect ratio hint (a <hr> has no image)
-            ...sizeOptions('p_style_')
+            ...classOptions('p_')
         }
     },
     {

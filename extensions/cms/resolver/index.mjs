@@ -310,7 +310,10 @@ export default db => ({
                     slug,
                     slugContext:cmsPages?.usedHostrule?.slugContext,
                     host: getHostFromHeaders(headers), meta, referer: req.headers['referer'], lang: context.lang,
-                    userHasRightsToChangePage
+                    userHasRightsToChangePage,
+                    // logged in with the cms editor in edit mode, also without access to the page itself (e.g. role Author,
+                    // userHasRightsToChangePage needs the ownerGroup of the page): e.g. to show drafts of GenericData
+                    userCanEditPage: !!userCanPotentiallyChangePage
                 },
                 editmode
             }
@@ -859,7 +862,7 @@ export default db => ({
             if (rest.dataResolver) {
                 const scope = {
                     ...createScopeForDataResolver(query, props),
-                    page: {slug, realSlug: rest.slug, host: getHostFromHeaders(headers), userHasRightsToChangePage:true}
+                    page: {slug, realSlug: rest.slug, host: getHostFromHeaders(headers), userHasRightsToChangePage:true, userCanEditPage:true}
                 }
                 const {resolvedData, subscriptions} = await resolveData({
                     db,

@@ -226,7 +226,11 @@ const StyledCmsEditorCanvas = styled('div')(({theme}) => ({
     minWidth: 0,
     minHeight: '8rem',
     borderRadius: '8px',
-    backgroundColor: theme.palette.background.paper,
+    // like the preview area of a page (extensions/cms/constants/editorStyle.mjs, PREVIEW_STYLE): the content is
+    // shown as on the live page, not in the colors of the admin theme. Otherwise the page styles set e.g. a dark
+    // text color on the dark paper of the dark theme. Changed with the same variables (e.g. in field.editorStyle)
+    backgroundColor: 'var(--editor-content-bg, #fff)',
+    color: 'var(--editor-content-color, #000)',
     boxShadow: theme.shadows[1],
     // room for the editor chrome: drag bar (-8px), context menu (-2.45rem)
     // and the action bar above the element
@@ -2152,6 +2156,7 @@ class GenericForm extends React.Component {
                                                 placeholder={field.placeholder}
                                                 presets={field.presets}
                                                 alpha={field.alpha}
+                                                themeColors={field.themeColors}
                                                 readOnly={field.readOnly || field.uiReadOnly}
                                                 error={!!this.state.fieldErrors[fieldKey]}
                                                 helperText={this.state.fieldErrors[fieldKey] || field.helperText || ''}

@@ -20,6 +20,7 @@ export const DATA_TAB = 'elements.dataTab'
 export const TEMPLATE_TAB = 'elements.templateTab'
 export const HTML_TAB = 'elements.htmlTab'
 export const RESPONSIVE_TAB = 'elements.responsiveTab'
+export const DIVIDER_TAB = 'elements.dividerTab'
 
 // frozen: the projection is exported and shared across all element definitions,
 // a consumer mutating it would corrupt every picker at once
@@ -589,6 +590,58 @@ export const sizeOptions = (key, {srcKey} = {}) => ({
         tab: MARGIN_TAB,
         ...(srcKey ? {helperText: aspectRatioHint(key, srcKey, 'height')} : {})
     }
+})
+
+// divider (<hr>): line height with presets S / M / L
+const dividerHeightPresets = () => [
+    {short: 'S', name: _t('elements.divider.thin'), value: '1px'},
+    {short: 'M', name: _t('elements.divider.medium'), value: '3px'},
+    {short: 'L', name: _t('elements.divider.thick'), value: '6px'}
+]
+
+// predefined line colors: text color of the page first (follows the design), then neutral and some accent colors
+const dividerColorPresets = () => [
+    {value: 'currentColor', name: _t('elements.divider.textColor')},
+    '#ffffff', '#f2f2f2', '#d9d9d9', '#a6a6a6', '#7f7f7f', '#4a4a4a', '#262626', '#000000',
+    '#c0392b', '#e67e22', '#f1c40f', '#27ae60', '#16a085', '#2980b9', '#8e44ad'
+]
+
+// a line with own color or height is drawn as filled bar (background = color) without the border of the browser /
+// site hr style, otherwise an hr with height shows a box with inset border. Without color and height the <hr>
+// keeps the style of the site (the derived values are empty)
+const DIVIDER_ACTIVE = '_comp.p&&_comp.p.style&&(_comp.p.style.color||_comp.p.style.height)'
+const dividerDerived = value => ({
+    invisible: true,
+    tab: DIVIDER_TAB,
+    template: '${' + DIVIDER_ACTIVE + '?"' + value + '":""}'
+})
+
+/**
+ * Options of the divider (<hr>): width, height (presets S / M / L) and color in an own tab.
+ * Keys as before (p_style_width / p_style_height), existing dividers keep their values.
+ */
+export const dividerOptions = () => ({
+    p_style_width: {
+        label: _t('elements.width'),
+        tab: DIVIDER_TAB
+    },
+    p_style_height: {
+        label: _t('elements.height'),
+        tab: DIVIDER_TAB,
+        presets: dividerHeightPresets()
+    },
+    p_style_color: {
+        label: _t('elements.divider.color'),
+        uitype: 'color_picker',
+        fullWidth: true,
+        tab: DIVIDER_TAB,
+        themeColors: true,
+        presets: dividerColorPresets()
+    },
+    'p_style_border': dividerDerived('none'),
+    'p_style_backgroundColor': dividerDerived('currentColor'),
+    // without height a 1px line, so a line with only a color is visible
+    'p_style_minHeight': dividerDerived('1px')
 })
 
 // image caption: in the general tab with the image, the caption field is only shown when enabled
