@@ -9,7 +9,8 @@
  * so avoid !important here. Exception: the gap around containers is forced.
  * Pages adjust the editor styles with variables (e.g. for a dark design):
  *   --editor-content-bg        background of the preview area in the admin (default #fff),
- *                              e.g. html[data-theme="dark"]{ --editor-content-bg:#262624 }
+ *                              e.g. html[data-theme="dark"]{ --editor-content-bg:#262624 }; a page with its own
+ *                              background on body sets main[data-layout-content=true]{ --editor-content-bg:transparent }
  *   --editor-content-color     text color of the preview area (default #000), to set together with the background
  *   --editor-container-padding gap around rows / containers (default 0.5rem), e.g. 0 for none
  *   --editor-container-bg      tint of rows / containers (inset shadow over the background of the page)
