@@ -65,6 +65,23 @@ const comparableFields = (page) => {
     return values
 }
 
+/**
+ * true if a field in the files differs from the baseline of the last export / import
+ * (same check as in exportCmsPagesToDirectory)
+ */
+const isPageLocallyModified = (page, base) => Object.keys(page).some(field => {
+    if (field.startsWith('_') || NOT_IMPORTED_FIELDS.indexOf(field) >= 0) {
+        return false
+    }
+    const isCode = CODE_FIELDS.indexOf(field) >= 0
+    return hashValue(page[field], isCode) !== (base[field] !== undefined ? base[field] : hashValue(null, isCode))
+})
+
+const sameHashes = (a, b) => {
+    const keys = Object.keys(a)
+    return keys.length === Object.keys(b).length && keys.every(key => a[key] === b[key])
+}
+
 const docToExportPage = (doc) => {
     const page = {}
     Object.keys(doc).forEach(key => {
@@ -467,8 +484,36 @@ export const importChangedCmsPagesFromDirectory = async ({db, context, dir, _ver
     const result = {created: 0, updated: 0, unchanged: 0, conflicts: 0, skipped: 0, slugs: [], errors: [...errors]}
     const projection = {}
     CMS_PAGE_RUNTIME_FIELDS.forEach(f => projection[f] = 0)
+    // the state file is only written if something changed
+    let stateChanged = false
 
-    for (const page of pages) {
+    // fast path: a page whose files are unchanged since the last export / import has nothing to
+    // import, whatever the db says (three way: file == base -> keep the db). Such pages are not
+    // loaded from the db, only one query checks that they still exist.
+    const pagesToCompare = [], untouched = []
+    pages.forEach(page => {
+        const itemState = page._id && ObjectId.isValid(page._id) && state.items[page._id]
+        if (itemState && !isPageLocallyModified(page, itemState.fields)) {
+            untouched.push(page)
+        } else {
+            pagesToCompare.push(page)
+        }
+    })
+    if (untouched.length) {
+        const existingIds = new Set()
+        const docs = await db.collection(collectionName).find({_id: {$in: untouched.map(p => new ObjectId(p._id))}}, {projection: {_id: 1}}).toArray()
+        docs.forEach(doc => existingIds.add(doc._id.toString()))
+        untouched.forEach(page => {
+            if (existingIds.has(page._id)) {
+                result.unchanged++
+            } else {
+                result.skipped++
+                result.slugs.push(page.slug + ' [' + page._path + ']: deleted in the admin, skipped')
+            }
+        })
+    }
+
+    for (const page of pagesToCompare) {
         const label = page.slug + ' [' + page._path + ']'
         try {
             const fileValues = {}
@@ -509,6 +554,7 @@ export const importChangedCmsPagesFromDirectory = async ({db, context, dir, _ver
                     const {_id: ignore, ...meta} = JSON.parse(fs.readFileSync(metaFile, 'utf8'))
                     fs.writeFileSync(metaFile, JSON.stringify({_id: newId, ...meta}, null, 2) + '\n', 'utf8')
                     state.items[newId] = {slug: page.slug, fields: hashFields(comparableFields(page), CODE_FIELDS)}
+                    stateChanged = true
                     Cache.clearStartWith(getCmsPageCacheClearKeys({_version, slug: page.slug}))
                 }
                 result.created++
@@ -559,14 +605,18 @@ export const importChangedCmsPagesFromDirectory = async ({db, context, dir, _ver
                     (diff.forced.length ? ' (forced, admin changes overwritten: ' + diff.forced.join(', ') + ')' : ''))
             }
             if (!dryRun) {
-                state.items[docId] = {slug: fileValues.slug || doc.slug, fields: diff.base}
+                const newSlug = fileValues.slug || doc.slug
+                if (newSlug !== itemState.slug || !sameHashes(diff.base, itemState.fields)) {
+                    state.items[docId] = {slug: newSlug, fields: diff.base}
+                    stateChanged = true
+                }
             }
         } catch (e) {
             result.errors.push(`${label}: ${e.message}`)
         }
     }
 
-    if (!dryRun) {
+    if (!dryRun && stateChanged) {
         state.type = 'CmsPage'
         writeExportState(root, state)
     }

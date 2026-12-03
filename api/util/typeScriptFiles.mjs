@@ -240,6 +240,11 @@ const readLocalEntry = (folder, definition, ignored = []) => {
     return {_id: meta._id, fileValues, errors}
 }
 
+const sameHashes = (a, b) => {
+    const keys = Object.keys(a)
+    return keys.length === Object.keys(b).length && keys.every(key => a[key] === b[key])
+}
+
 /**
  * true if a file of the entry was changed since the last export / import
  */
@@ -376,6 +381,12 @@ export const importChangedTypeScriptsFromDirectory = async ({db, context, type, 
     const scriptFields = definition.scripts.map(s => s.field)
     const secretFields = definition.secretFields || []
     const state = readExportState(root)
+    // the state file is only written if something changed
+    let stateChanged = false
+    // entries whose files are unchanged since the last export / import: nothing to import,
+    // whatever the db says (three way: file == base -> keep the db). They are not loaded from
+    // the db, one query after the loop checks that they still exist.
+    const untouched = []
 
     for (const folder of readEntryFolders(root, [])) {
         const label = path.relative(root, folder)
@@ -395,6 +406,10 @@ export const importChangedTypeScriptsFromDirectory = async ({db, context, type, 
                 continue
             }
             const itemState = hasValidId ? state.items[meta._id] : null
+            if (itemState && !isLocallyModified(local.fileValues, itemState.fields, scriptFields)) {
+                untouched.push({label, _id: meta._id})
+                continue
+            }
             if (!itemState) {
                 const exists = hasValidId && await db.collection(type).findOne({_id: new ObjectId(meta._id)}, {projection: {_id: 1}})
                 if (!createMissing || exists) {
@@ -424,6 +439,7 @@ export const importChangedTypeScriptsFromDirectory = async ({db, context, type, 
                     const created = await db.collection(type).findOne({_id: newId})
                     if (created) {
                         state.items[newId.toString()] = {fields: hashFields(comparableValues(type, created), scriptFields)}
+                        stateChanged = true
                     }
                 }
                 result.created++
@@ -467,14 +483,28 @@ export const importChangedTypeScriptsFromDirectory = async ({db, context, type, 
                 result.details.push(label + ': ' + changedFields.join(', ') +
                     (diff.forced.length ? ' (forced, admin changes overwritten: ' + diff.forced.join(', ') + ')' : ''))
             }
-            if (!dryRun) {
+            if (!dryRun && !sameHashes(diff.base, itemState.fields)) {
                 state.items[meta._id] = {fields: diff.base}
+                stateChanged = true
             }
         } catch (e) {
             result.errors.push(`${label}: ${e.message}`)
         }
     }
-    if (!dryRun) {
+    if (untouched.length) {
+        const existingIds = new Set()
+        const docs = await db.collection(type).find({_id: {$in: untouched.map(u => new ObjectId(u._id))}}, {projection: {_id: 1}}).toArray()
+        docs.forEach(doc => existingIds.add(doc._id.toString()))
+        untouched.forEach(({label, _id}) => {
+            if (existingIds.has(_id)) {
+                result.unchanged++
+            } else {
+                result.skipped++
+                result.details.push(label + ': deleted in the admin, skipped')
+            }
+        })
+    }
+    if (!dryRun && stateChanged) {
         state.type = type
         writeExportState(root, state)
     }
