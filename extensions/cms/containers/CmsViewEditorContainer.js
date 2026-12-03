@@ -251,6 +251,14 @@ const forcedLanguagePath = (path, segment) => {
     return path
 }
 
+// title of the editor: name of the page and its url, e.g. Seite bearbeiten "Startseite" (/)
+// (the start page has the slug "" - only the slug was shown before, so the title looked empty)
+const editorPageLabel = (cmsPage, slug) => {
+    const url = '/' + (slug || '')
+    const name = cmsPage && cmsPage.name ? _t(cmsPage.name) : ''
+    return name && typeof name === 'string' ? `"${name}" (${url})` : `"${url}"`
+}
+
 class CmsViewEditorContainer extends React.Component {
 
     /* stack of previous values. every entry contains all keys that were changed
@@ -1876,10 +1884,10 @@ class CmsViewEditorContainer extends React.Component {
                               toolbarRight={toolbarRight}
                               title={Util.hasCapability(props.user, CAPABILITY_MANAGE_COLLECTION) ?
                                   // version of the page (live or not) with a switch to the other versions
-                                  <>{`${_t('CmsViewEditorContainer.editPage')} "${getSlugVersion(props.slug).slug || '/'}"`}
+                                  <>{`${_t('CmsViewEditorContainer.editPage')} ${editorPageLabel(cmsPage, getSlugVersion(props.slug).slug)}`}
                                       <CmsVersionSwitcher slug={props.slug} history={props.history} user={props.user}
                                                           notPublic={!!cmsPage._id && !this.state.public}/></> :
-                                  `${_t('CmsViewEditorContainer.editPage')} "${props.slug || '/'}"${cmsPage.online ? ' - Online' : ''}`}>
+                                  `${_t('CmsViewEditorContainer.editPage')} ${editorPageLabel(cmsPage, props.slug)}${cmsPage.online ? ' - Online' : ''}`}>
                     {inner}
                     {!loadingState && this.state.addNewSite && <CmsAddNewSite onClose={() => {
                         this.setState({addNewSite: false})
