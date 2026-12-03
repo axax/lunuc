@@ -10,6 +10,7 @@ import {
  * One handle element for the whole page: a mousemove listener shows it when the pointer is close to the gap
  * between two columns on the same line. Dragging changes the column classes of the breakpoint that is active
  * right now (live in the DOM only), on release the template is changed once.
+ * Switched off for a layout with the option of the element: "$inlineEditor": {"allowColumnResize": false}.
  */
 
 const ROW_SELECTOR = '[data-element-key^="layout-1-"]'
@@ -81,7 +82,7 @@ const helperOfRow = (row) => {
         helperByRow.set(row, helper)
     }
     const {_options, _dynamic, _forceInlineEditor} = helper.props
-    if ((_options && _options.mode === 'source') || (_dynamic && !_forceInlineEditor)) return null
+    if ((_options && (_options.mode === 'source' || _options.allowColumnResize === false)) || (_dynamic && !_forceInlineEditor)) return null
     return helper
 }
 
