@@ -38,9 +38,10 @@ export const getPageApp = (meta) => {
     return pwa && pwa.name ? pwa : null
 }
 
-// url of the icon in the given size: images from the media library are resized and converted to png
-// by the server (square), svg and other urls are used as they are
-export const pageAppIconUrl = (icon, size) => {
+// url of the icon in the given size: images of this server (media library, local urls) are resized and
+// converted to png by the server (square, also svg -> png: Safari/iOS show no svg as app or share icon).
+// keepSvg: svg is returned as it is (manifest entry with sizes "any"). External urls are used as they are
+export const pageAppIconUrl = (icon, size, keepSvg) => {
     if (!icon) {
         return null
     }
@@ -50,15 +51,16 @@ export const pageAppIconUrl = (icon, size) => {
         isSvg = /\.svg($|\?)/i.test(src)
     } else if (icon.src) {
         src = icon.src
-        isSvg = /\.svg($|\?)/i.test(src)
+        isSvg = /\.svg($|\?)/i.test(src) || !!(icon.mimeType && icon.mimeType.indexOf('svg') >= 0)
     } else if (icon._id) {
         src = `${config.UPLOAD_URL}/${icon._id}/${config.PRETTYURL_SEPERATOR}/${encodeURIComponent(icon.name || 'icon')}`
         isSvg = !!(icon.mimeType && icon.mimeType.indexOf('svg') >= 0)
     } else {
         return null
     }
-    if (!isSvg && src.charAt(0) === '/' && src.indexOf('?') < 0) {
-        src += `?width=${size}&height=${size}&format=png`
+    // local url (not protocol relative //host) without own parameters -> resized png from the server
+    if (!(isSvg && keepSvg) && src.charAt(0) === '/' && src.charAt(1) !== '/' && src.indexOf('?') < 0) {
+        return {src: `${src}?width=${size}&height=${size}&format=png`, isSvg: false}
     }
     return {src, isSvg}
 }
@@ -80,13 +82,14 @@ export const createPageAppManifest = (pwa, slug) => {
     const icons = []
     for (const size of [192, 512]) {
         const icon = pageAppIconUrl(pwa.icon, size)
-        if (icon) {
-            if (icon.isSvg) {
-                icons.push({src: icon.src, sizes: 'any', type: 'image/svg+xml'})
-                break
-            }
+        if (icon && !icon.isSvg) {
             icons.push({src: icon.src, sizes: `${size}x${size}`, type: 'image/png'})
         }
+    }
+    // svg additionally (Chrome uses it for every size); only svg for external svg urls
+    const svgIcon = pageAppIconUrl(pwa.icon, 512, true)
+    if (svgIcon && svgIcon.isSvg) {
+        icons.push({src: svgIcon.src, sizes: 'any', type: 'image/svg+xml'})
     }
     if (icons.length) {
         manifest.icons = icons
@@ -102,6 +105,9 @@ export const createPageAppManifest = (pwa, slug) => {
 
 const escapeAttr = (str) => String(str).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
+// part of the manifest url: increase when the generated manifest changes -> browsers load it again
+const PAGE_APP_MANIFEST_VERSION = 2
+
 // short hash of the settings: new manifest url after a change -> browsers load it again
 const hashString = (str) => {
     let hash = 0
@@ -113,6 +119,7 @@ const hashString = (str) => {
 
 const RE_MANIFEST_TAG = /<link\b[^>]*\brel=["']?manifest\b[^>]*>/i
 const RE_APPLE_ICON_TAG = /<link\b[^>]*\brel=["']?apple-touch-icon\b[^>]*>/i
+const RE_FAVICON_TAG = /<link\b[^>]*\brel=["']?(?:shortcut )?icon\b[^>]*>/i
 const RE_APPLE_TITLE_TAG = /<meta\b[^>]*\bname=["']?apple-mobile-web-app-title\b[^>]*>/i
 
 const replaceOrAddTag = (html, re, tag) => re.test(html)
@@ -148,12 +155,16 @@ export const findPageApp = (pageApps, slug, slugContext) => {
 
 // html of a page with app settings: own manifest, icon and app title
 export const applyPageAppToHtml = (html, slug, pwa) => {
-    const manifestUrl = `${PAGE_APP_MANIFEST_PATH}?slug=${encodeURIComponent(slug)}&v=${hashString(JSON.stringify(pwa))}`
+    const manifestUrl = `${PAGE_APP_MANIFEST_PATH}?slug=${encodeURIComponent(slug)}&v=${hashString(PAGE_APP_MANIFEST_VERSION + JSON.stringify(pwa))}`
     html = replaceOrAddTag(html, RE_MANIFEST_TAG, `<link rel="manifest" href="${escapeAttr(manifestUrl)}">`)
+    // Safari (iOS home screen, share sheet, macOS "Add to Dock") takes the icon only from apple-touch-icon,
+    // not from the manifest. Svg is converted to png by the server, iOS shows no svg there
     const icon = pageAppIconUrl(pwa.icon, 180)
     if (icon && !icon.isSvg) {
-        // iOS: no svg as home screen icon
-        html = replaceOrAddTag(html, RE_APPLE_ICON_TAG, `<link rel="apple-touch-icon" href="${escapeAttr(icon.src)}">`)
+        html = replaceOrAddTag(html, RE_APPLE_ICON_TAG, `<link rel="apple-touch-icon" sizes="180x180" href="${escapeAttr(icon.src)}">`)
+        // tab icon of the page = app icon
+        const favicon = pageAppIconUrl(pwa.icon, 32)
+        html = replaceOrAddTag(html, RE_FAVICON_TAG, `<link rel="icon" type="image/png" sizes="32x32" href="${escapeAttr(favicon.src)}">`)
     }
     return replaceOrAddTag(html, RE_APPLE_TITLE_TAG,
         `<meta name="apple-mobile-web-app-title" content="${escapeAttr(pwa.short_name || pwa.name)}">`)
