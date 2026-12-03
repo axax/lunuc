@@ -1148,7 +1148,9 @@ class JsonDom extends React.Component {
                 if (isString(t) && t.charAt(0) === '#') {
                     // "#" alone is always hidden. "#<tag>" renders as <tag> in the editor
                     // (needed as a drop target for the top level) but is skipped in production.
-                    if (t.length === 1 || !this.props.editMode) {
+                    // Also rendered in the preview of an editor that is not started yet (inlineEditorPreview,
+                    // e.g. GenericDataContent before the first hover): otherwise the elements move when it starts
+                    if (t.length === 1 || !(this.props.editMode || (this.props.inlineEditorPreview && !this.props.inlineEditor))) {
                         if (c || $c) {
                             h.push(this.parseRec(c ? c : [{$c}], rootKey + '.' + aIdx, scope))
                         }
@@ -1345,6 +1347,9 @@ class JsonDom extends React.Component {
                     } else if (t.charAt(0) === '#') {
                         // "#div" -> "div"; only reached in editMode, see the block above
                         tagName = t.substring(1)
+                        // marker for the css of a page: the element only exists in the editor, rules for direct
+                        // children (".content > :first-child") can look through it (data-editor-only)
+                        eleProps['data-editor-only'] = 'true'
                     } else if (t === '$children') {
                         if (children) {
                             h.push(children)
