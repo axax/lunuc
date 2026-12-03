@@ -18,14 +18,16 @@ import UndoIcon from '@mui/icons-material/Undo'
 import RestoreIcon from '@mui/icons-material/Restore'
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome'
 import AccountTreeIcon from '@mui/icons-material/AccountTree'
+import KeyIcon from '@mui/icons-material/Key'
 import BranchSwitcher from './BranchSwitcher'
+import GitCredentialDialog from './GitCredentialDialog'
 import Util from 'client/util/index.mjs'
 import styled from '@emotion/styled'
 import {client} from '../../middleware/graphql'
 import {
     GIT_COMMIT_MUTATION, GIT_PUSH_MUTATION, GIT_PULL_MUTATION, GIT_DISCARD_MUTATION, GIT_RESTORE_MUTATION, MAX_DELETE_NAMES,
     GIT_LOG_QUERY, GIT_DIFF_TEXT_QUERY, GIT_IGNORE_MUTATION,
-    tr, notify, showError, errorMessage, gitCode, splitPath
+    tr, notify, showError, errorMessage, gitCode, splitPath, isGitAuthError
 } from './util'
 import {StyledRows, StyledEmpty, StyledDeleteList, gitMarkStyles} from './styles'
 import {_t} from 'util/i18n.mjs'
@@ -228,6 +230,8 @@ const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, o
     const [fileMenu, setFileMenu] = useState(null)
     // changes after a commit / pull / branch switch: the history loads again
     const [revision, setRevision] = useState(0)
+    // token dialog: {reason, retry: 'push' | 'pull' | null}
+    const [credential, setCredential] = useState(null)
     useEffect(() => {
         if (revision && onCommitted) onCommitted()
     }, [revision])
@@ -298,6 +302,10 @@ const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, o
             setRevision(r => r + 1)
             notify(tr(result.pushed ? 'git.committedPushed' : 'git.committed', {hash: result.commit ? result.commit.shortHash : ''}))
             if (result.pushError) {
+                // the commit is done: after storing a token only the push is repeated
+                if (isGitAuthError(result.pushError)) {
+                    setCredential({reason: tr('git.credentialNeeded'), retry: 'push'})
+                }
                 showError(tr('git.pushError', {message: result.pushError}))
             }
         }).catch(e => showError(tr('git.commitError', {message: errorMessage(e)})))
@@ -407,7 +415,13 @@ const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, o
                 setRevision(r => r + 1)
                 if (onFilesChanged) onFilesChanged()
             }
-        }).catch(e => showError(tr(pull ? 'git.pullError' : 'git.pushError', {message: errorMessage(e)})))
+        }).catch(e => {
+            const message = errorMessage(e)
+            if (isGitAuthError(message)) {
+                setCredential({reason: tr('git.credentialNeeded'), retry: pull ? 'pull' : 'push'})
+            }
+            showError(tr(pull ? 'git.pullError' : 'git.pushError', {message}))
+        })
     }
 
     if (!status) {
@@ -432,6 +446,10 @@ const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, o
                 <span><IconButton size="small" aria-label={tr('git.fetch')} disabled={!!busy}
                                   onClick={() => onRefresh(true)}><SyncIcon fontSize="small"/></IconButton></span>
             </Tooltip>
+            {status.vcs === 'git' && <Tooltip title={tr('git.credential')}>
+                <span><IconButton size="small" aria-label={tr('git.credential')} disabled={!!busy}
+                                  onClick={() => setCredential({reason: null, retry: null})}><KeyIcon fontSize="small"/></IconButton></span>
+            </Tooltip>}
             {status.upstream && <Tooltip title={tr('git.pull')}>
                 <span><IconButton size="small" aria-label={tr('git.pull')} disabled={!!busy}
                                   color={status.behind > 0 ? 'primary' : 'default'}
@@ -443,7 +461,13 @@ const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, o
             </Tooltip>}
         </StyledBranch>
 
-        {status.fetchError && <StyledWarning>{tr('git.fetchError', {message: status.fetchError})}</StyledWarning>}
+        {status.fetchError && <StyledWarning>
+            {tr('git.fetchError', {message: status.fetchError})}
+            {status.vcs === 'git' && isGitAuthError(status.fetchError) && <> <a href="#" onClick={(e) => {
+                e.preventDefault()
+                setCredential({reason: null, retry: null})
+            }}>{tr('git.credentialAdd')}</a></>}
+        </StyledWarning>}
 
         {files.length > 0 && <StyledFilesHeader>
             <Checkbox size="small" checked={allSelected} indeterminate={selected.length > 0 && !allSelected}
@@ -566,6 +590,13 @@ const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, o
             {discard.some(f => f.index === '?' || f.index === 'A' || f.index === 'R') &&
                 <p style={{marginBottom: 0}}><strong>{tr('git.discardNewFiles')}</strong></p>}
         </SimpleDialog>}
+
+        {credential && <GitCredentialDialog space={space} reason={credential.reason}
+                                            onClose={() => setCredential(null)}
+                                            onSaved={() => {
+                                                if (credential.retry) remote(credential.retry === 'pull')
+                                                else onRefresh(true)
+                                            }}/>}
     </>
 }
 

@@ -28,6 +28,10 @@ export const GIT_DISCARD_MUTATION = 'mutation gitDiscard($space:String!,$paths:[
 export const GIT_RESTORE_MUTATION = 'mutation gitRestoreBackup($space:String!,$files:[GitBackupFileInput]!){gitRestoreBackup(space:$space,files:$files){restored failed}}'
 export const GIT_PUSH_MUTATION = 'mutation gitPush($space:String!){gitPush(space:$space){status output}}'
 export const GIT_PULL_MUTATION = 'mutation gitPull($space:String!){gitPull(space:$space){status output}}'
+export const GIT_CREDENTIAL_QUERY = 'query gitCredential($space:String!){gitCredential(space:$space){remote host supported tokenSet username masked}}'
+export const GIT_SET_CREDENTIAL_MUTATION = 'mutation gitSetCredential($space:String!,$username:String,$token:String){gitSetCredential(space:$space,username:$username,token:$token){remote host supported tokenSet username masked}}'
+// git failed because the remote wants credentials (missing or wrong token) -> the panel offers the token dialog
+export const isGitAuthError = (message) => /could not read (Username|Password)|terminal prompts disabled|Authentication failed|Invalid username or (password|token)|HTTP Basic: Access denied|returned error: 40[13]/i.test(message || '')
 export const LIST_QUERY = 'query listFiles($space:String!,$dir:String){listFiles(space:$space,dir:$dir){dir truncated entries{name type size mtime mode target targetType}}}'
 export const READ_QUERY = 'query readFile($space:String!,$path:String!,$backup:Boolean){readFile(space:$space,path:$path,backup:$backup){path content size mtime mode owner writable binary tooLarge hasBackup}}'
 export const SEARCH_QUERY = 'query searchFiles($space:String!,$dir:String,$text:String!){searchFiles(space:$space,dir:$dir,text:$text){truncated timedOut hits{path line text count}}}'

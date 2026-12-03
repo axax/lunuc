@@ -59,10 +59,14 @@ const readStatus = async (root) => {
     return result
 }
 
-const status = async (root, {fetch} = {}) => {
+/*
+ * auth: {config, env, secrets} of a stored token (./credentials.mjs), only for the commands that talk to the
+ * remote (fetch, push, pull)
+ */
+const status = async (root, {fetch, auth} = {}) => {
     let fetchError = null
     if (fetch) {
-        await git(root, ['fetch', '--quiet'], {timeout: FETCH_TIMEOUT}).catch(e => {
+        await git(root, ['fetch', '--quiet'], {timeout: FETCH_TIMEOUT, ...auth}).catch(e => {
             fetchError = e.message
         })
     }
@@ -182,13 +186,13 @@ const checkout = async (root, branch, create) => {
 // pattern of the panel ("/file", "/folder/", "*.ext") -> line of .gitignore (the same syntax)
 const ignore = {file: '.gitignore', line: (pattern) => pattern}
 
-const push = async (root) => {
+const push = async (root, auth) => {
     let hasUpstream = true
     await git(root, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}']).catch(() => {
         hasUpstream = false
     })
     if (hasUpstream) {
-        return git(root, ['push'], {timeout: REMOTE_TIMEOUT})
+        return git(root, ['push'], {timeout: REMOTE_TIMEOUT, ...auth})
     }
     // first push of a new branch
     const remotes = (await git(root, ['remote'])).split('\n').filter(r => r)
@@ -196,11 +200,11 @@ const push = async (root) => {
         throw new Error('No remote configured')
     }
     const remote = remotes.indexOf('origin') >= 0 ? 'origin' : remotes[0]
-    return git(root, ['push', '-u', remote, 'HEAD'], {timeout: REMOTE_TIMEOUT})
+    return git(root, ['push', '-u', remote, 'HEAD'], {timeout: REMOTE_TIMEOUT, ...auth})
 }
 
 // never creates a merge commit; diverged branches have to be solved in a terminal
-const pull = (root) => git(root, ['pull', '--ff-only'], {timeout: REMOTE_TIMEOUT})
+const pull = (root, auth) => git(root, ['pull', '--ff-only'], {timeout: REMOTE_TIMEOUT, ...auth})
 
 /*
  * history with parents for the graph: all branches (local, remote, tags) or one branch, newest first in

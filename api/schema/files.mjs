@@ -226,6 +226,17 @@ export const filesSchemaRaw = `
         output: String
     }
 
+    # access token of the https remote (api/util/vcs/credentials.mjs), the token itself is never returned
+    type GitCredential {
+        remote: String
+        host: String
+        # https remote without credentials in the url
+        supported: Boolean
+        tokenSet: Boolean
+        username: String
+        masked: String
+    }
+
     type Query {
         gitStatus(space: String!, fetch: Boolean): GitStatus
         gitFileBase(space: String!, path: String!, ref: String): GitFileBase
@@ -234,6 +245,7 @@ export const filesSchemaRaw = `
         gitCommitFiles(space: String!, hash: String!): [GitCommitFile]
         gitBranches(space: String!): [GitBranch]
         gitDiffText(space: String!, paths: [String]!): String
+        gitCredential(space: String!): GitCredential
         fileIndex(space: String!): FileIndex
         fileInfo(space: String!, path: String!, dirSize: Boolean): FileInfo
         fileTokenLink(space: String!, path: String!): FileTokenLink
@@ -251,6 +263,7 @@ export const filesSchemaRaw = `
         gitIgnore(space: String!, pattern: String!): GitResult
         gitPush(space: String!): GitResult
         gitPull(space: String!): GitResult
+        gitSetCredential(space: String!, username: String, token: String): GitCredential
         writeFile(space: String!, path: String!, content: String!, expectedMtime: Float, backup: Boolean, force: Boolean): FileWriteResult
         fileOperation(space: String!, path: String!, operation: String!, newName: String, target: String): FileOperationResult
         deleteFiles(space: String!, paths: [String]!): FileOperationResult

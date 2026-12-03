@@ -8,6 +8,7 @@
 import path from 'path'
 import {promises as fs} from 'fs'
 import {getVcs} from '../util/vcs/index.mjs'
+import {gitAuth, credentialInfo, setCredential} from '../util/vcs/credentials.mjs'
 import {checkFileAccess, getSpaces, resolvePath, isBinary, MAX_EDIT_SIZE} from './files.mjs'
 
 const MAX_MESSAGE_LENGTH = 10000
@@ -26,6 +27,17 @@ const repository = async (space) => {
         throw new Error('Not a repository')
     }
     return {root: found.root, vcs: getVcs(found.vcs)}
+}
+
+// stored access token of the remote (git only), passed to fetch / push / pull
+const remoteAuth = (db, context, root, vcs) => vcs.type === 'git' ? gitAuth(db, context, root) : undefined
+
+const gitRepository = async (space) => {
+    const result = await repository(space)
+    if (result.vcs.type !== 'git') {
+        throw new Error('Only for git repositories')
+    }
+    return result
 }
 
 // path relative to the repository, with "/" -> error if it leaves the space
@@ -89,7 +101,14 @@ export const gitResolver = (db) => ({
         gitStatus: async ({space, fetch}, {context}) => {
             await checkFileAccess(db, context)
             const {root, vcs} = await repository(space)
-            return {...await vcs.status(root, {fetch: !!fetch}), vcs: vcs.type}
+            const auth = fetch ? await remoteAuth(db, context, root, vcs) : undefined
+            return {...await vcs.status(root, {fetch: !!fetch, auth}), vcs: vcs.type}
+        },
+        // access token of the https remote: only whether one is stored (and a mask), never the token
+        gitCredential: async ({space}, {context}) => {
+            await checkFileAccess(db, context)
+            const {root} = await gitRepository(space)
+            return credentialInfo(db, context, root)
         },
         // content of the file in HEAD or a commit (base of the diff in the editor / history)
         gitFileBase: async ({space, path: rel, ref}, {context}) => {
@@ -166,7 +185,7 @@ export const gitResolver = (db) => ({
             if (doPush) {
                 // the commit is done even if the push fails -> error as part of the result
                 try {
-                    await vcs.push(root)
+                    await vcs.push(root, await remoteAuth(db, context, root, vcs))
                     result.pushed = true
                 } catch (e) {
                     result.pushError = e.message
@@ -290,12 +309,18 @@ export const gitResolver = (db) => ({
         gitPush: async ({space}, {context}) => {
             await checkFileAccess(db, context)
             const {root, vcs} = await repository(space)
-            return {status: 'ok', output: await vcs.push(root)}
+            return {status: 'ok', output: await vcs.push(root, await remoteAuth(db, context, root, vcs))}
         },
         gitPull: async ({space}, {context}) => {
             await checkFileAccess(db, context)
             const {root, vcs} = await repository(space)
-            return {status: 'ok', output: await vcs.pull(root)}
+            return {status: 'ok', output: await vcs.pull(root, await remoteAuth(db, context, root, vcs))}
+        },
+        // stores the token for the host of the remote (empty token: removes it)
+        gitSetCredential: async ({space, username, token}, {context}) => {
+            await checkFileAccess(db, context)
+            const {root} = await gitRepository(space)
+            return setCredential(db, context, root, {username, token})
         }
     }
 })
