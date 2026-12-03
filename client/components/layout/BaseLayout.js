@@ -46,7 +46,7 @@ import GenericSettings from '../GenericSettings'
 import Drawer from '@mui/material/Drawer'
 import {replacePlaceholders} from '../../../util/placeholders.mjs'
 
-const CodeEditor = (props) => <Async {...props} load={() =>import(/* webpackChunkName: "codeeditor" */ '../CodeEditor')}/>
+const MenuEditor = (props) => <Async {...props} load={() =>import(/* webpackChunkName: "menueditor" */ './MenuEditor')}/>
 
 
 registerTrs(translations, 'AdminTranslations')
@@ -465,9 +465,7 @@ const BaseLayout = props => {
                 }]}
         >
 
-            <CodeEditor lineNumbers type="json" forceJson={true} asyncRef={menuEditorRef}>
-                {settings}
-            </CodeEditor>
+            {openMenuEditor && <MenuEditor settings={settings} asyncRef={menuEditorRef}/>}
         </SimpleDialog>}
     </UIProvider>
 

@@ -54,6 +54,9 @@ const createLazyIcon = (key) => {
     return LazyIcon
 }
 
+// all available icon keys (e.g. for an icon picker)
+export const getIconKeys = () => Array.from(ICON_KEYS)
+
 export const getIconByKey = (key, defaultIcon) => {
     if (key && key.constructor !== String) {
         return defaultIcon || key
