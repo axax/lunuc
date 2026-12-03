@@ -1205,7 +1205,7 @@ export const parseAndSendFile = async (req, res, {filename, headers, statusCode,
             // malformed percent-encoding (scanners, e.g. "?%ADd+allow_url_include..."):
             // the cmsPage resolver would throw "URI malformed" -> no cmsPage -> 404 page.
             // same response as before, but without the api roundtrip and the error log
-            finalContent = finalContent.replace(PRELOAD_DATA_PLACEHOLDER, () => '_app_.show404=true')
+            finalContent = finalContent.replace(PRELOAD_DATA_PLACEHOLDER, () => '_app_.show404=true;_app_.show404Path=location.pathname')
             compressContentAndSend(req, res, finalContent, 404, data, headers)
         } else {
 
@@ -1359,7 +1359,8 @@ window.addEventListener('appReady', function (event) {
                         }
                     } else {
                         statusCode = 404
-                        additionalContent = ['_app_.show404=true']
+                        // show404Path: only this url shows the error page, a click on a link renders the next page normally
+                        additionalContent = ['_app_.show404=true;_app_.show404Path=location.pathname']
                     }
                     // the template with the data instead of the placeholder (first occurrence, like replace)
                     const pos = finalContent.indexOf(PRELOAD_DATA_PLACEHOLDER)
