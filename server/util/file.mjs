@@ -15,6 +15,7 @@ import Cache from '../../util/cache.mjs'
 import path from 'path'
 import {getDynamicConfig} from '../../util/config.mjs'
 import {getCmsPageQuery, removePrettyUrlPart} from '../../extensions/cms/util/cmsView.mjs'
+import {applyPageAppToHtml, findPageApp, PAGE_APPS_PATH} from '../../extensions/cms/util/pageApp.mjs'
 import {
     SESSION_HEADER,
     AUTH_HEADER,
@@ -61,11 +62,11 @@ const config = getDynamicConfig()
 // instead of fetch: fetch (undici) costs ~1.5ms more per request on loopback.
 const apiPreloadAgent = new http.Agent({keepAlive: true, maxSockets: 256, keepAliveMsecs: 10000})
 
-// POST to the api graphql endpoint, resolves {statusCode, headers, body} (body: Buffer, decoded only where needed).
+// Request to the api, resolves {statusCode, headers, body} (body: Buffer, decoded only where needed).
 // Header values that are undefined/null are left out (fetch sent them as 'undefined')
-const postToApi = ({body, headers, signal}) => new Promise((resolve, reject) => {
-    const payload = JSON.stringify(body)
-    const cleanHeaders = {'Content-Length': Buffer.byteLength(payload)}
+const requestApi = ({path, method, body, headers, signal}) => new Promise((resolve, reject) => {
+    const payload = body !== undefined ? JSON.stringify(body) : ''
+    const cleanHeaders = payload ? {'Content-Length': Buffer.byteLength(payload)} : {}
     for (const key in headers) {
         if (headers[key] !== undefined && headers[key] !== null) {
             cleanHeaders[key] = headers[key]
@@ -74,8 +75,8 @@ const postToApi = ({body, headers, signal}) => new Promise((resolve, reject) => 
     const apiReq = http.request({
         hostname: API_CONNECT_HOST,
         port: API_PORT,
-        path: '/graphql',
-        method: 'POST',
+        path,
+        method,
         agent: apiPreloadAgent,
         headers: cleanHeaders,
         signal
@@ -89,6 +90,58 @@ const postToApi = ({body, headers, signal}) => new Promise((resolve, reject) => 
     apiReq.on('error', reject)
     apiReq.end(payload)
 })
+
+// POST to the api graphql endpoint
+const postToApi = (options) => requestApi({...options, path: '/graphql', method: 'POST'})
+
+// Logged in users get the preloaded data too (the request to the api has their cookies and is never
+// put into the html cache), but not in the editor: it loads the page in edit mode with other data.
+// cmsEditor comes from the token (extensions/cms/server.mjs, hook tokenPayload); older tokens without it
+// and invalid tokens are treated as editor -> no preload as before. With ?preview the editor is not shown
+// token: decoded auth token of the request (null if not logged in)
+const noPagePreload = (token, parsedUrl) => token &&
+    (!token.id || (token.cmsEditor !== false && !(parsedUrl.query && parsedUrl.query.preview)))
+
+// Pages with app settings ({slug: pwa}, extensions/cms/util/pageApp.mjs). One request to the api for
+// all pages, renewed in the background after PAGE_APPS_TTL_MS -> only the very first page waits for it.
+// fresh (editors): waits for a new list if the current one is older than PAGE_APPS_FRESH_MS, so a page
+// reloaded after saving the app settings has them right away
+const PAGE_APPS_TTL_MS = 10000
+const PAGE_APPS_FRESH_MS = 500
+const PAGE_APPS_TIMEOUT_MS = 1000
+const pageApps = {map: null, expires: 0, loadedAt: 0, loading: null}
+const getPageApps = async (fresh) => {
+    const now = Date.now()
+    const renew = pageApps.expires < now || (fresh && pageApps.loadedAt + PAGE_APPS_FRESH_MS < now)
+    if (renew) {
+        if (!pageApps.loading) {
+            // the html never waits long for it: without an answer the page is sent without app tags
+            pageApps.loading = requestApi({path: PAGE_APPS_PATH, method: 'GET', signal: AbortSignal.timeout(PAGE_APPS_TIMEOUT_MS)})
+                .then(response => {
+                    if (response.statusCode === 200) {
+                        pageApps.map = JSON.parse(response.body.toString('utf8'))
+                    } else {
+                        throw new Error('status ' + response.statusCode)
+                    }
+                })
+                .catch(error => {
+                    console.warn('page apps not loaded', error.message)
+                })
+                .finally(() => {
+                    if (!pageApps.map) {
+                        pageApps.map = {}
+                    }
+                    pageApps.loadedAt = Date.now()
+                    pageApps.expires = pageApps.loadedAt + PAGE_APPS_TTL_MS
+                    pageApps.loading = null
+                })
+        }
+        if (!pageApps.map || fresh) {
+            await pageApps.loading
+        }
+    }
+    return pageApps.map
+}
 
 // Same escaping as jsonForScript, but on the bytes of a json text that is embedded unchanged (api
 // response): no decode + replace + encode of the long text. '<' only occurs inside json strings, where
@@ -1129,10 +1182,20 @@ export const parseAndSendFile = async (req, res, {filename, headers, statusCode,
 
         slug = removePrettyUrlPart(slug)
 
+        const auth = cookies.auth || req.headers[AUTH_HEADER],
+            token = auth ? decodeToken(auth, {silent: true}) : null
+
+        // page as own app: manifest, icon and app title in the html (Safari reads them only from there).
+        // Also when nothing is preloaded (editor). Editors (also old tokens without cmsEditor) get the current list
+        const pageApp = findPageApp(await getPageApps(!!(token && token.cmsEditor !== false)), slug, hostrule && hostrule.slugContext)
+        if (pageApp) {
+            finalContent = applyPageAppToHtml(finalContent, pageApp.slug, pageApp.pwa)
+        }
+
         const preloadQuery = parsedUrl.search ? parsedUrl.search.substring(1) : ''
 
-        if (cookies.auth || req.headers[AUTH_HEADER] || slug.startsWith(config.ADMIN_BASE_URL.slice(1))) {
-            // we don't preload data if auth data exists
+        if (noPagePreload(token, parsedUrl) || slug.startsWith(config.ADMIN_BASE_URL.slice(1))) {
+            // no preload in the editor (see noPagePreload)
             finalContent = finalContent.replace(PRELOAD_DATA_PLACEHOLDER, '/*preload disabled*/')
             compressContentAndSend(req, res, finalContent, statusCode, data, headers)
         } else if (!isDecodableUri(preloadQuery)) {

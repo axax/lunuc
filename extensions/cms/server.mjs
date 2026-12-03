@@ -15,6 +15,7 @@ import {getCmsPage} from './util/cmsPage.mjs'
 import {resolveData} from './util/dataResolver.mjs'
 import {registerTypeFiles} from '../../api/util/typeFiles.mjs'
 import {cmsPageTypeFilesHandler} from './util/cmsPageFilesServer.mjs'
+import {PAGE_APP_MANIFEST_PATH, PAGE_APPS_PATH, PAGE_APP_KEY_PREFIX, pageAppKey, getPageApp, createPageAppManifest} from './util/pageApp.mjs'
 
 // pages are part of the export / import of all data (/admin/system)
 registerTypeFiles('CmsPage', cmsPageTypeFilesHandler)
@@ -27,6 +28,64 @@ Hook.on('SystemAfterCollectionImport', ({collection}) => {
     if (collection === 'CmsPage') {
         Cache.clearStartWith('cmsPage-')
     }
+})
+
+// manifest of a page with app settings ("Als App installieren" in the editor), see util/pageApp.mjs.
+// Only the app values (name, icon, color) are returned
+Hook.on('appready', ({app, db}) => {
+    if (!app) {
+        return
+    }
+    app.get(PAGE_APP_MANIFEST_PATH, async (req, res) => {
+        const slug = typeof req.query.slug === 'string' ? req.query.slug : ''
+        if (slug.length > 500) {
+            res.status(400).end()
+            return
+        }
+        try {
+            const entry = await db.collection('KeyValueGlobal').findOne({key: pageAppKey(slug)}, {projection: {value: 1}})
+            const pwa = entry && getPageApp(entry.value)
+            if (!pwa) {
+                res.status(404).end()
+                return
+            }
+            res.set({
+                'Content-Type': 'application/manifest+json; charset=utf-8',
+                'Cache-Control': 'no-cache'
+            })
+            res.send(JSON.stringify(createPageAppManifest(pwa, slug)))
+        } catch (error) {
+            console.error('page app manifest', error)
+            res.status(500).end()
+        }
+    })
+    // {slug: pwa} of all pages with app settings, for the html of the web server. Few entries
+    app.get(PAGE_APPS_PATH, async (req, res) => {
+        try {
+            const entries = await db.collection('KeyValueGlobal').find(
+                {key: {$regex: '^' + PAGE_APP_KEY_PREFIX}},
+                {projection: {key: 1, value: 1}}).toArray()
+            const pageApps = {}
+            for (const entry of entries) {
+                const pwa = getPageApp(entry.value)
+                if (pwa) {
+                    pageApps[entry.key.substring(PAGE_APP_KEY_PREFIX.length)] = pwa
+                }
+            }
+            res.set({'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache'})
+            res.send(JSON.stringify(pageApps))
+        } catch (error) {
+            console.error('page apps', error)
+            res.status(500).end()
+        }
+    })
+})
+
+// the web server preloads the page data also for logged in users, but not in the editor (other data,
+// edit mode) -> it must know from the token whether the user sees the editor (server/util/file.mjs)
+Hook.on('tokenPayload', ({payload, user}) => {
+    const capabilities = user.role && user.role.capabilities
+    payload.cmsEditor = !!(capabilities && capabilities.indexOf(CAPABILITY_VIEW_CMS_EDITOR) >= 0)
 })
 
 Hook.on('resolver', ({db, resolvers}) => {

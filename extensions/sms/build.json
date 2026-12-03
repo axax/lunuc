@@ -2,6 +2,7 @@
   "types": [
     {
       "name": "SmsLog",
+      "browser": false,
       "backupEssential": false,
       "subscription": false,
       "access": {

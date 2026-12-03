@@ -2,6 +2,7 @@
   "types": [
     {
       "name": "WebAuthnCredential",
+      "browser": false,
       "subscription": false,
       "access": {
         "create": "manage_other_users",

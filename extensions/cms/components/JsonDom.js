@@ -19,7 +19,6 @@ import {parseStyles} from 'client/util/style'
 import ElementWatch from './ElementWatch'
 import {CAPABILITY_MANAGE_CMS_PAGES} from '../constants/index.mjs'
 import {getKeyValuesFromLS} from '../../../client/util/keyvalue'
-import {createManifest} from '../util/manifest.mjs'
 import {redirectTo404} from '../util/redirect404.mjs'
 import SmartVideo from './SmartVideo'
 import {AppContext} from '../../../client/components/AppContext'
@@ -678,7 +677,6 @@ class JsonDom extends React.Component {
     triggerMountEvent(firstMount) {
         if (!this._ismounted && !this.props.loading) {
             this._ismounted = true
-            this.addDynamicManifest()
             setTimeout(() => {
                 this.node = ReactDOM.findDOMNode(this)
                 this.runJsEvent('mount')
@@ -707,21 +705,6 @@ class JsonDom extends React.Component {
             this._ismounted = false
             this.runJsEvent('unmount')
         }
-    }
-
-    addDynamicManifest(){
-        if (_app_.ssr || this.props.dynamic || this.props.editMode || document.querySelector('link[rel=manifest]')) {
-            return
-        }
-        const manifest = createManifest()
-        this.runJsEvent('manifest', false, {manifest})
-
-        DomUtil.createAndAddTag('link', 'head', {
-            rel: 'manifest',
-            jsonDomId: this.instanceId,
-            // encodeURIComponent statt btoa: btoa wirft bei Zeichen ausserhalb Latin1 (Emoji, €, –, ...)
-            href: `data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(manifest))}`
-        })
     }
 
     checkMetaTags(props) {

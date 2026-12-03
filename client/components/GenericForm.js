@@ -47,6 +47,8 @@ import { useTheme } from '@mui/material/styles'
 import ContentCopyIcon from '@mui/icons-material/ContentCopy'
 import AddIcon from '@mui/icons-material/Add'
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft'
+import LockIcon from '@mui/icons-material/Lock'
+import LockOpenIcon from '@mui/icons-material/LockOpen'
 import IconButton from '@mui/material/IconButton'
 import {showTooltip, hideTooltip} from '../util/tooltip'
 import {translateText} from '../util/translate.mjs'
@@ -811,6 +813,74 @@ class GenericForm extends React.Component {
         }
     }
 
+    // ratio lock of two size fields (field.keepRatio: {dimension, otherKey, lockKey, srcKey}): changing one
+    // calculates the other one. The ratio is taken once when typing in a field starts (values before the change,
+    // without both values the original image) and kept while typing, otherwise rounding of intermediate values
+    // (e.g. "1" on the way to "1200") would destroy it
+    applyKeepRatio = (newState, name, {dimension, otherKey, lockKey, srcKey}, value, before) => {
+        const f = newState.fields
+        const lock = f[lockKey]
+        if (lock === false || lock === 'false') {
+            return
+        }
+        const cache = this.keepRatioCache
+        // the cache is only valid as long as both fields still hold the values of the last calculation
+        // (not after an edit elsewhere or for another element in the same form)
+        if (!cache || cache.driver !== name || cache.value !== before.value || cache.otherValue !== before.otherValue) {
+            const cur = parseFloat(before.value), other = parseFloat(before.otherValue)
+            let factor
+            if (cur > 0 && other > 0) {
+                factor = other / cur
+            } else {
+                const info = this.getImageInfo(f[srcKey])
+                if (info && info.width > 0 && info.height > 0) {
+                    factor = dimension === 'width' ? info.height / info.width : info.width / info.height
+                }
+            }
+            this.keepRatioCache = factor ? {driver: name, factor} : null
+        }
+        if (!this.keepRatioCache) {
+            return
+        }
+        const n = parseFloat(value)
+        if (!(n > 0)) {
+            // field emptied while typing: keep the ratio, the other field stays unchanged
+            this.keepRatioCache.value = f[name]
+            this.keepRatioCache.otherValue = f[otherKey]
+            return
+        }
+        const otherValue = String(Math.max(1, Math.round(n * this.keepRatioCache.factor)))
+        this.keepRatioCache.value = f[name]
+        this.keepRatioCache.otherValue = otherValue
+        f[otherKey] = otherValue
+        newState.fieldsDirty[otherKey] = otherValue
+        if (newState.fieldsTmp) {
+            // the raw input of the other field would otherwise be shown instead of the calculated value
+            delete newState.fieldsTmp[otherKey]
+        }
+        if (this.props.onChange) {
+            this.props.onChange({name: otherKey, value: otherValue, target: {name: otherKey, value: otherValue}})
+        }
+    }
+
+    // size of the original image (info.width/height) of an image picker value
+    getImageInfo = (raw) => {
+        if (!raw) return null
+        if (typeof raw === 'string') {
+            try {
+                raw = JSON.parse(raw)
+            } catch (e) {
+                return null
+            }
+        }
+        if (!Array.isArray(raw) && typeof raw === 'object' && !raw._id && !raw.src) {
+            // localized value {de: [...], en: [...]}
+            raw = raw[_app_.lang] || raw[Object.keys(raw).find(k => k !== '_localized' && raw[k])]
+        }
+        const img = Array.isArray(raw) ? raw[0] : raw
+        return img && img.info ? img.info : null
+    }
+
     handleInputChange = async (e) => {
         const {fields, trigger} = this.props
         const target = e.target, name = target.name
@@ -819,6 +889,13 @@ class GenericForm extends React.Component {
         if (fields[name]) {
             value = checkFieldType(originalValue, fields[name])
         }
+
+        // values before the change: newStateForField changes state.fields in place
+        const keepRatio = (fields[name] || {}).keepRatio
+        const ratioBefore = keepRatio ? {
+            value: this.state.fields[name],
+            otherValue: this.state.fields[keepRatio.otherKey]
+        } : null
 
         const newState = this.newStateForField(this.state, {
             name,
@@ -830,6 +907,13 @@ class GenericForm extends React.Component {
         const imageDefaults = (fields[name.split('.')[0]] || {}).imageDefaults
         if (imageDefaults) {
             this.applyImageDefaults(newState, imageDefaults, value)
+        }
+
+        if (keepRatio) {
+            this.applyKeepRatio(newState, name, keepRatio, value, ratioBefore)
+        } else {
+            // another field changed (lock switch, image, ...): the ratio is taken anew on the next size change
+            this.keepRatioCache = null
         }
 
         let updateState = false
@@ -1639,6 +1723,8 @@ class GenericForm extends React.Component {
             // width of the element palette (dragged by its right edge)
             state.cmsElementsWidth,
             props.autoFocus, props.onKeyDown, props.onButtonClick, props.values, props.id,
+            // lock button of a size field (keepRatio)
+            field.keepRatio ? state.fields[field.keepRatio.lockKey] : undefined,
             ...(cacheExtra || []),
             ...(dynamic ? [state.fields, state.fieldsRevision, state.valuesOri, state.fieldsTmp] : [])]
 
@@ -2304,6 +2390,26 @@ class GenericForm extends React.Component {
                     onClick={() => {
                         this.handleInputChange({target: {name: fieldKey, value: String(preset.value) === String(value) ? '' : preset.value}})
                     }}>{preset.short || preset.name}</StyledPreset>)}</StyledPresets> : null
+            // field.keepRatio: lock button, while closed the other size field is calculated (applyKeepRatio)
+            let ratioLock = null
+            if (field.keepRatio && !(field.readOnly || field.uiReadOnly)) {
+                const lockKey = field.keepRatio.lockKey,
+                    lockValue = this.state.fields[lockKey],
+                    locked = lockValue !== false && lockValue !== 'false'
+                ratioLock = <IconButton size="small"
+                                        edge="end"
+                                        tabIndex={-1}
+                                        color={locked ? 'primary' : 'default'}
+                                        aria-pressed={locked}
+                                        aria-label={_t(locked ? 'elements.image.keepRatio' : 'elements.image.freeRatio')}
+                                        title={_t(locked ? 'elements.image.keepRatio' : 'elements.image.freeRatio')}
+                                        onMouseDown={e => e.preventDefault()}
+                                        onClick={() => {
+                                            this.handleInputChange({target: {name: lockKey, value: !locked}})
+                                        }}>
+                    {locked ? <LockIcon fontSize="small"/> : <LockOpenIcon fontSize="small"/>}
+                </IconButton>
+            }
             currentFormFields.push(<TextField autoFocus={autoFocus && fieldIndex === 0}
                                               error={!!this.state.fieldErrors[fieldKey]}
                                               key={fieldKey}
@@ -2332,9 +2438,10 @@ class GenericForm extends React.Component {
                                                       'data-datetime-field': isDateOrTime
                                                   },
                                                   input:{
-                                                      endAdornment: (presets || languageCode === _app_.lang) &&
+                                                      endAdornment: (presets || ratioLock || languageCode === _app_.lang) &&
                                                           <InputAdornment position="end">
                                                               {presets}
+                                                              {ratioLock}
                                                               {languageCode === _app_.lang && translateButton}
                                                           </InputAdornment>
                                                   }

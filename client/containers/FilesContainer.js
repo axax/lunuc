@@ -1028,6 +1028,7 @@ const FilesContainer = (props) => {
             </Tooltip>
         </StyledSpaces>
         <StyledLayout ref={layoutRef} data-has-file={file ? 'true' : 'false'} data-fill={props.fill ? 'true' : undefined}
+                      data-page={embedded ? undefined : 'true'}
                       style={{'--files-list-width': listWidth + 'px'}}>
             <StyledPanel data-panel="list" tabIndex={-1} style={{outline: 'none'}}
                          onKeyDown={(e) => {
@@ -1256,13 +1257,7 @@ const FilesContainer = (props) => {
         </SimpleDialog>}
     </>
 
-    if (embedded) {
-        return content
-    }
-    return <>
-        <Typography variant="h3" gutterBottom>Files</Typography>
-        {content}
-    </>
+    return content
 }
 
 FilesContainer.propTypes = {

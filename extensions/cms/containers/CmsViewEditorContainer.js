@@ -34,7 +34,7 @@ import {
     ReplayIcon
 } from 'ui/admin'
 import {
-    LogoutIcon, PreviewIcon
+    LogoutIcon
 } from 'gensrc/ui/admin/icons'
 import Drawer from '@mui/material/Drawer'
 import DisplaySettingsIcon from '@mui/icons-material/DisplaySettings'
@@ -74,6 +74,9 @@ import JsonDomHelper from '../components/JsonDomHelper'
 import CmsRelatedPages from '../components/CmsRelatedPages'
 import CmsPageOptions from '../components/CmsPageOptions'
 import CmsPageSeo from '../components/CmsPageSeo'
+import CmsPageAppDialog from '../components/CmsPageAppDialog'
+import {pageAppKey} from '../util/pageApp.mjs'
+import InstallDesktopIcon from '@mui/icons-material/InstallDesktop'
 import CmsTranslationsDialog from '../components/CmsTranslationsDialog'
 import CmsStructureTree from '../components/CmsStructureTree'
 import styled from '@emotion/styled'
@@ -1118,6 +1121,7 @@ class CmsViewEditorContainer extends React.Component {
             state.description !== this.state.description ||
             state.compress !== this.state.compress ||
             state.simpleDialog !== this.state.simpleDialog ||
+            state.pageAppDialog !== this.state.pageAppDialog ||
             state.addNewSite !== this.state.addNewSite ||
             state.serverScript !== this.state.serverScript ||
             state.styleChangeCount !== this.state.styleChangeCount ||
@@ -1236,6 +1240,11 @@ class CmsViewEditorContainer extends React.Component {
                                                                     onDataResolverChange={(str, instantSave) => this.handleDataResolverChange(str, instantSave)}
                                                                     onTabChange={tab => this.setState({translationsDialog: tab})}
                                                                     onClose={() => this.setState({translationsDialog: null})}/>,
+            this.state.pageAppDialog && cmsPage && <CmsPageAppDialog key="pageAppDialog"
+                                                                     pwa={this.state.PageExtensions.pwa}
+                                                                     defaultName={this.state.name && this.state.name[_app_.lang]}
+                                                                     onSave={this.savePageApp}
+                                                                     onClose={() => this.setState({pageAppDialog: false})}/>,
             simpleDialog && <SimpleDialog open={true}
                                           fullWidth={true}
                                           maxWidth={simpleDialog.maxWidth || 'md'}
@@ -1323,7 +1332,8 @@ class CmsViewEditorContainer extends React.Component {
                                     values={this.state}
                                     extension={{
                                         definition: PageExtensionsDefinition.seo,
-                                        values: PageExtensions.seo}}
+                                        values: PageExtensions.seo,
+                                        all: PageExtensions}}
                                     onChange={this.handleFlagChange}/>
                     </Expandable>}
 
@@ -1727,17 +1737,10 @@ class CmsViewEditorContainer extends React.Component {
             moreMenu.push(
                 {
                     divider: true,
-                    name: _t('CmsViewEditorContainer.preview'),
-                    icon: <PreviewIcon/>,
-                    onClick: () => {
-                        openTab(Util.baseUrl('',{...Util.extractQueryParams(),preview:true}))
-                    }
-                },
-                {
                     name: _t('CmsViewEditorContainer.previewResponsive'),
                     icon: 'devices',
                     onClick: () => {
-                        openTab(`/system/responsive-viewer?url=${encodeURIComponent(Util.baseUrl('',{...Util.extractQueryParams(),preview:true}))}&preview=true`)
+                        openTab(`/system/responsive-viewer?url=${encodeURIComponent(Util.baseUrl('', {...Util.extractQueryParams(), preview: true}))}&preview=true`)
                     }
                 },
                 {
@@ -1755,10 +1758,18 @@ class CmsViewEditorContainer extends React.Component {
                     }
                 },
                 {
+                    hide: !canMangeCmsContent || this.isLocal,
+                    name: _t('CmsViewEditorContainer.installApp'),
+                    icon: <InstallDesktopIcon/>,
+                    onClick: () => {
+                        this.setState({pageAppDialog: true})
+                    }
+                },
+                {
                     name: _t('CmsViewEditorContainer.clearPageCache'),
                     icon: 'refresh',
                     onClick: () => {
-                        fetch(`/lunucapi/system/clear/cache?url=${encodeURIComponent(location.href)}`).then(response => response.json().then(
+                        this.clearPageCache().then(
                             json=>{
                                 this.setState({
                                     simpleDialog: {
@@ -1776,7 +1787,7 @@ class CmsViewEditorContainer extends React.Component {
                                         }
                                     }
                                 })
-                            }))
+                            })
                     }
                 },
                 {
@@ -2572,6 +2583,26 @@ class CmsViewEditorContainer extends React.Component {
 
     handleFlagChange = (key, event, value) => {
         this.setCmsPageValue({key,timeoutUpdate:500}, value)
+    }
+
+    // app settings of the page (CmsPageAppDialog), stored with the other page extensions (seo).
+    // pwa null removes them
+    savePageApp = (pwa) => {
+        const {cmsPage} = this.props
+        const PageExtensions = {...this.state.PageExtensions}
+        if (pwa) {
+            PageExtensions.pwa = pwa
+        } else {
+            delete PageExtensions.pwa
+        }
+        this.setState({PageExtensions})
+        // the server writes the app into the html of the page -> cached html is outdated
+        return setKeyValue({key: pageAppKey(cmsPage.realSlug), value: PageExtensions, clearCache: true, global: true})
+            .then(() => this.clearPageCache())
+    }
+
+    clearPageCache() {
+        return fetch(`/lunucapi/system/clear/cache?url=${encodeURIComponent(location.href)}`).then(response => response.json())
     }
 
     handleDataResolverChange = (str, instantSave, skipChangeCount) => {

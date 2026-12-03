@@ -46,6 +46,9 @@ export const StyledLayout = styled('div')(({theme}) => ({
     minHeight: '32rem',
     // only the spaces above it (blank layout, e.g. in a LunucOS window)
     '&[data-fill="true"]': {height: 'calc(100vh - 4.5rem)', minHeight: '20rem'},
+    // own page (/admin/files): down to the bottom of the window. 9.25rem = app bar, padding of the page,
+    // spaces row and a gap of 0.75rem. The negative margin takes the rest of the page padding (no scrollbar)
+    '&[data-page="true"]': {height: 'calc(100dvh - 9.25rem)', marginBottom: '-0.75rem'},
     '& .MuiChip-root': {margin: 0},
     [theme.breakpoints.down('md')]: {
         gridTemplateColumns: 'minmax(0, 1fr)',
@@ -55,7 +58,9 @@ export const StyledLayout = styled('div')(({theme}) => ({
         '&[data-has-file="true"] > [data-panel="list"]': {display: 'none'},
         '&[data-has-file="false"] > [data-panel="editor"]': {display: 'none'},
         '& [data-terminal], & [data-terminal-resizer]': {display: 'none'},
-        '& > [data-panel]': {height: 'calc(100vh - 13rem)'}
+        '& > [data-panel]': {height: 'calc(100vh - 13rem)'},
+        '&[data-page="true"]': {height: 'auto'},
+        '&[data-page="true"] > [data-panel]': {height: 'calc(100dvh - 9.25rem)'}
     }
 }))
 

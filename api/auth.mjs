@@ -8,6 +8,7 @@ import {USE_COOKIES} from './constants/index.mjs'
 import {ObjectId} from 'mongodb'
 import crypto from 'crypto'
 import HookAsync from '../util/hookAsync.mjs'
+import Hook from '../util/hook.cjs'
 
 /*
  Two-factor authentication: after a correct password, users with "twoFactor" only get a short
@@ -86,6 +87,8 @@ export const auth = {
             // increased on password change - older tokens are no longer accepted (see userSession.mjs)
             tokenVersion: user.tokenVersion || 0,
         ...payload}
+        // extensions add flags the web server needs without a db (e.g. cms: cmsEditor)
+        Hook.call('tokenPayload', {payload: fullPayload, user})
         const token = jwt.sign(fullPayload, SECRET_KEY, {expiresIn: AUTH_EXPIRES_IN})
         return {token: token, user}
 

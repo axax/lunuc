@@ -52,15 +52,26 @@ export const imageOptions = (key, {srcKey} = {}) => {
     return options
 }
 
+// width and height keep the aspect ratio while the lock button in the fields is closed (default): changing one of them
+// calculates the other one (GenericForm.applyKeepRatio). Without values the ratio of the original image is used
+const keepRatioOptions = (key, srcKey, dimension) => ({
+    dimension,
+    otherKey: `${key}options_resize_${dimension === 'width' ? 'height' : 'width'}`,
+    lockKey: `${key}options_resize_keepratio`,
+    srcKey: srcKey || `${key}src`
+})
+
 const imageOptionsAll = (key, {srcKey} = {}) => ({
     [`${key}options_resize_width`]: {
         label: _t('elements.image.resizeWidth'),
         thirdWidth: true,
+        keepRatio: keepRatioOptions(key, srcKey, 'width'),
         tab: IMAGE_OPTIMIZATION_TAB
     },
     [`${key}options_resize_height`]: {
         label: _t('elements.image.resizeHeight'),
         thirdWidth: true,
+        keepRatio: keepRatioOptions(key, srcKey, 'height'),
         tab: IMAGE_OPTIMIZATION_TAB
     },
     [`${key}options_quality`]: {
@@ -90,6 +101,12 @@ const imageOptionsAll = (key, {srcKey} = {}) => ({
         type: 'Boolean',
         label: _t('elements.image.autoResponsive'),
         thirdWidth: true,
+        tab: IMAGE_OPTIMIZATION_TAB
+    },
+    // state of the lock button in the width/height fields (GenericForm), locked unless set to false
+    [`${key}options_resize_keepratio`]: {
+        type: 'Boolean',
+        invisible: true,
         tab: IMAGE_OPTIMIZATION_TAB
     },
     [`${key}options_crop`]: {

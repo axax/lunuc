@@ -73,9 +73,13 @@ export default function CmsPageSeo(props){
                 extension.values = {}
             }
             setPropertyByPath(e.value,e.name,extension.values)
+            if(extension.all){
+                extension.all.seo = extension.values
+            }
             clearTimeout(saveTimeout)
             saveTimeout = setTimeout(()=>{
-                setKeyValue({key: 'PageExtensions-' + cmsPage.realSlug,value:{seo:extension.values},clearCache:true, global:true}).then(()=>{
+                // other page extensions (e.g. pwa) are kept
+                setKeyValue({key: 'PageExtensions-' + cmsPage.realSlug,value:{...extension.all, seo:extension.values},clearCache:true, global:true}).then(()=>{
                 })
             },250)
 

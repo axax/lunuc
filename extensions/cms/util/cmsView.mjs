@@ -29,9 +29,20 @@ export const getCmsPageQuery = (props, state)=>{
     return props.dynamic && !isTrue(props.forceInlineEditor)?CMS_PAGE_QUERY:CMS_PAGE_QUERY_FULL
 }
 
+// opened as installed app (home screen, dock, "Als App installieren"): the page without editor.
+// The display mode does not change while the page is open -> checked once
+let installedApp
+const isInstalledApp = () => {
+    if (installedApp === undefined) {
+        installedApp = !!((window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+            window.navigator.standalone)
+    }
+    return installedApp
+}
+
 export const isPreview = () => {
     const params = new URLSearchParams(window.location.search)
-    return params.get('preview')
+    return params.get('preview') || isInstalledApp()
 }
 
 export const isEditMode = (props) => {
