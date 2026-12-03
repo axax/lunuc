@@ -770,11 +770,18 @@ export const checkAlerts = async (db, {writeLog, now = new Date()} = {}) => {
     return alerts
 }
 
-/** alerts for the dashboard */
-const listAlerts = async (db, {hosts, fromKey}) => {
+/**
+ * alerts for the dashboard
+ * alerts over all hosts (ALL_HOSTS, e.g. 'Alle Websites: ...' or tracking_stopped) are only for admins
+ */
+const listAlerts = async (db, {hosts, fromKey, isAdmin = false}) => {
+    const hostFilter = isAdmin ? [...new Set([...hosts, ALL_HOSTS])] : hosts.filter(h => h !== ALL_HOSTS)
+    if (!hostFilter.length) {
+        return []
+    }
     try {
         return (await db.collection(ALERT_COLLECTION).find(
-            {date: {$gte: fromKey}, host: {$in: [...hosts, ALL_HOSTS]}},
+            {date: {$gte: fromKey}, host: {$in: hostFilter}},
             {projection: {_id: 0, type: 1, host: 1, date: 1, message: 1}}
         ).sort({createdAt: -1}).limit(20).toArray())
     } catch (e) {
@@ -879,6 +886,10 @@ const sumDocs = (docs) => {
 export const buildDashboard = async (db, {host = '', days = 30, isAdmin = false, refresh = false}) => {
     await migrateStateIds(db)
     days = Math.min(Math.max(parseInt(days) || 30, 1), 731)
+    if (!host && !isAdmin) {
+        // the summary over all hosts is only for admins
+        throw new Error('host unknown')
+    }
     const hosts = host ? hostVariants(host) : [ALL_HOSTS]
     const today = dayFromDate(new Date())
     const todayKey = dateKey(today)
@@ -963,7 +974,7 @@ export const buildDashboard = async (db, {host = '', days = 30, isAdmin = false,
 
     const series = daySums(rangeFrom, today)
     const prevSeries = daySums(prevFrom, addDays(rangeFrom, -1))
-    const alerts = await listAlerts(db, {hosts: hosts.flatMap(h => [h]), fromKey: dateKey(rangeFrom)})
+    const alerts = await listAlerts(db, {hosts, fromKey: dateKey(rangeFrom), isAdmin})
 
     const monthly = []
     for (let i = 11; i >= 0; i--) {
