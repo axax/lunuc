@@ -128,6 +128,7 @@ export const buildBaseElements = () => [
                 fullWidth: false
             },
             ...marginOptions('p_'),
+            ...invisibleOptions('p_'),
             'p_style@align': {
                 label: _t('elements.alignment'),
                 enum: [
@@ -269,6 +270,7 @@ export const buildBaseElements = () => [
                 value: ''
             },
             ...marginOptions('p_'),
+            ...invisibleOptions('p_'),
             ...classOptions('p_'),
             ...observeOptions()
         }
@@ -380,6 +382,7 @@ export const buildBaseElements = () => [
                 template: "${_comp.$set.islink?'Link':'div'}"
             },
             ...marginOptions('p_'),
+            ...invisibleOptions('p_'),
             ...classOptions('p_'),
             ...imageOptions('p_'),
             ...lazyImageOptions('$observe_'),
@@ -526,6 +529,7 @@ export const buildBaseElements = () => [
                 template: "${_comp.$set && _comp.$set.columns ? _comp.$set.columns : ''}"
             },
             ...marginOptions('p_'),
+            ...invisibleOptions('p_'),
             ...classOptions('p_'),
             // image optimization for all images of the gallery (options of the SmartImage in the loop)
             ...imageOptions('c_0_$loop_c_p_')
@@ -598,6 +602,7 @@ export const buildBaseElements = () => [
             },
             ...alignmentOptions('p_'),
             ...marginOptions('p_'),
+            ...invisibleOptions('p_'),
             ...classTextOptions('p_'),
             ...classOptions('p_'),
             ...observeOptions(),
@@ -699,6 +704,7 @@ export const buildBaseElements = () => [
                 fullWidth: false
             },
             ...marginOptions('p_'),
+            ...invisibleOptions('p_'),
             ...eventOptions('p_'),
             ...observeOptions(),
             ...condition()
@@ -837,6 +843,7 @@ export const buildBaseElements = () => [
                 template: DOCUMENT_LABEL_TEMPLATE
             },
             ...marginOptions('p_'),
+            ...invisibleOptions('p_'),
             ...classIconListOptions('p_'),
             ...classOptions('p_'),
             'p_className@extension': {
@@ -861,6 +868,7 @@ export const buildBaseElements = () => [
         options: {
             ...dividerOptions(),
             ...marginOptions('p_'),
+            ...invisibleOptions('p_'),
             ...classOptions('p_')
         }
     },
@@ -1143,6 +1151,7 @@ export const buildBaseElements = () => [
             },
             ...alignmentOptions('p_'),
             ...marginOptions('p_'),
+            ...invisibleOptions('p_'),
             ...classTextOptions('p_'),
             ...classOptions('p_'),
             ...observeOptions(),
@@ -1184,6 +1193,7 @@ export const buildBaseElements = () => [
             p_frameBorder: {value: '', label: 'Frameborder', tab: DEFAULT_TAB, thirdWidth: true},
             p_title: {fullWidth: true, value: '', label: _t('elements.iframe.title'), tab: DEFAULT_TAB},
             ...marginOptions('p_'),
+            ...invisibleOptions('p_'),
             ...classOptions('p_'),
             ...observeOptions(),
             ...condition(),
@@ -1319,7 +1329,8 @@ export const buildBaseElements = () => [
                 tab: DEFAULT_TAB
             },
             ...eventOptions('p_'),
-            ...marginOptions('p_')
+            ...marginOptions('p_'),
+            ...invisibleOptions('p_')
         }
     },
     {

@@ -100,6 +100,7 @@
           "uitype": "datetime",
           "readOnly": true,
           "clone": false,
+          "typeFiles": false,
           "newLine": true,
           "separator": true,
           "index": 1
@@ -109,7 +110,8 @@
           "name": "accessCount",
           "type": "Float",
           "readOnly": true,
-          "clone": false
+          "clone": false,
+          "typeFiles": false
         },
         {
           "name": "modifiedAt",

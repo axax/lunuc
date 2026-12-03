@@ -88,6 +88,7 @@ export const buildAdvancedElements = () => [
         options: {
             ...trOptions('$set_'),
             ...marginOptions('p_'),
+            ...invisibleOptions('p_'),
             ...classOptions('p_')
         }
     },
@@ -143,6 +144,7 @@ export const buildAdvancedElements = () => [
         },
         options: {
             ...marginOptions('p_'),
+            ...invisibleOptions('p_'),
             ...classOptions('p_')
         }
     },
@@ -169,6 +171,7 @@ export const buildAdvancedElements = () => [
             },
             ...condition(),
             ...marginOptions('p_'),
+            ...invisibleOptions('p_'),
             ...classOptions('p_')
         }
     },
@@ -411,6 +414,7 @@ export const buildAdvancedElements = () => [
             },
             ...condition(),
             ...marginOptions('p_'),
+            ...invisibleOptions('p_'),
             ...classOptions('p_'),
             t: {
                 tab: DEFAULT_TAB,

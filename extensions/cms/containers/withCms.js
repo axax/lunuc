@@ -228,7 +228,9 @@ export default function (WrappedComponent) {
                                                            cmsPage={{name: {}}}/>
                         } else {
 
-                            if (_app_.redirect404 !== location.pathname) {
+                            // the own error page of the site (hostrule.page404) is missing: no redirect
+                            // to /404 again (it would end in the same page) - show the built-in one
+                            if (_app_.redirect404 !== location.pathname && !(_app_.page404 && (slug === _app_.page404 || (_app_.show404 && _app_.show404Path === location.pathname)))) {
                                 redirectTo404()
                                 return null
                             }

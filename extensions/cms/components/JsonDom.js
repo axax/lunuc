@@ -254,7 +254,9 @@ const SMART_IMAGE_FIGURE_PROPS = {
     _key: '_key',
     'data-allow-drop': 'data-allow-drop',
     'data-element-key': 'data-element-key',
-    'data-tag-name': 'data-tag-name'
+    'data-tag-name': 'data-tag-name',
+    // "Element ausblenden": with a caption the whole figure is hidden, not only the image
+    'data-is-invisible': 'data-is-invisible'
 }
 
 /*

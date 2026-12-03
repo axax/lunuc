@@ -69,6 +69,12 @@ class Routes extends React.Component {
         const user = _app_.user
         const capabilities = (user.role && user.role.capabilities) || []
         if(_app_.redirect404 === location.pathname || (_app_.show404 && (!_app_.show404Path || _app_.show404Path === location.pathname))){
+            // a site can have its own error page (hostrule.page404, rendered by the cms extension)
+            const result = {}
+            Hook.call('Render404', {result, location, history: _app_.history})
+            if (result.component) {
+                return result.component
+            }
             return <ErrorPage />
         }
         const refPath = location.pathname + '/'

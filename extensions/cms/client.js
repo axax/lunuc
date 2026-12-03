@@ -45,6 +45,14 @@ export default () => {
         capabilities.push(CAPABILITY_VIEW_CMS_EDITOR, CAPABILITY_MANAGE_CMS_PAGES, CAPABILITY_MANAGE_CMS_TEMPLATE, CAPABILITY_MANAGE_CMS_CONTENT, CAPABILITY_MANAGE_CMS_ELEMENTS, CAPABILITY_CMS_PAGE_FILES)
     })
 
+    // own error page of the site (hostrule.page404, see server/util/file.mjs and client/components/routing/Routes.js)
+    Hook.on('Render404', ({result, location, history}) => {
+        if (_app_.page404) {
+            result.component = <CmsViewContainer slug={_app_.page404} location={location} history={history}
+                                                 user={_app_.user} editMode={false}/>
+        }
+    })
+
     // add routes
     Hook.on('Routes', ({routes, container}) => {
         routes.push({
