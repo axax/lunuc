@@ -339,6 +339,7 @@ const startListening = async (db, context) => {
                                     inReplyTo: data.inReplyTo,
                                     references: data.references,
                                     plainText: data.text,
+                                    date: data.date,
                                     recipients: [data.to, data.cc].flatMap(x => x?.value || []).map(v => v.address),
                                     // authenticated sends to a local recipient come back via direct transport from this server
                                     ownServer: isOwnServerConnection(session)
