@@ -22,7 +22,9 @@
  *   --editor-custom-outline    outline of custom elements
  *   --editor-query-outline     outline of query elements
  *   --editor-empty-label       text in empty elements (default 'leer', none: '')
- *   --editor-invisible-outline color of the outline of invisible elements
+ *   --editor-invisible-outline color of the outline and the label of invisible elements
+ *   --editor-invisible-label   text of the label on invisible elements (default 'Versteckt'; to hide the label:
+ *                              [data-is-invisible="true"]::before{ display:none })
  */
 /* preview area of the page in the admin, in the document while the admin layout of a page (CmsViewEditorContainer)
    is mounted, with and without inline editor (util/editorStyle.js) */
@@ -77,6 +79,37 @@ export const EDITOR_STYLE = `[data-force-inline-editor=true]{
     outline:2px dashed var(--editor-invisible-outline, rgb(234,179,8));
     outline-offset:-2px;
   }
+}
+/* label "Versteckt" (eye-off icon + element key) in the top right corner (text starts mostly left) of invisible elements. Absolute, so it takes
+   no space. The element needs a positioning context: in :where() (no specificity), so a position of the page
+   (absolute, sticky ...) wins. Void elements (img, hr, input) have no pseudo elements and keep only the outline */
+:where([_inlineeditor=true][data-is-invisible="true"]){
+  position:relative;
+}
+[_inlineeditor=true][data-is-invisible="true"]::before{
+  content:var(--editor-invisible-label, 'Versteckt');
+  position:absolute;
+  top:0;
+  right:0;
+  z-index:2;
+  display:block;
+  box-sizing:border-box;
+  max-width:100%;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  padding:1px 6px 1px 19px;
+  border-radius:0 0 0 4px;
+  font:600 10px/14px system-ui,-apple-system,sans-serif;
+  letter-spacing:0.02em;
+  text-transform:none;
+  text-align:left;
+  color:#000;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9.9 4.2A10 10 0 0 1 12 4c5 0 9 4.5 10 8a13 13 0 0 1-2.2 3.6M6.6 6.6C4.3 8 2.7 10.2 2 12c1 3.5 5 8 10 8a10 10 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2M2 2l20 20'/%3E%3C/svg%3E") no-repeat 5px center / 11px 11px,var(--editor-invisible-outline, rgb(234,179,8));
+  pointer-events:none;
+}
+[_inlineeditor=true][data-is-invisible="true"][data-element-key]::before{
+  content:var(--editor-invisible-label, 'Versteckt') ' · ' attr(data-element-key);
 }
 /* empty elements: a minimal size so they can be selected, the display stays the same. Only block / text
    elements: empty inline elements (i, span ...) are mostly icons (content in ::before), void elements (img,
