@@ -25,7 +25,8 @@ export const DIVIDER_TAB = 'elements.dividerTab'
 // frozen: the projection is exported and shared across all element definitions,
 // a consumer mutating it would corrupt every picker at once
 export const MEDIA_PROJECTION = Object.freeze([
-    '_id', 'size', 'name', 'group', 'src', 'mimeType',
+    // alt: alt text of the media library, copied when the image is picked (SmartImage uses it as alt)
+    '_id', 'size', 'name', 'alt', 'group', 'src', 'mimeType',
     Object.freeze({'info': Object.freeze(['width', 'height'])})
 ])
 

@@ -726,7 +726,7 @@ export const buildBaseElements = () => [
             ]
         },
         // main options first in their tab (see arrangeElementOptions in index.mjs)
-        optionOrder: ['c_0_p_src', 'p_href', 'p_title', 'p_target', 'p_gotop', 'c_0_p_wrapper', 'c_0_p_caption'],
+        optionOrder: ['c_0_p_src', 'c_0_p_alt', 'p_href', 'p_title', 'p_target', 'p_gotop', 'c_0_p_wrapper', 'c_0_p_caption'],
         options: {
             c_0_p_src: {
                 fullWidth: true,
@@ -742,6 +742,12 @@ export const buildBaseElements = () => [
                 showAlwaysAsImage: true,
                 keepTextValue: true,
                 ...imagePickDefaults('c_0_p_')
+            },
+            // empty: the alt text of the media library (see SmartImage in JsonDom)
+            c_0_p_alt: {
+                label: _t('elements.altText'),
+                tab: DEFAULT_TAB,
+                fullWidth: true
             },
             p_href: {
                 fullWidth: true,
