@@ -193,6 +193,9 @@ const buildTemplateCode = (template, keyList) => {
     return `const {${keyList}}=this.scope${SCRIPT_UTIL_PART}data),_r=this.addToPostRender;return \`${str}\``
 }
 
+// text of $c that is the same as text node and as innerHTML: no tag, no entity
+const isPlainTextContent = $c => typeof $c === 'string' && $c !== '' && $c.indexOf('<') < 0 && $c.indexOf('&') < 0
+
 /**
  * Image value of SmartImage (media object, JSON string of it, array of it, url or path) -> single value.
  * A string that is no valid JSON is returned as it is.
@@ -1559,7 +1562,12 @@ class JsonDom extends React.Component {
                         }
                     }
 
-                    if (($c || $toHtml) && !slotContent) {
+                    // $c without markup and entities (e.g. the cells of a big table): a plain text child instead of
+                    // innerHTML - the same result, but the browser does not parse every cell as html fragment.
+                    // Only for plain html tags outside the editor (contentEditable, ElementWatch keep innerHTML)
+                    const plainTextContent = !slotContent && isPlainTextContent($c) && typeof eleType === 'string' &&
+                        !$contentEditable && !$observe && !eleProps.inlineSvg && !this.props.editMode
+                    if (($c || $toHtml) && !slotContent && !plainTextContent) {
                         eleProps.dangerouslySetInnerHTML = {__html: $c || (isString(c)?c.replace(/(?:\r\n|\r|\n)/g, '<br>'):'')}
                     }
                     if (_app_.JsonDom.elementWatch != false &&
@@ -1601,7 +1609,7 @@ class JsonDom extends React.Component {
                             eleType,
                             eleProps,
                             slotContent ? this.parseRec(slotContent, key + '.slot', scope) :
-                                ($c || $toHtml ? null : this.parseRec(c, key, scope))
+                                (plainTextContent ? $c : $c || $toHtml ? null : this.parseRec(c, key, scope))
                         ))
                     }
                 }

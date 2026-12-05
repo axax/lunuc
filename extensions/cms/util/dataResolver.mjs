@@ -32,6 +32,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 
 
+// a type segment (t, e.g. GenericData) marked with "parallel": true, see resolveData
+const isParallelTypeSegment = segment => !!segment && segment.parallel === true && !!segment.t &&
+    !segment.access && !segment._data && !segment.resolveFrom && !segment.data
+
 export const resolveData = async ({db, context, dataResolver, scope, nosession, req, editmode, dynamic, timings}) => {
     const startTime = Date.now()
 
@@ -90,6 +94,37 @@ export const resolveData = async ({db, context, dataResolver, scope, nosession, 
             }
 
             for (let i = startIndex; i < segments.length; i++) {
+
+                // Optional: consecutive type segments (t) with "parallel": true are resolved at the same time
+                // (e.g. independent GenericData lists). They must not depend on each other: all of them are
+                // templated before the first one is resolved. A single one runs as usual
+                if (isParallelTypeSegment(segments[i]) && !(pendingSegment && i === startIndex)) {
+                    let end = i
+                    while (end + 1 < segments.length && isParallelTypeSegment(segments[end + 1])) {
+                        end++
+                    }
+                    if (end > i) {
+                        if (timings) {
+                            timings.push({index: i, key: segments.slice(i, end + 1).map(seg => seg.key || seg.t).join('+'), start: performance.now()})
+                        }
+                        const startTimeSegment = Date.now(), group = []
+                        for (let j = i; j <= end; j++) {
+                            // without the flag: the other keys of a type segment are passed on to the query
+                            const {parallel, ...segment} = templateSegment(segments[j], {scope, resolvedData, context, editmode, dynamic, index: j})
+                            if (segment.if !== false && segment.if !== 'false' && segment.t) {
+                                group.push(segment)
+                            }
+                        }
+                        await Promise.all(group.map(segment => typeResolver({segment, resolvedData, scope, db, req, context, subscriptions})))
+                        group.forEach(segment => {
+                            if (segment.debug) {
+                                addDebugInfos(resolvedData, segment, startTime, startTimeSegment, [])
+                            }
+                        })
+                        i = end
+                        continue
+                    }
+                }
 
                 // optional, diagnostic only (Server-Timing): start mark per segment,
                 // durations are derived by the caller from consecutive marks

@@ -15,6 +15,7 @@ import Cache from '../../util/cache.mjs'
 import path from 'path'
 import {getDynamicConfig} from '../../util/config.mjs'
 import {getCmsPageQuery, removePrettyUrlPart} from '../../extensions/cms/util/cmsView.mjs'
+import {isDynamicValue} from '../../extensions/cms/util/cmsIncludes.mjs'
 import {applyPageAppToHtml, findPageApp, PAGE_APPS_PATH} from '../../extensions/cms/util/pageApp.mjs'
 import {
     SESSION_HEADER,
@@ -232,16 +233,16 @@ const PRELOAD_COMPONENTS_TIMEOUT_MS = parseInt(process.env.LUNUC_PRELOAD_COMPONE
 const PRELOAD_COMPONENTS_MAX_ENTRIES = 2000
 const preloadComponentsByPage = new Map()
 
-const rememberPreloadComponents = (key, slugs) => {
+const rememberPreloadComponents = (key, specs) => {
     const previous = preloadComponentsByPage.get(key)
-    if (previous && previous.join(',') === slugs.join(',')) {
+    if (previous && JSON.stringify(previous) === JSON.stringify(specs)) {
         return
     }
     preloadComponentsByPage.delete(key)
     if (preloadComponentsByPage.size >= PRELOAD_COMPONENTS_MAX_ENTRIES) {
         preloadComponentsByPage.delete(preloadComponentsByPage.keys().next().value)
     }
-    preloadComponentsByPage.set(key, slugs)
+    preloadComponentsByPage.set(key, specs)
 }
 
 // Components that are preloaded into the html are removed from the `includes` of the page
@@ -276,36 +277,63 @@ export const removePreloadedIncludes = (cmsPage, preloadedSlugs) => {
     }
 }
 
-// slugs of the Cms components at the root of a template (parsed) that are rendered unconditionally
-// and request exactly {dynamic: true, slug} - the same variables (= cache key) the client uses
+// Cms components at the root of a template (parsed) that are rendered unconditionally, plus the Cms
+// components directly inside them (children of the layout, e.g. the content of the page - they are part
+// of the page template and are requested right after the layout). Each one requests exactly
+// {dynamic: true, slug} - with urlSensitiv 'full' / true also {query} of the url (getGqlVariables in
+// cmsView.mjs) - the same variables (= cache key) the client uses.
+// Returns [{slug, query}], query = true when the url query belongs to the variables
+const URL_SENSITIV_VALUES = ['full', true]
+const preloadSpecOf = (item) => {
+    if (!item || item.t !== 'Cms' || !item.p ||
+        item.$if !== undefined || item.$is !== undefined || item.$ifexist !== undefined ||
+        item.$for !== undefined || item.$loop !== undefined || item.$observe?.waitVisible) {
+        return null
+    }
+    const {props, component, urlSensitiv} = item.p
+    // component picker (p.component) before p.slug - same as the client (JsonDom Cms, cmsIncludes)
+    const slug = Array.isArray(component) && component.length > 0 ? component[0]?.slug : item.p.slug
+    if (typeof slug !== 'string' || !slug || slug.includes('${') || slug.startsWith('@')) {
+        return null
+    }
+    // props.$ ends up in the variables (props) - only plain components are preloaded
+    if (props !== undefined && (props === null || typeof props !== 'object' || props.$ !== undefined)) {
+        return null
+    }
+    // a templated urlSensitiv is only known in the browser
+    if (typeof urlSensitiv === 'string' && isDynamicValue(urlSensitiv)) {
+        return null
+    }
+    return {slug, query: URL_SENSITIV_VALUES.indexOf(urlSensitiv) >= 0}
+}
 const findRootComponents = (json) => {
-    const slugs = []
-    const roots = Array.isArray(json) ? json : [json]
-    for (const item of roots) {
-        if (!item || item.t !== 'Cms' || !item.p ||
-            item.$if !== undefined || item.$is !== undefined || item.$ifexist !== undefined ||
-            item.$for !== undefined || item.$loop !== undefined || item.$observe?.waitVisible) {
-            continue
-        }
-        const {props, component} = item.p
-        // component picker (p.component) before p.slug - same as the client (JsonDom Cms, cmsIncludes)
-        const slug = Array.isArray(component) && component.length > 0 ? component[0]?.slug : item.p.slug
-        if (typeof slug !== 'string' || !slug || slug.includes('${') || slug.startsWith('@')) {
-            continue
-        }
-        // props.$ ends up in the variables (props) - only plain components are preloaded
-        if (props !== undefined && (props === null || typeof props !== 'object' || props.$ !== undefined)) {
-            continue
-        }
-        if (slugs.indexOf(slug) < 0) {
-            slugs.push(slug)
-        }
-        if (slugs.length >= MAX_PRELOAD_COMPONENTS) {
-            break
+    const specs = []
+    const add = (spec) => {
+        if (spec && specs.length < MAX_PRELOAD_COMPONENTS &&
+            !specs.some(s => s.slug === spec.slug && s.query === spec.query)) {
+            specs.push(spec)
         }
     }
-    return slugs
+    const roots = Array.isArray(json) ? json : [json]
+    const rootComponents = []
+    for (const item of roots) {
+        const spec = preloadSpecOf(item)
+        if (spec) {
+            add(spec)
+            rootComponents.push(item)
+        }
+    }
+    // then the components inside them (one level)
+    for (const item of rootComponents) {
+        const children = Array.isArray(item.c) ? item.c : (item.c && typeof item.c === 'object' ? [item.c] : [])
+        children.forEach(child => add(preloadSpecOf(child)))
+    }
+    return specs
 }
+
+// variables of the request of a preloaded component (= cache key of the client)
+const preloadComponentVariables = (spec, urlQuery) => spec.query && urlQuery ?
+    {dynamic: true, slug: spec.slug, query: urlQuery} : {dynamic: true, slug: spec.slug}
 
 // <link> tags (preload / preconnect) in the head of the html, see preloadLinks.mjs.
 // LUNUC_PRELOAD_LINKS=false -> old behaviour
@@ -313,7 +341,7 @@ const PRELOAD_LINKS_ENABLED = process.env.LUNUC_PRELOAD_LINKS !== 'false'
 
 // What the html of a page needs from its template: the root components that are preloaded with the
 // page and the <link> tags for the head - both from one JSON.parse
-const NO_TEMPLATE_INFO = {slugs: [], links: []}
+const NO_TEMPLATE_INFO = {components: [], links: []}
 const hasPreloadLinks = (template) => PRELOAD_LINKS_ENABLED && mayContainPreloadLinks(template)
 
 const parseTemplateInfo = (template) => {
@@ -324,7 +352,7 @@ const parseTemplateInfo = (template) => {
         return NO_TEMPLATE_INFO
     }
     return {
-        slugs: template.indexOf('"Cms"') >= 0 ? findRootComponents(json) : [],
+        components: template.indexOf('"Cms"') >= 0 ? findRootComponents(json) : [],
         links: hasPreloadLinks(template) ? findTemplatePreloadLinks(json) : []
     }
 }
@@ -364,8 +392,8 @@ const getTemplateInfo = (template) => {
     return info
 }
 
-// a copy, so a caller can never change the kept result
-export const findPreloadComponents = (template) => getTemplateInfo(template).slugs.slice()
+// a copy, so a caller can never change the kept result: [{slug, query}]
+export const findPreloadComponents = (template) => getTemplateInfo(template).components.map(spec => ({...spec}))
 
 // <link> tags for the head of a page: from the templates of the page and of its preloaded components
 // (LCP image, logo of the layout) and from their styles (web fonts - usually in the style of the layout).
@@ -1256,11 +1284,12 @@ export const parseAndSendFile = async (req, res, {filename, headers, statusCode,
                 hostKey = req.headers[HOSTRULE_HEADER] || host,
                 componentPageKey = hostKey + '|' + slug,
                 componentFetches = {}
-            const fetchComponent = (componentSlug) => {
-                if (!componentFetches[componentSlug]) {
-                    componentFetches[componentSlug] = apiFetch({
+            const fetchComponent = (spec) => {
+                const fetchKey = spec.slug + (spec.query ? '|query' : '')
+                if (!componentFetches[fetchKey]) {
+                    componentFetches[fetchKey] = apiFetch({
                         query: componentQuery,
-                        variables: {dynamic: true, slug: componentSlug}
+                        variables: preloadComponentVariables(spec, preloadQuery)
                     }, AbortSignal.timeout(PRELOAD_COMPONENTS_TIMEOUT_MS)).then(response => {
                         // embedded as it is (bytes, no parse + stringify): only a plain result
                         // without errors is used
@@ -1270,11 +1299,11 @@ export const parseAndSendFile = async (req, res, {filename, headers, statusCode,
                         return null
                     }).catch(error => {
                         // timeout or error: the browser loads the component itself
-                        console.warn(`preload component ${componentSlug} skipped: ${error.message}`)
+                        console.warn(`preload component ${spec.slug} skipped: ${error.message}`)
                         return null
                     })
                 }
-                return componentFetches[componentSlug]
+                return componentFetches[fetchKey]
             }
             if (preloadComponents) {
                 // known from the last request of this page -> in parallel to the page itself
@@ -1297,21 +1326,22 @@ export const parseAndSendFile = async (req, res, {filename, headers, statusCode,
             })
                 .then(async result => {
                     // the html is put together from strings and bytes (componentParts, additionalContent)
-                    let componentParts = [], componentSlugs = [], componentBodies = [], includesChanged = false
+                    let componentParts = [], componentSpecs = [], componentSlugs = [], componentBodies = [], includesChanged = false
                     if (preloadComponents && result?.data?.cmsPage) {
                         try {
-                            componentSlugs = findPreloadComponents(result.data.cmsPage.template)
-                            rememberPreloadComponents(componentPageKey, componentSlugs)
-                            const componentResults = await Promise.all(componentSlugs.map(fetchComponent))
+                            componentSpecs = findPreloadComponents(result.data.cmsPage.template)
+                            componentSlugs = componentSpecs.map(spec => spec.slug)
+                            rememberPreloadComponents(componentPageKey, componentSpecs)
+                            const componentResults = await Promise.all(componentSpecs.map(fetchComponent))
                             componentBodies = componentResults
-                            includesChanged = removePreloadedIncludes(result.data.cmsPage, componentSlugs.filter((slug, index) => !!componentResults[index]))
+                            includesChanged = removePreloadedIncludes(result.data.cmsPage, componentSpecs.filter((spec, index) => !spec.query && !!componentResults[index]).map(spec => spec.slug))
                             componentResults.forEach((componentBody, index) => {
                                 if (componentBody) {
                                     // same variables as the client (getGqlVariables) -> same cache key
                                     componentParts.push(`
     event.detail.client.writeQuery({
         query: '${componentQuery}',
-        variables: ${jsonForScript({dynamic: true, slug: componentSlugs[index]})},
+        variables: ${jsonForScript(preloadComponentVariables(componentSpecs[index], preloadQuery))},
         data: (`, jsonBytesForScript(componentBody), `).data
     })`)
                                 }
