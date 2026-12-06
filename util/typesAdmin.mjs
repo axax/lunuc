@@ -618,7 +618,8 @@ Hook.on('Types', ({types}) => {
                 name:'objects',
                 uitype: 'htmlParser',
                 replacePlaceholders:true,
-                html:'<iframe src="/system/user-objects?id=${valuesOri._id}" frameborder="0" width="100%" height="300px" />',
+                // valuesOri is undefined when a new user is created (no _id yet) -> show a hint instead of the iframe
+                html:'${valuesOri && valuesOri._id ? \'<iframe src="/system/user-objects?id=\' + valuesOri._id + \'" frameborder="0" width="100%" height="300px" />\' : _t(\'User.objects.notSaved\')}',
                 tab: _t('User.tab.objects'),
                 access: {
                     ui: {
