@@ -1114,6 +1114,107 @@ const applyLinkVersions = (data, versions) => {
     return content
 }
 
+// ---------------------------------------------------------------------------------------------
+// Link preview (Telegram, WhatsApp, iMessage, Slack ...): these crawlers don't run javascript, so
+// title, description and image have to be in the html of the server. Values of the hostrule
+// (system/hostrules: metaTitle, metaDescription, metaImage) - empty = name / description of the
+// manifest.json of the hostrule and its app icon. Only for hostrules with one of these values or metaAuto. Existing tags of the template are replaced.
+// Cached per (sub)domain like the link versions, the manifest is read at most every SHARE_META_TTL_MS
+const SHARE_META_TTL_MS = 60000
+const SHARE_META_ICON_PATHS = ['/favicon-512x512.png', '/favicon-192x192.png', '/apple-touch-icon.png']
+const shareMetaCache = new WeakMap()
+
+const escapeAttr = (value) => String(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+const readManifestSafe = async (file) => {
+    if (!file) {
+        return {}
+    }
+    try {
+        const json = JSON.parse(await fs.promises.readFile(file, 'utf8'))
+        return json && json.constructor === Object ? json : {}
+    } catch (e) {
+        return {}
+    }
+}
+
+const getShareMeta = async (hostrule) => {
+    // opt-in per hostrule: other domains keep the tags of their template
+    if (!hostrule || (!hostrule.metaTitle && !hostrule.metaDescription && !hostrule.metaImage && hostrule.metaAuto !== true)) {
+        return null
+    }
+    const cacheKey = hostrule.fileMapping || hostrule
+    const cache = hostrule.fileMapping ? shareMetaCache : null
+    let entry = cache ? cache.get(cacheKey) : null
+    const now = Date.now()
+    const source = (hostrule.metaTitle || '') + '|' + (hostrule.metaDescription || '') + '|' + (hostrule.metaImage || '')
+    if (!entry || entry.expires < now || entry.source !== source) {
+        let manifest = {}, icon = ''
+        if (hostrule.fileMapping && hostrule._basedir) {
+            manifest = await readManifestSafe(resolveMappedFile(hostrule, MANIFEST_URL_PATHS))
+            for (const iconPath of SHARE_META_ICON_PATHS) {
+                if (hostrule.fileMapping[iconPath]) {
+                    icon = iconPath
+                    break
+                }
+            }
+            if (!icon && Array.isArray(manifest.icons)) {
+                // biggest png of the manifest (svg is not shown by most crawlers)
+                const png = manifest.icons.filter(i => i && typeof i.src === 'string' && (i.type === 'image/png' || /\.png(\?|$)/i.test(i.src)))
+                    .sort((a, b) => (parseInt(b.sizes) || 0) - (parseInt(a.sizes) || 0))[0]
+                icon = png ? png.src : ''
+            }
+        }
+        const str = (v, max) => typeof v === 'string' ? v.trim().substring(0, max) : ''
+        entry = {
+            expires: now + SHARE_META_TTL_MS,
+            source,
+            title: str(hostrule.metaTitle, 200) || str(manifest.name, 200),
+            description: str(hostrule.metaDescription, 500) || str(manifest.description, 500),
+            image: str(hostrule.metaImage, 1000) || icon
+        }
+        if (cache) {
+            cache.set(cacheKey, entry)
+        }
+    }
+    return entry.title || entry.description || entry.image ? entry : null
+}
+
+const RE_TITLE_TAG = /<title>[\s\S]*?<\/title>/i
+const RE_SHARE_META_TAG = /<meta\b[^>]*\b(?:name|property)=["'](?:description|og:(?:title|description|image|url|type|site_name)|twitter:(?:card|title|description|image))["'][^>]*>\s*/gi
+
+const applyShareMeta = (content, meta, {req, host, parsedUrl}) => {
+    if (!meta) {
+        return content
+    }
+    const proto = req.socket && req.socket.encrypted ? 'https' : String(req.headers['x-forwarded-proto'] || 'https').split(',')[0].trim()
+    const origin = proto + '://' + host
+    const absolute = (url) => /^https?:\/\//i.test(url) ? url : origin + (url.startsWith('/') ? '' : '/') + url
+    const tags = ['<meta property="og:type" content="website">',
+        `<meta property="og:url" content="${escapeAttr(origin + parsedUrl.pathname)}">`]
+    if (meta.title) {
+        tags.push(`<meta property="og:title" content="${escapeAttr(meta.title)}">`, `<meta name="twitter:title" content="${escapeAttr(meta.title)}">`)
+    }
+    if (meta.description) {
+        tags.push(`<meta name="description" content="${escapeAttr(meta.description)}">`,
+            `<meta property="og:description" content="${escapeAttr(meta.description)}">`,
+            `<meta name="twitter:description" content="${escapeAttr(meta.description)}">`)
+    }
+    if (meta.image) {
+        tags.push(`<meta property="og:image" content="${escapeAttr(absolute(meta.image))}">`, `<meta name="twitter:image" content="${escapeAttr(absolute(meta.image))}">`)
+    }
+    tags.push('<meta name="twitter:card" content="summary">')
+    let result = content.replace(RE_SHARE_META_TAG, '')
+    // a template title with the page title placeholder stays (more specific than the domain title)
+    if (meta.title && result.indexOf(PAGE_TITLE_PLACEHOLDER) < 0) {
+        // replacer function: a '$&' in the title must be inserted literally
+        result = RE_TITLE_TAG.test(result)
+            ? result.replace(RE_TITLE_TAG, () => `<title>${escapeAttr(meta.title)}</title>`)
+            : result.replace('</head>', () => `<title>${escapeAttr(meta.title)}</title>\n</head>`)
+    }
+    return result.replace('</head>', () => tags.join('\n') + '\n</head>')
+}
+
 // a changed index html is active after at most this time
 const INDEX_TEMPLATE_CHECK_MS = 1000
 
@@ -1181,6 +1282,7 @@ export const parseAndSendFile = async (req, res, {filename, headers, statusCode,
     */
     let finalContent = applyLinkVersions(data, await getLinkVersions(hostrule))
         .replace('<%=encodedUrl%>', encodeURIComponent(parsedUrl.href)).replace(HEAD_DATA_PLACEHOLDER, appHeadContent(hostrule))
+    finalContent = applyShareMeta(finalContent, await getShareMeta(hostrule), {req, host, parsedUrl})
 
     if (cspNonce) {
         // nonce for the scripts of the template (and hostrule.htmlHead) - BEFORE the dynamic
