@@ -414,6 +414,8 @@ export default db => ({
                         'PageOptionsDefinition-' + pageName, /* Options definition for general page (root slug) */
                         'PageOptions-' + pageName,  /* Options values for general page (root slug) */
                         'PageExtensionsDefinition-' + result.realSlug, /* Page extension definition for the current page */
+                        'PageExtensionsDefinition-' + pageName, /* fallback: definition for all pages of the root slug */
+                        'PageExtensionsDefinition-default', /* fallback: definition for all pages */
                         'PageExtensions-' + result.realSlug /* Page extension value for the current page */
 
                     ], {parse: true})
@@ -427,7 +429,9 @@ export default db => ({
                         PageOptions: globalOptions['PageOptions-' + pageName],
                         EditorPageOptions: editorOptions[settingKeyPrefix + '-' + result.realSlug],
                         EditorOptions: editorOptions[settingKeyPrefix],
-                        PageExtensionsDefinition: globalOptions['PageExtensionsDefinition-' + result.realSlug],
+                        PageExtensionsDefinition: globalOptions['PageExtensionsDefinition-' + result.realSlug] ||
+                            globalOptions['PageExtensionsDefinition-' + pageName] ||
+                            globalOptions['PageExtensionsDefinition-default'],
                         PageExtensions: globalOptions['PageExtensions-' + result.realSlug]
                     }
 
