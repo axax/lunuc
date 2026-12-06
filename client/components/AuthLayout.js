@@ -65,11 +65,15 @@ export const AuthLayout = ({children}) => {
     const isDark = useTheme().palette.mode === 'dark'
     return <Box sx={(theme) => ({
         minHeight: '100vh',
+        // iOS Safari: 100vh includes the hidden browser bars -> use the visible height
+        '@supports (height: 100dvh)': {minHeight: '100dvh'},
         display: 'flex',
-        alignItems: 'center',
+        // on small screens start near the top instead of centering vertically
+        alignItems: {xs: 'flex-start', sm: 'center'},
         justifyContent: 'center',
         px: 2,
-        py: 6,
+        pt: {xs: 4, sm: 6},
+        pb: {xs: 3, sm: 6},
         background: theme.palette.mode === 'dark' ? '#0e0e11' : '#f7f7f8',
         '@keyframes lunucLoginIn': {
             from: {opacity: 0, transform: 'translate3d(0,8px,0)'},
