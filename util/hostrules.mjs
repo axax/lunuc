@@ -336,8 +336,11 @@ export const getHostRules =(withCertContext, hostToCheck)=>{
                     missingHostruleChecks.set(hostToCheck, now)
                 }
             }
-            return _loadedHostRules
-        } else if (!isReloadDue(Date.now()) &&
+            // no return here: hosts without an own hostrule file (subdomains, www.) must also see
+            // changed hostrule files - before, a process that only got requests for such hosts
+            // never reloaded (e.g. a slugContext saved for a subdomain in system/hostrules)
+        }
+        if (!isReloadDue(Date.now()) &&
             (!withCertContext || _loadedHostRulesWithCertContext)) {
             return _loadedHostRules
         }

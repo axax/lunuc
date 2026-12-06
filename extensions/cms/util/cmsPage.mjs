@@ -8,6 +8,20 @@ import {getBestMatchingHostRule} from '../../../util/hostrules.mjs'
 import Hook from '../../../util/hook.cjs'
 
 
+const slugContextCacheKeyPart = (hostrule) => {
+    if (!hostrule) {
+        return ''
+    }
+    const fallback = hostrule.slugFallback
+    const extra = fallback && fallback.constructor === Object && Array.isArray(fallback.slugContexts)
+        ? fallback.slugContexts.join(',') : ''
+    if (!hostrule.slugContext && !extra) {
+        return ''
+    }
+    const fallbackDefault = fallback === true || !!(fallback && fallback.default === true)
+    return '-ctx:' + (hostrule.slugContext || '') + (extra ? '+' + extra : '') + (fallbackDefault ? '+fb' : '')
+}
+
 // Without _version the page comes from the version that is live (TypesSelectedVersions, see
 // buildCollectionName) - that is not necessarily "default". Both used to share 'cmsPage-default-...':
 // an editor opening @default/<slug> while another version is live filled the entry visitors read.
@@ -16,6 +30,10 @@ export const getCmsPageCacheKey = ({_version, slug, host, inEditor, hostrule, in
         (host ? '-' + host : '') +
         (inEditor ? '-inEditor' : '') +
         (hostrule && hostrule.host ? '-' + hostrule.host : '') +
+        // The slug candidates depend on the slugContext (and the extra slugFallback contexts) of
+        // the hostrule. Without them in the key a page resolved before the context was set or
+        // changed in system/hostrules was still served from the cache (up to 24h).
+        slugContextCacheKeyPart(hostrule) +
         // A request that may see non-public pages runs a different match, so it
         // must not share an entry with an anonymous one. Without this a negative
         // entry cached by a visitor (or a bot) hides an unpublished page from an
