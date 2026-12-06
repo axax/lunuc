@@ -112,9 +112,40 @@ export const dbConnectionCached = (dburl, cachKey, cb) =>{
  * Promise version of dbConnectionCached for the web server process (one shared connection).
  * Resolves with {db, err} - db is null if no connection could be made.
  */
-export const getServerDb = () => new Promise(resolve => {
-    dbConnectionCached(MONGO_URL, 'server', (err, db) => resolve({db: db || null, err}))
-})
+// The web server must never wait long for the db: with the default server selection timeout of the
+// driver (30s) every request that needs the db (e.g. a missing upload -> UploadedFileFetchAllowed)
+// hung for 30s when the db was not reachable. Short timeout, one shared connect attempt and a
+// failed attempt is remembered for SERVER_DB_RETRY_MS (no new connect per request)
+const SERVER_DB_SELECTION_TIMEOUT_MS = 5000
+const SERVER_DB_RETRY_MS = 30000
+let serverDbPending = null, serverDbFailedUntil = 0, serverDbError = null
+export const getServerDb = () => {
+    const cached = DbConnectionCache['server']
+    if (cached) {
+        return Promise.resolve({db: cached.db, err: null})
+    }
+    if (Date.now() < serverDbFailedUntil) {
+        return Promise.resolve({db: null, err: serverDbError})
+    }
+    if (!serverDbPending) {
+        serverDbPending = new Promise(resolve => {
+            dbConnection(MONGO_URL, (err, db, client) => {
+                serverDbPending = null
+                if (!err && db) {
+                    DbConnectionCache['server'] = {db, client}
+                } else {
+                    serverDbError = err || new Error('no db connection')
+                    serverDbFailedUntil = Date.now() + SERVER_DB_RETRY_MS
+                    if (client) {
+                        client.close().catch(() => {})
+                    }
+                }
+                resolve({db: db || null, err})
+            }, {serverSelectionTimeoutMS: SERVER_DB_SELECTION_TIMEOUT_MS})
+        })
+    }
+    return serverDbPending
+}
 
 /**
  * true if every host of a mongodb:// url is on this machine (loopback or
@@ -147,7 +178,8 @@ export const isLocalMongoUrl = (dburl) => {
     }
 }
 
-export const dbConnection = (dburl, cb) => {
+// extraOptions: defaults for the MongoClient, parameters of the url win
+export const dbConnection = (dburl, cb, extraOptions) => {
     if (!dburl) {
         console.error('Mongo URL missing. Please set env variable (export MONGO_URL=mongodb://user:password@mongodb/)')
 
@@ -166,6 +198,7 @@ export const dbConnection = (dburl, cb) => {
             keepAlive: 300000,
             sslValidate: false,*/
             /*useUnifiedTopology: true,*/
+            ...extraOptions,
             ...urlParams
         }
         // compression only for remote servers; an explicit compressors

@@ -48,7 +48,7 @@ const CodeEditor = (props) => <Async {...props} load={() => import(/* webpackChu
 // SimpleDialog has zIndex 9999 - popovers, menus and tooltips must be rendered above it
 const POPUP_Z = 10000
 const popupSx = {zIndex: POPUP_Z}
-const Tip = ({children, ...rest}) => <Tip slotProps={{popper: {sx: {zIndex: POPUP_Z + 1}}}} {...rest}>{children}</Tip>
+const Tip = ({children, ...rest}) => <Tooltip slotProps={{popper: {sx: {zIndex: POPUP_Z + 1}}}} {...rest}>{children}</Tooltip>
 
 // the tree has two root nodes: menu.items and menu.genericTypes
 const ROOT_ITEMS = 'root_items', ROOT_GENERIC = 'root_generic'
