@@ -181,6 +181,8 @@ export const getMailAccountsFromMailData = async (db, data) => {
  * is read without blocking the event loop (fs.promises), otherwise the stored
  * content is returned as is.
  */
+const loggedAttachmentErrors = new Set()
+
 export const getAttachmentContentFromFileAsync = async (attachment, {db, message})=>{
     if(attachment.content && attachment.content.startsWith && attachment.content.startsWith('@FILE:')){
         const fileAbs = path.join(ATTACHMENT_DIR_ABS, attachment.content.substring(6))
@@ -189,6 +191,14 @@ export const getAttachmentContentFromFileAsync = async (attachment, {db, message
             return await fsp.readFile(fileAbs, {encoding: attachment.encoding || 'base64'})
         }catch (error){
             console.error('Error reading attachment from file: ', error)
+            // log each missing file only once per process (the same mail is read again and again)
+            if (loggedAttachmentErrors.has(fileAbs)) {
+                return attachment.content
+            }
+            if (loggedAttachmentErrors.size > 5000) {
+                loggedAttachmentErrors.clear()
+            }
+            loggedAttachmentErrors.add(fileAbs)
             GenericResolver.createEntity(db, {context: {lang: 'en'}}, 'Log', {
                 type: 'imap',
                 message: 'Error reading attachment from file: '+error.message,

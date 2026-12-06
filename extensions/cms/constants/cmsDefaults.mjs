@@ -185,18 +185,20 @@ const sliderClick =(e)=>{
   startSlider(node)
 }
 const findSlider = (child)=>{
-  while(child && child.getAttribute('data-element-key')!=='slider'){
+  while(child && (!child.getAttribute || child.getAttribute('data-element-key')!=='slider')){
     child  = child.parentNode
   }
   return child
 }
 const sliderTouch = (e) =>{
   const slider = findSlider(e.target)
+  if(!slider) return
   slider.setAttribute('data-timeout-touchstartx', e.changedTouches[0].screenX)
   slider.setAttribute('data-timeout-touchstarty', e.changedTouches[0].screenY)
 }
 const sliderTouchEnd = (e) => {
   const slider = findSlider(e.target)
+  if(!slider) return
   const slides = slider.querySelectorAll('input')
   const slide=slider.querySelector('input:checked')
   let slideIdx = getElementIndex(slide)

@@ -194,6 +194,14 @@ Hook.on('resolver', ({db, resolvers}) => {
 })
 
 // Hook to add mongodb schema
+Hook.on('index', ({db}) => {
+    // RSS import (CronJob "Blog data") looks up entries by data.guid without a definition filter
+    db.collection('GenericData').createIndex({'data.guid': 1}, {
+        name: 'data_guid_partial',
+        partialFilterExpression: {'data.guid': {$exists: true}}
+    }).catch(e => console.error('genericdata index', e))
+})
+
 Hook.on('schema', ({schemas}) => {
     schemas.push(schema)
     schemas.push(fieldTemplatesSchema)
