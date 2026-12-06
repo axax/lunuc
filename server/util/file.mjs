@@ -52,6 +52,15 @@ const isDecodableUri = (str) => {
     }
 }
 
+const decodeSlug = (slug) => {
+    try {
+        return decodeURIComponent(slug)
+    } catch (e) {
+        // malformed percent-encoding: keep the raw slug (cmsPage then simply doesn't exist -> 404)
+        return slug
+    }
+}
+
 const jsonForScript = (value) => JSON.stringify(value)
     .replace(/</g, '\\u003c')
     .replace(/\u2028/g, '\\u2028')
@@ -1314,6 +1323,10 @@ export const parseAndSendFile = async (req, res, {filename, headers, statusCode,
         }
 
         slug = removePrettyUrlPart(slug)
+
+        // parsedUrl.pathname is still percent-encoded ("tourismus/unterk%C3%BCnfte"), slugs are stored
+        // decoded ("tourismus/unterkünfte") -> without this every page with an umlaut in its slug got a 404
+        slug = decodeSlug(slug)
 
         const auth = cookies.auth || req.headers[AUTH_HEADER],
             token = auth ? decodeToken(auth, {silent: true}) : null
