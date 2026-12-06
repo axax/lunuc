@@ -36,6 +36,8 @@ export const cardSx = (theme) => {
             mb: 3
         },
         '& .MuiTextField-root': {margin: '0 0 16px', width: '100%'},
+        // iOS zooms into inputs with a font size below 16px
+        '@media (max-width: 600px), (pointer: coarse)': {'& input, & textarea, & select': {fontSize: '16px'}},
         '& .MuiOutlinedInput-root': {
             borderRadius: '10px',
             transition: 'box-shadow .15s ease',
@@ -93,7 +95,7 @@ export const AuthLayout = ({children}) => {
                 }
             }
         })}>
-            <Box component="img"
+            {login.hideLogo ? null : <Box component="img"
                  alt="Logo"
                  src={(isDark && login.logoDark) || login.logo || DEFAULT_LOGO}
                  sx={{
@@ -105,7 +107,7 @@ export const AuthLayout = ({children}) => {
                      maxWidth: '60%',
                      filter: isDark && !login.logoDark ? 'invert(1) hue-rotate(180deg)' : 'none',
                      ...fadeIn
-                 }}/>
+                 }}/>}
             {children}
         </Box>
     </Box>
