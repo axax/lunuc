@@ -39,7 +39,8 @@
           "type": "Object",
           "vagueSearchable": true,
           "compoundIndex": [
-            { "unique": false, "fields": { "definition": 1, "data.$**": 1 } }
+            { "unique": false, "fields": { "definition": 1, "data.$**": 1 } },
+            { "unique": false, "fields": { "data.guid": 1 } }
           ]
         },
         {
