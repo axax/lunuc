@@ -35,7 +35,7 @@ import {
     removeComponent,
     isTargetAbove,
     copyComponent,
-    recalculatePixelValue, highlighterHandler, scheduleHighlighterUpdate, getHighlightPosition, getVisibleRect, checkIfElementOrParentHasDataKey,
+    recalculatePixelValue, highlighterHandler, scheduleHighlighterUpdate, getHighlightPosition, getHighlightState, getVisibleRect, checkIfElementOrParentHasDataKey,
     highlighterScrollHandler,
     getParentKey,
     isEditableTarget,
@@ -580,7 +580,7 @@ class JsonDomHelper extends React.Component {
             if (target !== this) {
                 this.setState({hovered: false, toolbarHovered: false})
             }
-            target.setState(getHighlightPosition(node), () => {
+            target.setState(getHighlightState(node), () => {
                 highlighterHandler(node)
             })
 
@@ -1075,6 +1075,9 @@ class JsonDomHelper extends React.Component {
             state.dragging !== this.state.dragging ||
             state.top !== this.state.top ||
             state.left !== this.state.left ||
+            state.originTop !== this.state.originTop ||
+            state.originLeft !== this.state.originLeft ||
+            state.fixedAnchor !== this.state.fixedAnchor ||
             state.height !== this.state.height ||
             state.width !== this.state.width ||
             state.marginBottom !== this.state.marginBottom ||
@@ -1113,7 +1116,7 @@ class JsonDomHelper extends React.Component {
         clearTimeout(this.helperTimeoutIn)
 
         if (!hovered && node) {
-            const stat = getHighlightPosition(node)
+            const stat = getHighlightState(node)
             if (this.props._tagName === 'Cms') {
                 stat.visibleRect = getVisibleRect(node)
             }
@@ -1692,7 +1695,7 @@ class JsonDomHelper extends React.Component {
                 try {
                     const node = ReactDOM.findDOMNode(this)
                     if (node && node.nodeType === Node.ELEMENT_NODE) {
-                        position = getHighlightPosition(node)
+                        position = getHighlightState(node)
                         position.visibleRect = getVisibleRect(node)
                         // no hover state - nothing would reset it without mouseout
                         delete position.hovered
@@ -1733,6 +1736,16 @@ class JsonDomHelper extends React.Component {
 
         let hasJsonToEdit = !!_json, subJson, toolbar, highlighter, richTextBar,
             overrideEvents = {}, parsedSource
+
+        // highlighter and toolbar of an element that scrolls with the page are positioned absolute in
+        // document coordinates, so they scroll together with it (see getDocumentOrigin in jsonDomUtil).
+        // state.top/left stay viewport coordinates; originTop/Left were measured at the same moment.
+        const pageAnchored = !this.state.fixedAnchor && this.state.originTop !== undefined
+        const overlayPosition = (top, left) => pageAnchored ? {
+            position: 'absolute',
+            top: top - this.state.originTop,
+            left: left - this.state.originLeft
+        } : {top, left}
 
         const helperEvents = {
             onClick: (e) =>{
@@ -1837,7 +1850,7 @@ class JsonDomHelper extends React.Component {
                 }
                 const x = e.clientX, y = e.clientY
                 clearTimeout(this.helperTimeoutIn)
-                this.setState(getHighlightPosition(node), () => {
+                this.setState(getHighlightState(node), () => {
                     highlighterHandler(node)
                     requestAnimationFrame(() => {
                         if (!node.isContentEditable) {
@@ -1929,9 +1942,10 @@ class JsonDomHelper extends React.Component {
                     data-in-dialog={this.inDialog ? '' : undefined}
                     data-toolbar={rest._key}
                     data-helper-uid={this.helperUid}
+                    data-page-anchored={pageAnchored ? '' : undefined}
                     onMouseOver={this.onToolbarMouseOver.bind(this)}
                     onMouseOut={this.onToolbarMouseOut.bind(this)}
-                    style={{top: this.state.top, left: this.state.left, height: this.state.height, width: this.state.width}}>
+                    style={{...overlayPosition(this.state.top, this.state.left), height: this.state.height, width: this.state.width}}>
 
 
                     {isDraggable && <StyledDragBar onContextMenu={this.triggerContextMenu.bind(this)}
@@ -2166,6 +2180,7 @@ class JsonDomHelper extends React.Component {
                     data-in-dialog={this.inDialog ? '' : undefined}
                     data-highlighter={rest._key}
                     data-helper-uid={this.helperUid}
+                    data-page-anchored={pageAnchored ? '' : undefined}
                     ref={el => {
                         if (el) {
                             // used by highlighterHandler to find the element of exactly this helper
@@ -2173,8 +2188,7 @@ class JsonDomHelper extends React.Component {
                         }
                     }}
                     style={{
-                        top: this.state.top - 1,
-                        left: this.state.left - 1,
+                        ...overlayPosition(this.state.top - 1, this.state.left - 1),
                         height: this.state.height + 2,
                         width: this.state.width + 2
                     }}

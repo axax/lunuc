@@ -337,7 +337,58 @@ export const getHighlightPosition = (node)=>  {
 }
 
 
+/*
+ * Overlays (highlighter, toolbar) of elements that scroll with the page are positioned ABSOLUTE in
+ * document coordinates instead of FIXED in viewport coordinates. The browser then scrolls them together
+ * with the content (on the compositor) - a fixed overlay was moved by JS one or more frames after the
+ * content had already scrolled, so it lagged behind and "swam" while scrolling fast.
+ * Elements inside a fixed / sticky container (dialogs, sticky headers) keep the fixed overlay: they do
+ * not move with the document.
+ */
+let originProbe = null
+// viewport position of the origin of an absolutely positioned child of body (its containing block)
+export const getDocumentOrigin = () => {
+    if (!originProbe || !originProbe.isConnected) {
+        originProbe = document.createElement('div')
+        originProbe.setAttribute('aria-hidden', 'true')
+        originProbe.style.cssText = 'position:absolute;top:0;left:0;width:0;height:0;margin:0;padding:0;border:0;visibility:hidden;pointer-events:none'
+        document.body.appendChild(originProbe)
+    }
+    const r = originProbe.getBoundingClientRect()
+    return {top: r.top, left: r.left}
+}
+
+export const hasFixedAncestor = (node) => {
+    let el = node
+    while (el && el.nodeType === Node.ELEMENT_NODE && el !== document.body && el !== document.documentElement) {
+        const pos = window.getComputedStyle(el).position
+        if (pos === 'fixed' || pos === 'sticky') {
+            return true
+        }
+        el = el.parentElement
+    }
+    return false
+}
+
+/*
+ * getHighlightPosition plus what the overlay needs to be positioned in document coordinates.
+ * The origin is measured at the same moment as the position, so state.top - state.originTop is
+ * the document position no matter when react renders it.
+ */
+export const getHighlightState = (node) => {
+    const pos = getHighlightPosition(node)
+    const fixedAnchor = hasFixedAncestor(node)
+    const origin = fixedAnchor ? {top: 0, left: 0} : getDocumentOrigin()
+    pos.fixedAnchor = fixedAnchor
+    pos.originTop = origin.top
+    pos.originLeft = origin.left
+    return pos
+}
+
+const roundPx = v => Math.round(v * 100) / 100
+
 let rafPending = false
+let scrollEndTimeout = null
 
 /**
  * Scroll needs a cheap path: rAF throttled and without the aftershock,
@@ -345,13 +396,20 @@ let rafPending = false
  * Registered with capture:true so scrolling containers are covered too.
  */
 export const highlighterScrollHandler = (e) => {
+    // window scroll: overlays anchored to the document move by themselves, only the fixed ones
+    // (dialog, sticky container) have to follow. Once scrolling has stopped everything is
+    // re-measured once (e.g. content that moved by a scroll effect).
+    // (scrolling of the viewport is dispatched on document; a body or element that scrolls by itself is not covered)
+    const windowScroll = !!e && e.target === document
+    clearTimeout(scrollEndTimeout)
+    scrollEndTimeout = setTimeout(() => highlighterHandler(null, null, true), 120)
     if (rafPending) {
         return
     }
     rafPending = true
     requestAnimationFrame(() => {
         rafPending = false
-        highlighterHandler(e, null, true)
+        highlighterHandler(e, null, true, windowScroll)
     })
 }
 
@@ -439,7 +497,7 @@ const applyScrollClip = (el, clip, top, left) => {
     el.style.clipPath = `polygon(${l}px ${t}px, ${r}px ${t}px, ${r}px ${b}px, ${l}px ${b}px)`
 }
 
-export const highlighterHandler = (e, observer, after) => {
+export const highlighterHandler = (e, observer, after, skipPageAnchored) => {
     const hightlighters = document.querySelectorAll('[data-highlighter]')
 
     // nothing to reposition - never schedule the aftershock in that case
@@ -448,8 +506,13 @@ export const highlighterHandler = (e, observer, after) => {
         return
     }
     const highlightedNodes = new Set()
+    let origin = null
 
     hightlighters.forEach(hightlighter => {
+        const pageAnchored = hightlighter.hasAttribute('data-page-anchored')
+        if (pageAnchored && skipPageAnchored) {
+            return
+        }
         const key = hightlighter.getAttribute('data-highlighter')
         // keys are only unique within one JsonDom: a CmsEditor field in a dialog has the same keys
         // as the page behind it. The highlighter is rendered next to its element, so search from there.
@@ -469,8 +532,10 @@ export const highlighterHandler = (e, observer, after) => {
         if (node) {
             highlightedNodes.add(node)
             const pos = getHighlightPosition(node)
-            hightlighter.style.top = pos.top-1 + 'px'
-            hightlighter.style.left = pos.left-1 + 'px'
+            // document coordinates for overlays that scroll with the page (see getDocumentOrigin)
+            const o = pageAnchored ? (origin || (origin = getDocumentOrigin())) : {top: 0, left: 0}
+            hightlighter.style.top = roundPx(pos.top - 1 - o.top) + 'px'
+            hightlighter.style.left = roundPx(pos.left - 1 - o.left) + 'px'
             hightlighter.style.width = pos.width+2 + 'px'
             hightlighter.style.height = pos.height+2 + 'px'
 
@@ -480,8 +545,9 @@ export const highlighterHandler = (e, observer, after) => {
 
             const toolbar = byUid('data-toolbar')
             if (toolbar) {
-                toolbar.style.top = pos.top + 'px'
-                toolbar.style.left = pos.left + 'px'
+                const to = toolbar.hasAttribute('data-page-anchored') ? (origin || (origin = getDocumentOrigin())) : {top: 0, left: 0}
+                toolbar.style.top = roundPx(pos.top - to.top) + 'px'
+                toolbar.style.left = roundPx(pos.left - to.left) + 'px'
                 toolbar.style.height = pos.height + 'px'
                 applyScrollClip(toolbar, clip, pos.top, pos.left)
             }

@@ -311,6 +311,7 @@ Hook.on('Types', ({types}) => {
     const ownerGroup ={
                 name: 'ownerGroup',
                 hideColumnInTypesByDefault: false,
+                bulkEditable: true,
                 access: {
                     ui: {
                         role: 'manage_user_group'

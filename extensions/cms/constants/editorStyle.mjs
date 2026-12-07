@@ -123,6 +123,15 @@ export const EDITOR_STYLE = `[data-force-inline-editor=true]{
 [_inlineeditor=true][data-isempty=true]:is(a){
   display:inline-block;
 }
+/* empty elements directly in a row that are no col (e.g. an empty link next to the cols): in the flex row the
+   min-width / label would take a column slot and push the cols to the next line (on the live page they have
+   no width). In the editor they get an own line over the full width, the cols stay as on the live page */
+.row > [_inlineeditor=true][data-isempty=true]:not(.col){
+  display:block;
+  flex:0 0 100%;
+  width:100%;
+  max-width:100%;
+}
 /* label only for empty text elements without class (not for e.g. empty cols / spacers; elements with a class
    may use their pseudo elements themselves, e.g. icons). ::after and :empty, which is updated while typing
    (data-isempty only after the next render) */
