@@ -48,6 +48,7 @@ import {clientAddress, isFromTrustedProxy} from '../util/host.mjs'
 import Cache from '../util/cache.mjs'
 import {decodeURIComponentSafe, regexRedirectUrl, doScreenCapture, removeOtherScreenshotVariants, createCanonicalSsrQuery} from './util/index.mjs'
 import {createSimpleEtag} from './util/etag.mjs'
+import {sendManifestWithDefaults} from './util/manifest.mjs'
 import {getDynamicConfig} from '../util/config.mjs'
 import {
     resolveUploadedFile,
@@ -1212,6 +1213,11 @@ const app = (USE_HTTPX ? httpx : http).createServer(options, async function (req
                         mappedFile = path.join(hostrule._basedir, mappedTarget)
                     }
                     //console.log('mapped file: ' + mappedFile)
+                    // manifest.json of the hostrule: missing start_url, display and scope get defaults
+                    if (mappedFile && urlPathname === '/manifest.json' && mappedFile.endsWith('.json') &&
+                        await sendManifestWithDefaults(req, res, {filename: mappedFile, headers, cacheControl: HOSTRULE_FILE_CACHE_CONTROL})) {
+                        return
+                    }
                     if (mappedFile && await sendFileFromDir(req, res, {filename: mappedFile, headers, parsedUrl: mappedParsedUrl, cacheControl: HOSTRULE_FILE_CACHE_CONTROL})) {
                         return
                     }
