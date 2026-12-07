@@ -308,6 +308,9 @@ const GenericResolver = {
                 + (Object.keys(match).length > 0 ? JSON.stringify(match) : '')
                 + context.lang
                 + JSON.stringify(otherOptions)
+                // the requested fields change the result (e.g. api system/generictype2csv: same filter,
+                // different attribut) - without them different projections shared one cache entry
+                + JSON.stringify(data)
             )
 
             if (cacheOpts.cachePolicy !== 'cache-only') {
