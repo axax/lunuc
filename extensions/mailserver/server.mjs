@@ -3,6 +3,8 @@ import IMAPServer from './imap/index.mjs'
 import Hook from '../../util/hook.cjs'
 import schemaGen from './gensrc/schema.mjs'
 import resolverGen from './gensrc/resolver.mjs'
+import schema from './schema/index.mjs'
+import resolver from './resolver/index.mjs'
 import {deepMergeToFirst} from '../../util/deepMerge.mjs'
 import {ObjectId} from 'mongodb'
 import {
@@ -18,11 +20,14 @@ import {simpleParser} from 'mailparser'
 // Hook to add mongodb resolver
 Hook.on('resolver', ({db, resolvers}) => {
     deepMergeToFirst(resolvers, resolverGen(db))
+    // view / download of a message in the admin ui
+    deepMergeToFirst(resolvers, resolver(db))
 })
 
 // Hook to add mongodb schema
 Hook.on('schema', ({schemas}) => {
     schemas.push(schemaGen)
+    schemas.push(schema)
 })
 
 

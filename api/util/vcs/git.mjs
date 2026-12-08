@@ -36,8 +36,9 @@ const parseBranch = (line) => {
 }
 
 const readStatus = async (root) => {
-    // normal: a folder that only contains new files is one entry ("logs/") instead of every file in it
-    const out = (await runGit(root, ['status', '--porcelain=v1', '-z', '--branch', '--untracked-files=normal'])).toString('utf8')
+    // all: every new file is listed on its own (also inside new folders), so it can be opened / diffed;
+    // ignored files stay hidden and MAX_STATUS_FILES limits huge new folders
+    const out = (await runGit(root, ['status', '--porcelain=v1', '-z', '--branch', '--untracked-files=all'])).toString('utf8')
     const parts = out.split('\0')
     const result = parts[0].startsWith('## ') ? parseBranch(parts[0]) : {}
     const files = []

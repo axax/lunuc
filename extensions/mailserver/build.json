@@ -160,15 +160,17 @@
             "username",
             "host"
           ],
-          "index": 1
+          "index": 1,
+          "tab": "elements.generalTab"
         },
         {
           "name": "mailAccountFolder",
           "type": "MailAccountFolder",
-          "pickerField": ["path"],
+          "pickerField": [
+            "path"
+          ],
           "multi": false,
           "index": 1,
-
           "compoundIndex": [
             {
               "unique": false,
@@ -177,46 +179,58 @@
                 "flags": 1
               }
             }
-          ]
+          ],
+          "tab": "elements.generalTab"
         },
         {
           "name": "flags",
-          "label": "Falgs",
+          "label": "Flags",
           "enum": [
             {
-              "value":"\\Recent",
+              "value": "\\Recent",
               "name": "Recent"
             },
             {
-              "value":"\\Deleted",
+              "value": "\\Deleted",
               "name": "Deleted"
             },
             {
-              "value":"\\Draft",
+              "value": "\\Draft",
               "name": "Draft"
             },
             {
-              "value":"\\Flagged",
+              "value": "\\Flagged",
               "name": "Flagged"
             },
             {
-              "value":"\\Answered",
+              "value": "\\Answered",
               "name": "Answered"
             },
             {
-              "value":"\\Seen",
+              "value": "\\Seen",
               "name": "Seen"
             }
           ],
           "multi": true,
-          "index": 1
+          "index": 1,
+          "tab": "elements.generalTab"
         },
         {
-          "name": "modseq",
-          "label": "modseq",
+          "name": "spamScore",
+          "label": "Spam score",
           "type": "Float",
           "uitype": "number",
-          "index": 1
+          "index": 1,
+          "tab": "elements.generalTab"
+        },
+        {
+          "name": "data",
+          "type": "Object",
+          "uitype": "json",
+          "alwaysLoad": false,
+          "hideColumnInTypes": true,
+          "tab": "content",
+          "fullWidth": true
         },
         {
           "name": "uid",
@@ -240,34 +254,31 @@
                 "modseq": 1
               }
             }
-          ]
+          ],
+          "tab": "technical"
         },
         {
-          "name": "data",
-          "type": "Object",
-          "uitype": "json",
-          "alwaysLoad": false,
-          "hideColumnInTypes": true
-        },
-        {
-          "name": "spamScore",
-          "label": "Spam score",
+          "name": "modseq",
+          "label": "modseq",
           "type": "Float",
           "uitype": "number",
-          "index": 1
+          "index": 1,
+          "tab": "technical"
         },
         {
           "name": "rawHash",
           "label": "Raw hash",
           "description": "sha256 of the original message, stored in BACKUP_DIR/mailraw/<mailAccount>/<rawHash>.eml (index {mailAccount, rawHash} is created by the imap server on start)",
-          "hideColumnInTypes": true
+          "hideColumnInTypes": true,
+          "tab": "technical"
         },
         {
           "name": "rawSize",
           "label": "Raw size",
           "type": "Float",
           "uitype": "number",
-          "hideColumnInTypes": true
+          "hideColumnInTypes": true,
+          "tab": "technical"
         },
         {
           "name": "extraHeaders",
@@ -275,7 +286,9 @@
           "description": "headers added by this server (e.g. x-spam-*), prepended to the original message when it is delivered",
           "type": "Object",
           "uitype": "json",
-          "hideColumnInTypes": true
+          "hideColumnInTypes": true,
+          "tab": "technical",
+          "fullWidth": true
         }
       ]
     }
