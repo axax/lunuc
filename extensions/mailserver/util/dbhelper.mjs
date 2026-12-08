@@ -205,13 +205,15 @@ export const deleteMessagesForFolderByUids = async (db, folder, uids) => {
 /* ---------------- original (raw) messages ---------------- */
 
 const MINIMAL_DATA_FIELDS = ['subject', 'date', 'messageId', 'inReplyTo', 'references', 'priority']
-const PREVIEW_LENGTH = 240
+// enough for the own text of practically every mail, quoted text is left out anyway
+const SEARCH_TEXT_LENGTH = 10000
 
 /*
- Short plain text of a message for lists and the webmail search: without quoted
- lines ("> ..."), whitespace collapsed. html is only used if there is no text.
+ Plain text of a message for the webmail search and list preview: without quoted
+ lines ("> ..."), whitespace collapsed, at most SEARCH_TEXT_LENGTH characters.
+ html is only used if there is no text part.
  */
-export const createMailPreview = (data) => {
+export const createMailSearchText = (data) => {
     let text = data && typeof data.text === 'string' ? data.text : ''
     if (!text && data && typeof data.html === 'string') {
         text = data.html
@@ -227,7 +229,7 @@ export const createMailPreview = (data) => {
         .join(' ')
         .replace(/\s+/g, ' ')
         .trim()
-        .substring(0, PREVIEW_LENGTH)
+        .substring(0, SEARCH_TEXT_LENGTH)
 }
 const MINIMAL_ADDRESS_FIELDS = ['from', 'sender', 'to', 'cc', 'bcc', 'replyTo']
 const MINIMAL_ATTACHMENT_FIELDS = ['filename', 'contentType', 'contentDisposition', 'size', 'checksum', 'cid', 'related']
@@ -235,7 +237,7 @@ const MINIMAL_ATTACHMENT_FIELDS = ['filename', 'contentType', 'contentDispositio
 /*
  What is kept in the db for a message whose original is stored as file: only
  what is needed for listing, local imap search (subject, addresses, message-id,
- threading, date), a short text preview and an overview of the attachments. Text, html, all other
+ threading, date), the plain text for search and preview and an overview of the attachments. Text, html, all other
  headers and the attachment contents are read from the original when needed.
  */
 export const minimizeMailData = (data) => {
@@ -243,9 +245,9 @@ export const minimizeMailData = (data) => {
         return data
     }
     const minimal = {}
-    const preview = typeof data.preview === 'string' ? data.preview : createMailPreview(data)
-    if (preview) {
-        minimal.preview = preview
+    const searchText = typeof data.searchText === 'string' ? data.searchText : createMailSearchText(data)
+    if (searchText) {
+        minimal.searchText = searchText
     }
     for (const key of MINIMAL_DATA_FIELDS) {
         if (data[key] !== undefined && data[key] !== null) {

@@ -259,9 +259,8 @@
         {
           "name": "rawHash",
           "label": "Raw hash",
-          "description": "sha256 of the original message, stored in BACKUP_DIR/mailraw/<mailAccount>/<rawHash>.eml",
-          "hideColumnInTypes": true,
-          "index": 1
+          "description": "sha256 of the original message, stored in BACKUP_DIR/mailraw/<mailAccount>/<rawHash>.eml (index {mailAccount, rawHash} is created by the imap server on start)",
+          "hideColumnInTypes": true
         },
         {
           "name": "rawSize",
