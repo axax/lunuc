@@ -59,6 +59,49 @@ Hook.on('NewUserCreated', async ({meta, email, insertResult, db, language}) => {
     }
 })
 
+// One-click unsubscribe (RFC 8058) for the List-Unsubscribe header of newsletters
+// POST (mail client, body "List-Unsubscribe=One-Click") -> unsubscribe directly, no page/js involved
+// GET (older clients, people opening the link) -> redirect to the unsubscribe page
+Hook.on('appready', ({db, app}) => {
+    app.all('/graphql/newsletter/unsubscribe', async (req, res) => {
+        const {email, token, mailing, page} = req.query || {}
+
+        if (typeof email !== 'string' || typeof token !== 'string' || !email || !token) {
+            res.status(400).type('text/plain').send('Invalid unsubscribe link')
+            return
+        }
+
+        if (req.method === 'GET' || req.method === 'HEAD') {
+            const params = new URLSearchParams({email, token})
+            if (typeof mailing === 'string' && mailing) {
+                params.set('mailing', mailing)
+            }
+            // only relative paths on the same host (no "//host" or "/\host" -> no open redirect)
+            const target = typeof page === 'string' && /^\/(?![\/\\])[^?#\s]*$/.test(page) ? page : '/core/unsubscribe-newsletter'
+            res.redirect(302, `${target}?${params.toString()}`)
+            return
+        }
+
+        if (req.method !== 'POST') {
+            res.status(405).type('text/plain').send('Method not allowed')
+            return
+        }
+
+        try {
+            await resolver(db).Query.unsubscribeNewsletter({
+                email,
+                token,
+                mailing: typeof mailing === 'string' && ObjectId.isValid(mailing) ? mailing : undefined
+            }, {context: {}})
+            console.log(`newsletter: one-click unsubscribe for ${email}`)
+            res.status(200).type('text/plain').send('Unsubscribed')
+        } catch (e) {
+            console.error('newsletter: one-click unsubscribe failed', e)
+            res.status(500).type('text/plain').send('Error')
+        }
+    })
+})
+
 Hook.on('UserConfirmed', async ({context,db, user}) => {
     if (user && user.meta && user.meta.newsletter) {
         // also confirm newsletter

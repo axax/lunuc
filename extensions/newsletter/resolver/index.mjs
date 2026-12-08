@@ -103,6 +103,14 @@ export default db => ({
 
             console.log(`sendNewsletter: ${subscribers.length} subscriber(s) selected for mailing ${mailing}`)
 
+            // page that GET requests of the List-Unsubscribe link are redirected to (relative path,
+            // e.g. "/lixs/newsletter/abmelden"); from the mailing settings or the global MailSettings
+            let unsubscribePage = settings && settings.unsubscribePage
+            if (!unsubscribePage) {
+                const values = await Util.keyValueGlobalMap(db, req.context, ['MailSettings'])
+                unsubscribePage = values.MailSettings && values.MailSettings.unsubscribePage
+            }
+
             const sentToEmailAddresses = []
             const failedEmailAddresses = []
 
@@ -161,20 +169,20 @@ export default db => ({
                     sub.mailing = mailing
 
                     const listHeader = {}
+                    let extraHeaders
 
-                    if(unsubscribeHeader){
-                        // List-Help: <mailto:admin@example.com?subject=help>
-                        //help: 'admin@example.com?subject=help',
-                        // List-Unsubscribe: <http://example.com> (Comment)
+                    // on by default (gmail/yahoo require one-click unsubscribe for bulk mail),
+                    // only off if the mailing sets unsubscribeHeader to false explicitly
+                    if(unsubscribeHeader !== false && sub.token){
+                        // List-Unsubscribe: <https://host/graphql/newsletter/unsubscribe?...> (RFC 8058 one-click)
+                        // POST -> unsubscribes directly, GET -> redirect to the unsubscribe page
                         listHeader.unsubscribe = {
-                            url: `${(req.isHttps ? 'https://' : 'http://')}${getHostFromHeaders(req.headers)}/core/unsubscribe-newsletter?email=${sub.email}&token=${sub.token}&mailing=${sub.mailing}`,
+                            url: `${(req.isHttps ? 'https://' : 'http://')}${getHostFromHeaders(req.headers)}/graphql/newsletter/unsubscribe?email=${encodeURIComponent(sub.email)}&token=${encodeURIComponent(sub.token)}&mailing=${encodeURIComponent(sub.mailing)}${unsubscribePage ? '&page=' + encodeURIComponent(unsubscribePage) : ''}`,
                             comment: 'Unsubscribe'
                         }
+                        // nodemailer >= 10.6.1 includes List-Unsubscribe-Post in the dkim signature by default
+                        extraHeaders = {'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click'}
                     }
-                    /*const headers = {
-                        'List-Unsubscribe': `<${(req.isHttps ? 'https://' : 'http://')}${getHostFromHeaders(req.headers)}/core/unsubscribe-newsletter?email=${sub.email}&token=${sub.token}&mailing=${sub.mailing}>, <mailto:info@onyou.ch>`,
-                        'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click'
-                    }*/
 
 
                     let finalSubject = subject,
@@ -288,6 +296,7 @@ export default db => ({
                         body,
                         text: finalText,
                         headerList: listHeader,
+                        headers: extraHeaders,
                         req,
                         settings
                     })

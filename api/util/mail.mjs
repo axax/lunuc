@@ -201,8 +201,11 @@ ${finalHtml}
                     dkim: currentMailSettings.dkim,
                     tls: {
                         // do not fail on invalid certs
-                        rejectUnauthorized: false
+                        rejectUnauthorized: false,
+                        // tls options from MailSettings (e.g. minVersion, ciphers) override the defaults
+                        ...currentMailSettings.tls
                     },
+                    requireTLS: !!currentMailSettings.requireTLS,
                     connectionTimeout: currentMailSettings.connectionTimeout || 120000,
                     socketTimeout: currentMailSettings.socketTimeout || 1220000
                 }
