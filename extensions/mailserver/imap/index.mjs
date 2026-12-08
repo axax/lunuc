@@ -14,7 +14,7 @@ import {
     getMessageUidsForFolderId,
     getMessagesForFolder,
     getFolderForMailAccountById,
-    deleteMessagesForFolderByUids, getAttachmentContentFromFileAsync,
+    deleteMessagesForFolderByUids,
     incrementFolderCounters,
     storeRawMessage,
     readRawMessage,
@@ -33,7 +33,6 @@ import {dynamicSettings} from '../../../api/util/settings.mjs'
 import GenericResolver from '../../../api/resolver/generic/genericResolver.mjs'
 import Hook from '../../../util/hook.cjs'
 import Util from '../../../client/util/index.mjs'
-import Cache from '../../../util/cache.mjs'
 import {hasTooManyInvalidLoginAttempts, addInvalidLoginAttempt, clearInvalidLoginAttempt} from '../../../api/util/loginBlocker.mjs'
 
 // more lenient than the default (5 / 180s): mail clients open several
@@ -43,16 +42,6 @@ const IMAP_LOGIN_LOCKOUT_OPTIONS = {maxAttempts: 10, delayInSec: 180}
 // open port 993 on your server
 // sudo ufw allow 993
 
-
-// prefix for cached mime trees, so they can be cleared selectively via Cache.clearStartWith
-const MIME_TREE_CACHE_PREFIX = 'imapMimeTree_'
-
-// clients fetch structure and body parts in separate calls, sometimes minutes apart,
-// so the composed message has to stay available long enough to cover all of them
-const MIME_TREE_CACHE_TTL = 60 * 60 * 1000
-
-// large messages are usually fetched in one go and would bloat the heap
-const MIME_TREE_CACHE_MAX_SIZE = 10 * 1024 * 1024
 
 /*
  Small LRU cache for stored originals. Clients fetch structure and body parts in
@@ -122,37 +111,6 @@ const getDeliveredSize = (message) => {
     return size
 }
 
-
-/*
- getAttachmentContentFromFileAsync may return a BSON Binary (mongodb driver), a Buffer,
- a string or a serialized buffer object. MailComposer only accepts strings, Buffers
- or streams, everything else fails with "chunk argument must be of type string or
- an instance of Buffer" as soon as nodemailer writes it to the stream.
- */
-function normalizeAttachmentContent(content) {
-    if (content === null || content === undefined) {
-        return content
-    }
-    if (typeof content === 'string' || Buffer.isBuffer(content)) {
-        return content
-    }
-    // BSON Binary exposes the raw bytes via value(true)
-    if (typeof content.value === 'function') {
-        return Buffer.from(content.value(true))
-    }
-    // BSON Binary of older drivers and similar wrappers keep the bytes in .buffer
-    if (content.buffer) {
-        return Buffer.from(content.buffer)
-    }
-    // serialized buffer: {type:'Buffer', data:[...]}
-    if (content.type === 'Buffer' && Array.isArray(content.data)) {
-        return Buffer.from(content.data)
-    }
-    if (content instanceof ArrayBuffer || ArrayBuffer.isView(content)) {
-        return Buffer.from(content)
-    }
-    return content
-}
 
 // search terms that can be answered from the stored fields alone,
 // without composing the message and building a mime tree.
@@ -439,150 +397,54 @@ function matchLocally(message, query, getIdate) {
 }
 
 /*
- reads the file based attachment contents of a message without blocking the
- event loop (one after the other to keep the memory peak low). The result is
- handed to buildMessageData, which then does not have to read synchronously.
+ Placeholder for a message whose original can't be read (file missing). Built
+ from the stored headers, stable over time (fixed date and message-id), so the
+ client keeps a consistent message instead of an error.
  */
-async function loadAttachmentContents(db, message) {
-    if (!Array.isArray(message.data?.attachments)) {
-        return undefined
+function composeUnavailableMessage(message) {
+    const data = message.data || {}
+    let date = new Date(data.date || Util.dateFromObjectId(message._id.toString(), new Date()))
+    if (isNaN(date.getTime())) {
+        date = Util.dateFromObjectId(message._id.toString(), new Date())
     }
-    const contents = []
-    for (const att of message.data.attachments) {
-        contents.push(await getAttachmentContentFromFileAsync(att, {db, message}))
-    }
-    return contents
-}
-
-// loadedContents: result of loadAttachmentContents (same order as
-// message.data.attachments) - attachments are never read here
-function buildMessageData(db, message, loadedContents) {
-    const messageData = {
-        from: message.data.from?.text,
-        sender: message.data.sender?.text,
-        to: message.data.to?.text,
-        replyTo: message.data.replyTo?.text,
-        inReplyTo: message.data.inReplyTo,
-        references: message.data.references,
-        messageId: message.data.messageId,
-        cc: message.data.cc?.text,
-        bcc: message.data.bcc?.text,
-        subject: message.data.subject,
-        text: message.data.text,
-        html: message.data.html,
-        date: new Date(message.data.date || Util.dateFromObjectId(message._id.toString(), new Date())).toUTCString(),
-        attachments: Array.isArray(message.data.attachments) ? message.data.attachments.map((att, attIndex) => {
-            const attachmentContent = normalizeAttachmentContent(loadedContents[attIndex])
-            return {
-                filename: att.filename,
-                content: attachmentContent,
-                contentType: att.contentType,
-                cid: att.cid,
-                // encoding describes how a given content string is encoded,
-                // a Buffer already holds the decoded bytes
-                encoding: Buffer.isBuffer(attachmentContent)
-                    ? undefined
-                    : (att.encoding !== 'quoted-printable' ? att.encoding : undefined),
-                contentDisposition: att.contentDisposition,
-            }
-        }) : [],
-    }
-
-    if (message.data.headers) {
-        ['x-spam-reason', 'x-spam-score'].forEach(headerKey => {
-            if (message.data.headers[headerKey]) {
-                if (!messageData.headers) {
-                    messageData.headers = {}
-                }
-                messageData.headers[headerKey.toLowerCase()] = message.data.headers[headerKey]
-            }
-        })
-    }
-
-    if (messageData.date === 'Invalid Date') {
-        messageData.date = new Date().toUTCString()
-    }
-
-    return messageData
+    return new Promise((resolve, reject) => {
+        new MailComposer({
+            from: data.from?.text,
+            to: data.to?.text,
+            cc: data.cc?.text,
+            subject: data.subject,
+            messageId: data.messageId || `<${message._id}@lunuc.invalid>`,
+            inReplyTo: data.inReplyTo,
+            references: data.references,
+            date: date.toUTCString(),
+            text: 'Der Inhalt dieser Nachricht ist auf dem Server nicht mehr verfügbar.\r\n'
+        }).compile().build((err, raw) => err ? reject(err) : resolve(raw))
+    })
 }
 
 /*
- composes the raw message and caches it, so fetch and search always operate on the
- identical byte stream and the same mime boundaries.
- the cache key must not contain modseq: the mime boundaries generated by MailComposer
- are random, and a flag change (e.g. \Seen on open) between the BODYSTRUCTURE fetch and
- the following BODY[..] fetch would otherwise hand the client two different messages.
- messageData is only returned when the message was actually composed, on a cache hit
- it is null.
+ The message as delivered to imap clients: the stored original (with extraHeaders),
+ byte by byte as received. Cached briefly, clients fetch structure and parts in
+ separate commands.
  */
 function composeMessage(db, message, logger, sessionId) {
-    // messages with a stored original are delivered byte by byte as received
-    if (message.rawHash && message.mailAccount) {
-        const cacheKey = `${message._id}:${message.rawHash}`
-        const cached = rawCacheGet(cacheKey)
-        if (cached) {
-            return Promise.resolve({raw: cached, messageData: null})
-        }
-        return readRawMessage(message)
-            .then(raw => {
-                rawCacheSet(cacheKey, raw)
-                return {raw, messageData: null}
-            })
-            .catch(err => {
-                // file missing or unreadable: fall back to the parsed data
-                if (logger) {
-                    logger.error('[%s] could not read raw message %s (uid %s): %s', sessionId, message.rawHash, message.uid, err.message)
-                }
-                return composeMessageFromData(db, message, logger, sessionId)
-            })
+    const cacheKey = `${message._id}:${message.rawHash || 'unavailable'}`
+    const cached = rawCacheGet(cacheKey)
+    if (cached) {
+        return Promise.resolve({raw: cached, messageData: null})
     }
-    return composeMessageFromData(db, message, logger, sessionId)
-}
+    const read = message.rawHash && message.mailAccount
+        ? readRawMessage(message).catch(err => {
+            if (logger) {
+                logger.error('[%s] could not read raw message %s (uid %s): %s', sessionId, message.rawHash, message.uid, err.message)
+            }
+            return composeUnavailableMessage(message)
+        })
+        : composeUnavailableMessage(message)
 
-// builds the message from the parsed data (messages stored before originals were kept)
-function composeMessageFromData(db, message, logger, sessionId) {
-    return new Promise((resolve, reject) => {
-        const cacheKey = `${MIME_TREE_CACHE_PREFIX}${message._id}`
-        const cached = Cache.get(cacheKey)
-        if (cached) {
-            return resolve({raw: cached, messageData: null})
-        }
-
-        // attachment files are read asynchronously first, then the message
-        // data is built exactly as before
-        loadAttachmentContents(db, message).then(loadedContents => {
-
-        let messageData
-        try {
-            messageData = buildMessageData(db, message, loadedContents)
-        } catch (err) {
-            return reject(err)
-        }
-
-        const composerInput = {
-            ...messageData,
-            // shallow clone instead of a JSON roundtrip, so attachment buffers
-            // are not serialized into {type:'Buffer',data:[...]} objects
-            attachments: messageData.attachments.map(att => ({...att}))
-        }
-
-        try {
-            new MailComposer(composerInput).compile().build((err, builtMailMessage) => {
-                if (err) {
-                    return reject(err)
-                }
-                if (builtMailMessage.length <= MIME_TREE_CACHE_MAX_SIZE) {
-                    Cache.set(cacheKey, builtMailMessage, MIME_TREE_CACHE_TTL)
-                } else if (logger) {
-                    logger.debug('[%s] message with uid "%s" too large to cache (%s bytes)', sessionId, message.uid, builtMailMessage.length)
-                }
-                resolve({raw: builtMailMessage, messageData})
-            })
-        } catch (err) {
-            reject(err)
-        }
-
-        }).catch(reject)
+    return read.then(raw => {
+        rawCacheSet(cacheKey, raw)
+        return {raw, messageData: null}
     })
 }
 
@@ -991,25 +853,25 @@ const startListening = async (db, context) => {
         }
 
         // keep the original, so clients get back exactly what they stored (all headers,
-        // e.g. the ones mail clients use to recognize their drafts)
-        let rawInfo = null
+        // e.g. the ones mail clients use to recognize their drafts). Without it the
+        // message is not accepted: the client keeps it and tries again
+        let rawInfo
         try {
             rawInfo = await storeRawMessage(session.user.id, raw)
         } catch (err) {
             logger.error('[%s] could not store raw message: %s', session.id, err.message)
+            return callback(err)
         }
 
         const insertResult = await MailserverResolver(db).Mutation.createMailAccountMessage({
             mailAccount: session.user.id,
             mailAccountFolder: folder._id,
             flags: flags ? flags.filter(f=>!!f): [],
-            // with a stored original only the minimum is kept in the db
-            data: rawInfo ? minimizeMailData(data) : data
+            rawHash: rawInfo.rawHash,
+            rawSize: rawInfo.rawSize,
+            // only the minimum is kept in the db, everything else is in the original
+            data: minimizeMailData(data)
         }, {context}, {skipCheck: true, publish: false})
-
-        if (rawInfo) {
-            await setRawMessageFields(db, folder._id, insertResult.uid, rawInfo)
-        }
 
         this.notifier.addEntries(
             session,
@@ -1192,56 +1054,38 @@ const startListening = async (db, context) => {
             return callback(null, 'TRYCREATE')
         }
 
-        const sourceMessages = await getMessagesForFolder(db,sourceFolder._id,{uid: { $in: update.messages }})
+        const sourceMessages = await getMessagesForFolder(db, sourceFolder._id, {uid: {$in: update.messages}},
+            {uid: 1, flags: 1, data: 1, spamScore: 1, rawHash: 1, rawSize: 1, extraHeaders: 1, mailAccount: 1})
 
-        let sourceUid = sourceMessages.map(f=>f.uid)
-        let destinationUid = []
-        let entries = []
-
+        const sourceUid = []
+        const destinationUid = []
+        const entries = []
 
         for (const sourceMessage of sourceMessages) {
-
-
-            const destinationMessage = JSON.parse(JSON.stringify(sourceMessage))
-
-            // messages with an original have no attachment content in the db
-            if(!sourceMessage.rawHash && destinationMessage?.data?.attachments?.length) {
-
-                for(const attachment of destinationMessage.data.attachments) {
-                    attachment.content = await getAttachmentContentFromFileAsync(attachment, {db, message: destinationMessage})
-                }
-            }
-
-
-            destinationMessage.mailAccountFolder = destinationFolder._id
-            delete destinationMessage.uid
-            delete destinationMessage.modseq
-            //delete desitnationMessage.flags
-            delete destinationMessage._id
-            if(destinationMessage.flags){
-                destinationMessage.flags = destinationMessage.flags.filter(f=>!!f)
-            }
-
-
-            const insertResult = await MailserverResolver(db).Mutation.createMailAccountMessage(destinationMessage, {context}, {skipCheck:true})
-
-            destinationMessage.uid = insertResult.uid
-            destinationUid.push(destinationMessage.uid)
-
             // the copy references the same original file (same account, same folder on disk)
-            if (sourceMessage.rawHash) {
-                await setRawMessageFields(db, destinationFolder._id, insertResult.uid, {
-                    rawHash: sourceMessage.rawHash,
-                    rawSize: sourceMessage.rawSize,
-                    extraHeaders: sourceMessage.extraHeaders || []
-                })
+            const insertResult = await MailserverResolver(db).Mutation.createMailAccountMessage({
+                mailAccount: session.user.id,
+                mailAccountFolder: destinationFolder._id,
+                flags: (sourceMessage.flags || []).filter(flag => !!flag),
+                data: sourceMessage.data,
+                spamScore: sourceMessage.spamScore,
+                rawHash: sourceMessage.rawHash,
+                rawSize: sourceMessage.rawSize
+            }, {context}, {skipCheck: true, publish: false})
+
+            // extraHeaders is an array: written directly, createEntity would treat it as a json string
+            if (Array.isArray(sourceMessage.extraHeaders) && sourceMessage.extraHeaders.length) {
+                await setRawMessageFields(db, destinationFolder._id, insertResult.uid, {extraHeaders: sourceMessage.extraHeaders})
             }
+
+            sourceUid.push(sourceMessage.uid)
+            destinationUid.push(insertResult.uid)
 
             // do not write directly to stream, use notifications as the currently selected mailbox might not be the one that receives the message
             entries.push({
                 command: 'EXISTS',
-                uid: destinationMessage.uid,
-                modseq: await getMessageModseq(destinationFolder._id, destinationMessage.uid)
+                uid: insertResult.uid,
+                modseq: await getMessageModseq(destinationFolder._id, insertResult.uid)
             })
         }
 
@@ -1673,15 +1517,7 @@ const startListening = async (db, context) => {
 
             // fallback: body searches need the composed mime tree
             try {
-                let source = message
-                if (useLocalMatching && !message.rawHash) {
-                    // the local projection is partial, an old message needs its full data to be composed
-                    const full = await db.collection('MailAccountMessage').findOne(
-                        {_id: message._id},
-                        {projection: {data: 1, mailAccount: 1, rawHash: 1, extraHeaders: 1}}
-                    )
-                    source = {...message, ...(full || {})}
-                }
+                const source = message
                 const idate = new Date(source.data?.date ||
                     Util.dateFromObjectId(message._id.toString(), new Date()))
                 const {raw} = await composeMessage(db, source, logger, session.id)
@@ -1717,8 +1553,7 @@ const startListening = async (db, context) => {
 
 
 const stopListening = () => {
-    // free composed mime trees and cached originals, they can take up a lot of memory
-    Cache.clearStartWith(MIME_TREE_CACHE_PREFIX)
+    // free cached originals, they can take up a lot of memory
     rawCacheClear()
 }
 

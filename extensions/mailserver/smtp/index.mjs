@@ -411,47 +411,36 @@ const startListening = async (db, context) => {
                                 const inbox = await getFolderForMailAccount(db, mailAccount._id, isSpam ? 'Junk' : 'INBOX')
 
 
-                                // always set (also for ham) so near misses can be analyzed;
-                                // set per account, data is shared between the accounts of this loop
-                                data.headers.set('x-spam-status', `${isSpam ? 'Yes' : 'No'}, score=${spamScore} required=${spamThreshold}`)
-                                data.headers.set('x-spam-score', spamScore)
-                                data.headers.set('x-spam-reason', reason || '-')
-
-                                // stored per account (own folder on disk), before the message is created
-                                let rawInfo = null
+                                // stored per account (own folder on disk), before the message is created.
+                                // Without it the message is not accepted: 451 = temporary, the sender retries
+                                let rawInfo
                                 try {
                                     rawInfo = await storeRawMessage(mailAccount._id, raw)
                                 } catch (error) {
                                     console.error('could not store raw message', error.message)
+                                    return endWithError({message: 'Temporary storage error, please try again later', code: 451})
                                 }
 
                                 const insertResult = await mailserverResolver(db).Mutation.createMailAccountMessage({
                                     mailAccount: mailAccount._id,
                                     mailAccountFolder: inbox._id,
-                                    // with a stored original only the minimum is kept in the db.
-                                    // a new object: data is still needed for the next account and the redirect
-                                    // otherwise a copy: the create hook replaces large attachment contents
-                                    // with @FILE references, the redirect below needs the real content
-                                    data: rawInfo ? minimizeMailData(data) : {
-                                        ...data,
-                                        attachments: Array.isArray(data.attachments)
-                                            ? data.attachments.map(attachment => ({...attachment}))
-                                            : data.attachments
-                                    },
+                                    rawHash: rawInfo.rawHash,
+                                    rawSize: rawInfo.rawSize,
+                                    // only the minimum is kept in the db (a new object: data is still
+                                    // needed for the next account and the redirect)
+                                    data: minimizeMailData(data),
                                     spamScore
                                 }, {context}, {skipCheck: true, publish: false})
 
-                                if (rawInfo) {
-                                    // spam headers are prepended on delivery, the original file stays untouched
-                                    await setRawMessageFields(db, inbox._id, insertResult.uid, {
-                                        ...rawInfo,
-                                        extraHeaders: [
-                                            {key: 'X-Spam-Status', value: `${isSpam ? 'Yes' : 'No'}, score=${spamScore} required=${spamThreshold}`},
-                                            {key: 'X-Spam-Score', value: String(spamScore)},
-                                            {key: 'X-Spam-Reason', value: reason || '-'}
-                                        ]
-                                    })
-                                }
+                                // spam headers are prepended on delivery, the original file stays untouched.
+                                // An array: written directly, createEntity would treat it as a json string
+                                await setRawMessageFields(db, inbox._id, insertResult.uid, {
+                                    extraHeaders: [
+                                        {key: 'X-Spam-Status', value: `${isSpam ? 'Yes' : 'No'}, score=${spamScore} required=${spamThreshold}`},
+                                        {key: 'X-Spam-Score', value: String(spamScore)},
+                                        {key: 'X-Spam-Reason', value: reason || '-'}
+                                    ]
+                                })
 
                                 // push the new message to idling imap clients
                                 notifyNewMessage(mailAccount._id, inbox, insertResult?.uid).catch(err => {

@@ -5,13 +5,11 @@ import {ObjectId} from 'mongodb'
 import path from 'path'
 import fsp from 'fs/promises'
 import crypto from 'crypto'
-import Util from '../../../api/util/index.mjs'
-import GenericResolver from '../../../api/resolver/generic/genericResolver.mjs'
+import {simpleParser} from 'mailparser'
+import MailComposer from 'nodemailer/lib/mail-composer'
 
 const ROOT_DIR = path.resolve()
 const BACKUP_DIR_ABS = path.join(ROOT_DIR, config.BACKUP_DIR)
-const ATTACHMENT_DIR_ABS = path.join(BACKUP_DIR_ABS, 'attachments')
-const MAX_ATTACHMENT_SIZE_FOR_DB = 100000 // 100kb
 // original messages, one sub folder per mail account: mailraw/<mailAccountId>/<sha256>.eml
 const RAW_MESSAGE_DIR_ABS = path.join(BACKUP_DIR_ABS, 'mailraw')
 // orphaned files younger than this are kept by the cleanup (a store may still be in progress)
@@ -207,13 +205,37 @@ export const deleteMessagesForFolderByUids = async (db, folder, uids) => {
 /* ---------------- original (raw) messages ---------------- */
 
 const MINIMAL_DATA_FIELDS = ['subject', 'date', 'messageId', 'inReplyTo', 'references', 'priority']
+const PREVIEW_LENGTH = 240
+
+/*
+ Short plain text of a message for lists and the webmail search: without quoted
+ lines ("> ..."), whitespace collapsed. html is only used if there is no text.
+ */
+export const createMailPreview = (data) => {
+    let text = data && typeof data.text === 'string' ? data.text : ''
+    if (!text && data && typeof data.html === 'string') {
+        text = data.html
+            .replace(/<(style|script|head)\b[\s\S]*?<\/\1>/gi, ' ')
+            .replace(/<blockquote\b[\s\S]*?<\/blockquote>/gi, ' ')
+            .replace(/<[^>]+>/g, ' ')
+            .replace(/&nbsp;/gi, ' ')
+            .replace(/&amp;/gi, '&').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/&quot;/gi, '"')
+    }
+    return text
+        .split(/\r?\n/)
+        .filter(line => !line.trim().startsWith('>'))
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .substring(0, PREVIEW_LENGTH)
+}
 const MINIMAL_ADDRESS_FIELDS = ['from', 'sender', 'to', 'cc', 'bcc', 'replyTo']
 const MINIMAL_ATTACHMENT_FIELDS = ['filename', 'contentType', 'contentDisposition', 'size', 'checksum', 'cid', 'related']
 
 /*
  What is kept in the db for a message whose original is stored as file: only
  what is needed for listing, local imap search (subject, addresses, message-id,
- threading, date) and an overview of the attachments. Text, html, all other
+ threading, date), a short text preview and an overview of the attachments. Text, html, all other
  headers and the attachment contents are read from the original when needed.
  */
 export const minimizeMailData = (data) => {
@@ -221,6 +243,10 @@ export const minimizeMailData = (data) => {
         return data
     }
     const minimal = {}
+    const preview = typeof data.preview === 'string' ? data.preview : createMailPreview(data)
+    if (preview) {
+        minimal.preview = preview
+    }
     for (const key of MINIMAL_DATA_FIELDS) {
         if (data[key] !== undefined && data[key] !== null) {
             minimal[key] = data[key]
@@ -302,6 +328,99 @@ export const readRawMessage = async (message) => {
         .map(header => `${header.key}: ${String(header.value ?? '').replace(/[\r\n]+/g, ' ')}\r\n`)
         .join('')
     return Buffer.concat([Buffer.from(prefix, 'utf8'), buffer])
+}
+
+/*
+ Builds a message from parsed data (text, html, attachments with content, addresses).
+ Used for messages that are created without an original, e.g. the "Sent Messages"
+ copy of the webmail: the create hook turns them into a stored original.
+ */
+export const composeRawFromData = (data) => {
+    const address = value => value?.text || (Array.isArray(value?.value)
+        ? value.value.map(a => a.name ? `"${a.name}" <${a.address}>` : a.address).join(', ')
+        : value)
+    let date = new Date(data.date || Date.now())
+    if (isNaN(date.getTime())) {
+        date = new Date()
+    }
+    const mail = {
+        from: address(data.from),
+        sender: address(data.sender),
+        to: address(data.to),
+        cc: address(data.cc),
+        bcc: address(data.bcc),
+        replyTo: address(data.replyTo),
+        inReplyTo: data.inReplyTo,
+        references: data.references,
+        messageId: data.messageId || undefined,
+        subject: data.subject,
+        text: data.text,
+        html: data.html,
+        date: date.toUTCString(),
+        // the message stores Bcc for the sender's copy
+        keepBcc: true,
+        attachments: (Array.isArray(data.attachments) ? data.attachments : [])
+            .filter(attachment => attachment && attachment.content !== undefined && attachment.content !== null)
+            .map(attachment => ({
+                filename: attachment.filename,
+                content: Buffer.isBuffer(attachment.content) || typeof attachment.content === 'string'
+                    ? attachment.content
+                    : Buffer.from(attachment.content.buffer || attachment.content),
+                contentType: attachment.contentType,
+                cid: attachment.cid,
+                encoding: typeof attachment.content === 'string' ? attachment.encoding : undefined,
+                contentDisposition: attachment.contentDisposition
+            }))
+    }
+    return new Promise((resolve, reject) => {
+        new MailComposer(mail).compile().build((err, raw) => err ? reject(err) : resolve(raw))
+    })
+}
+
+/*
+ Parsed message (text, html, attachments with content) for webmail and similar
+ pages. Small LRU cache bounded by bytes: opening a mail, its inline images and an
+ attachment download parse the same message right after each other.
+ */
+const PARSED_CACHE_MAX_BYTES = 32 * 1024 * 1024
+const PARSED_CACHE_MAX_ENTRY_SIZE = 4 * 1024 * 1024
+const PARSED_CACHE_TTL = 5 * 60 * 1000
+const parsedCache = new Map()
+let parsedCacheBytes = 0
+
+const parsedCacheDelete = (key) => {
+    const entry = parsedCache.get(key)
+    if (entry) {
+        parsedCacheBytes -= entry.size
+        parsedCache.delete(key)
+    }
+}
+
+export const readParsedMessage = async (message) => {
+    if (!message?.rawHash || !message.mailAccount) {
+        // no original: whatever is stored
+        return message?.data || {}
+    }
+    const key = `${message.mailAccount}/${message.rawHash}`
+    const entry = parsedCache.get(key)
+    if (entry && entry.expires > Date.now()) {
+        parsedCache.delete(key)
+        parsedCache.set(key, entry)
+        return entry.parsed
+    }
+    parsedCacheDelete(key)
+
+    const raw = await readRawMessage({mailAccount: message.mailAccount, rawHash: message.rawHash})
+    const parsed = await simpleParser(raw, {keepCidLinks: true})
+
+    if (raw.length <= PARSED_CACHE_MAX_ENTRY_SIZE) {
+        parsedCache.set(key, {parsed, size: raw.length, expires: Date.now() + PARSED_CACHE_TTL})
+        parsedCacheBytes += raw.length
+        while (parsedCacheBytes > PARSED_CACHE_MAX_BYTES && parsedCache.size) {
+            parsedCacheDelete(parsedCache.keys().next().value)
+        }
+    }
+    return parsed
 }
 
 // links an already created message document to its original
@@ -443,102 +562,4 @@ export const getMailAccountsFromMailData = async (db, data) => {
         }
     }
     return mailAccounts
-}
-
-/**
- * Returns the content of an attachment. Content stored on disk ("@FILE:<name>")
- * is read without blocking the event loop (fs.promises), otherwise the stored
- * content is returned as is.
- */
-const loggedAttachmentErrors = new Set()
-
-export const getAttachmentContentFromFileAsync = async (attachment, {db, message})=>{
-    if(attachment.content && attachment.content.startsWith && attachment.content.startsWith('@FILE:')){
-        const fileAbs = path.join(ATTACHMENT_DIR_ABS, attachment.content.substring(6))
-        console.log('reading attachment from file: ', fileAbs)
-        try {
-            return await fsp.readFile(fileAbs, {encoding: attachment.encoding || 'base64'})
-        }catch (error){
-            console.error('Error reading attachment from file: ', error)
-            // log each missing file only once per process (the same mail is read again and again)
-            if (loggedAttachmentErrors.has(fileAbs)) {
-                return attachment.content
-            }
-            if (loggedAttachmentErrors.size > 5000) {
-                loggedAttachmentErrors.clear()
-            }
-            loggedAttachmentErrors.add(fileAbs)
-            GenericResolver.createEntity(db, {context: {lang: 'en'}}, 'Log', {
-                type: 'imap',
-                message: 'Error reading attachment from file: '+error.message,
-                meta: {message:{_id:message._id,attachment,fileAbs}}
-            })
-        }
-    }
-    return attachment.content
-}
-
-/**
- * Offloads large attachment content to disk and replaces attachment.content
- * with a "@FILE:<name>" marker, mirroring the encoding used by
- * getAttachmentContentFromFileAsync so read/write stay symmetric.
- *
- * Safety properties:
- * - Async / non-blocking (fs.promises instead of sync calls).
- * - Atomic, race-free write via the 'wx' flag: two concurrent writes of the
- *   same checksum+size can never both "win" the exists-check and clobber
- *   each other; the loser simply detects EEXIST and treats the file as
- *   already present.
- * - Write failures OTHER than "already exists" are rethrown instead of
- *   swallowed, so callers don't silently store an oversized attachment in
- *   MongoDB while believing it was offloaded to disk.
- */
-export const replaceAttachmentInMailData = async (attachment, identifier, {db}) => {
-
-    if (!(attachment.content &&
-        attachment.size > MAX_ATTACHMENT_SIZE_FOR_DB)) {
-        return
-    }
-
-    if (!Util.ensureDirectoryExistence(ATTACHMENT_DIR_ABS, true)) {
-        // Directory couldn't be created/verified - nothing we can safely do,
-        // leave attachment.content as-is (caller/DB will get the full payload).
-        console.warn(`could not ensure attachment directory for ${attachment.filename}, keeping content inline`)
-        return
-    }
-
-    console.warn(`attachment ${attachment.filename} is too big (${attachment.size} bytes) for db`)
-
-    // encoding used for on-disk storage must match what getAttachmentContentFromFileAsync
-    // will use when reading it back
-    const encoding = attachment.encoding || 'base64'
-
-    const fileName = `${identifier}_${attachment.checksum}_${attachment.size}_${attachment.filename ? attachment.filename.replace(/\//g, '\\u2215') : ''}.txt`
-    const fileAbs = path.join(ATTACHMENT_DIR_ABS, fileName)
-
-    try {
-        // 'wx' = exclusive create, fails with EEXIST if the file is already there.
-        // This makes "does it exist / write it" a single atomic filesystem op
-        // instead of the previous existsSync() + writeFileSync() race.
-        await fsp.writeFile(fileAbs, attachment.content, {encoding, flag: 'wx'})
-    } catch (error) {
-        if (error.code === 'EEXIST') {
-            // Another concurrent write (or a previous message with the same
-            // checksum/size) already stored this content - nothing to do.
-        } else {
-            console.error('Error writing attachment to file: ', error)
-            await GenericResolver.createEntity(db, {context: {lang: 'en'}}, 'Log', {
-                type: 'imap',
-                message: 'Error writing attachment to file: ' + error.message,
-                meta: {message: {attachment}, fileAbs}
-            })
-            // Rethrow: do NOT fall through and leave attachment.content as the
-            // full inline payload silently - caller must know this failed so
-            // it can decide (retry, reject the message, alert, etc.) rather
-            // than an oversized document quietly landing in MongoDB.
-            throw error
-        }
-    }
-
-    attachment.content = `@FILE:${fileName}`
 }

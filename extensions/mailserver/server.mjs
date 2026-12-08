@@ -7,10 +7,12 @@ import {deepMergeToFirst} from '../../util/deepMerge.mjs'
 import {ObjectId} from 'mongodb'
 import {
     getFolderForMailAccount,
-    getFolderForMailAccountById, getMailAccountsFromMailData, replaceAttachmentInMailData,
-    incrementFolderCounters, releaseRawMessages
+    getFolderForMailAccountById, getMailAccountsFromMailData,
+    incrementFolderCounters, releaseRawMessages,
+    composeRawFromData, storeRawMessage, minimizeMailData
 } from './util/dbhelper.mjs'
 import {isExtensionEnabled} from '../../gensrc/extensions-private.mjs'
+import {simpleParser} from 'mailparser'
 
 
 // Hook to add mongodb resolver
@@ -115,17 +117,20 @@ Hook.on(['typeBeforeCreate'], async ({db, type, data}) => {
         }
 
         if(mailAccount) {
-            if (data.data && data.data.attachments) {
-                // for...of + await instead of forEach: forEach ignores the
-                // returned promise, so a failed/slow disk write was never
-                // awaited and errors were silently lost. replaceAttachmentInMailData
-                // is now async, so we need to actually wait for each one.
-                for (const attachment of data.data.attachments) {
-                    await replaceAttachmentInMailData(attachment, mailAccount._id, {db})
-                }
-            }
-
             data.mailAccount = mailAccount._id
+
+            // every message has a stored original. imap and smtp store the original they
+            // received (rawHash is set), everything else (e.g. the "Sent Messages" copy of
+            // the webmail, the admin ui) only passes data: the original is built from it
+            if (!data.rawHash && data.data) {
+                const mailData = typeof data.data === 'string' ? JSON.parse(data.data) : data.data
+                const raw = await composeRawFromData(mailData)
+                const rawInfo = await storeRawMessage(mailAccount._id, raw)
+                data.rawHash = rawInfo.rawHash
+                data.rawSize = rawInfo.rawSize
+                // read back like any received message: sizes, inline images (related) etc.
+                data.data = minimizeMailData(await simpleParser(raw, {keepCidLinks: true}))
+            }
 
             let mailAccountFolder
             if (data.mailAccountFolder) {
