@@ -3,7 +3,7 @@ import {getBestMatchingHostRule, getHostRules} from '../../../util/hostrules.mjs
 import {simpleParser} from 'mailparser'
 import mailserverResolver from '../gensrc/resolver.mjs'
 import config from '../../../gensrc/config.mjs'
-import {getFolderForMailAccount, getMailAccountByEmail, getMailAccountsFromMailData, storeRawMessage, setRawMessageFields, minimizeMailData} from '../util/dbhelper.mjs'
+import {getFolderForMailAccount, getMailAccountByEmail, getMailAccountsFromMailData, getMailAccountsForRecipients, storeRawMessage, setRawMessageFields, minimizeMailData} from '../util/dbhelper.mjs'
 import {notifyNewMessage} from '../imap/index.mjs'
 import nodemailerDirectTransport from 'nodemailer-direct-transport'
 import nodemailer from 'nodemailer'
@@ -43,6 +43,39 @@ add Reverse-DNS (PTR-Record) -> service provider
 
 let serverPorts = {}
 const MAX_EMAIL_SIZE = 500000000 // 500 MB
+
+/*
+ Removes header fields (incl. folded continuation lines) from a raw message.
+ Used to drop a Bcc header before an original is sent on: Bcc recipients are
+ in the envelope, the header would reveal them to everyone.
+ */
+const removeHeaders = (raw, names) => {
+    const remove = names.map(name => name.toLowerCase())
+    let end = raw.indexOf('\r\n\r\n')
+    if (end < 0) {
+        end = raw.indexOf('\n\n')
+    }
+    if (end < 0) {
+        return raw
+    }
+    // latin1 maps every byte to one char and back, the header bytes stay unchanged
+    const lines = raw.subarray(0, end).toString('latin1').split(/\r?\n/)
+    const kept = []
+    let skip = false
+    for (const line of lines) {
+        if (/^[ \t]/.test(line)) {
+            // continuation of the previous header field
+            if (!skip) kept.push(line)
+            continue
+        }
+        skip = remove.includes(line.split(':')[0].trim().toLowerCase())
+        if (!skip) kept.push(line)
+    }
+    if (kept.length === lines.length) {
+        return raw
+    }
+    return Buffer.concat([Buffer.from(kept.join('\r\n'), 'latin1'), raw.subarray(end)])
+}
 
 const normalizeIp = (ip) => String(ip || '').replace(/^::ffff:/i, '')
 const isOwnServerConnection = (session) => {
@@ -307,27 +340,29 @@ const startListening = async (db, context) => {
                         //console.log('onData send', data, settings.dkim)
 
                         const transporterResult = nodemailer.createTransport(transporter)
+
+                        // the recipients of the smtp session (envelope) - they include Bcc
+                        // recipients, which are usually not in the message headers at all
+                        const recipients = (session.envelope?.rcptTo || []).map(rcpt => rcpt.address).filter(Boolean)
                         try {
+                            // send the message exactly as the client composed it (Message-ID,
+                            // In-Reply-To, References and all other headers stay intact)
                             await transporterResult.sendMail({
-                                inReplyTo: data.messageId,
-                                subject: data.subject,
-                                text: data.text, //'Plaintext version of the message'
-                                html: data.html,
-                                attachments: data.attachments,
-                                to: data?.to?.value,
-                                replyTo: data?.replyTo?.value,
-                                cc: data?.cc?.value,
-                                bcc: data?.bcc?.value,
-                                from: data?.from?.text || fromMail,
+                                envelope: {
+                                    from: fromMail || data?.from?.value?.[0]?.address,
+                                    to: recipients
+                                },
+                                raw: removeHeaders(raw, ['bcc']),
                                 dkim: settings.dkim
                             })
                         }catch (error){
-                            console.log(`error sending email to ${data?.to?.text} from ${fromMail}`, error)
+                            console.log(`error sending email to ${recipients.join(', ')} from ${fromMail}`, error)
                             await GenericResolver.createEntity(db, {context:context}, 'Log', {
                                 location: 'mailserver',
                                 type: 'smtpError',
                                 message: error.message,
-                                meta: {error, data, fromMail}
+                                // no message content in the log
+                                meta: {error, fromMail, recipients, subject: data?.subject, messageId: data?.messageId}
                             })
                             return endWithError(error)
                         }
@@ -345,8 +380,13 @@ const startListening = async (db, context) => {
                             })
                         }
 
-                        // email received
-                        let mailAccounts = await getMailAccountsFromMailData(db, data)
+                        // email received: the local recipients are the ones of the smtp session
+                        // (envelope). The headers miss Bcc recipients and can name other
+                        // addresses (mailing lists, forwards). Headers only as fallback.
+                        let mailAccounts = await getMailAccountsForRecipients(db, session.envelope?.rcptTo)
+                        if (!mailAccounts.length) {
+                            mailAccounts = await getMailAccountsFromMailData(db, data)
+                        }
                         if(mailAccounts.length>0){
                             for(const mailAccount of mailAccounts) {
                                 const sender = data.headers.get('sender') || data.headers.get('from') || {}
@@ -390,7 +430,14 @@ const startListening = async (db, context) => {
                                     mailAccountFolder: inbox._id,
                                     // with a stored original only the minimum is kept in the db.
                                     // a new object: data is still needed for the next account and the redirect
-                                    data: rawInfo ? minimizeMailData(data) : data,
+                                    // otherwise a copy: the create hook replaces large attachment contents
+                                    // with @FILE references, the redirect below needs the real content
+                                    data: rawInfo ? minimizeMailData(data) : {
+                                        ...data,
+                                        attachments: Array.isArray(data.attachments)
+                                            ? data.attachments.map(attachment => ({...attachment}))
+                                            : data.attachments
+                                    },
                                     spamScore
                                 }, {context}, {skipCheck: true, publish: false})
 

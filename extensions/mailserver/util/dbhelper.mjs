@@ -412,6 +412,23 @@ function addEmailAddresses(mailValues, allEmailAdrs) {
     }
 }
 
+// mail accounts of the envelope recipients (RCPT TO) of an smtp session, each account once
+export const getMailAccountsForRecipients = async (db, rcptTo) => {
+    const mailAccounts = []
+    const seen = new Set()
+    for (const rcpt of (Array.isArray(rcptTo) ? rcptTo : [])) {
+        if (!rcpt?.address) {
+            continue
+        }
+        const mailAccount = await getMailAccountByEmail(db, rcpt.address)
+        if (mailAccount && !seen.has(String(mailAccount._id))) {
+            seen.add(String(mailAccount._id))
+            mailAccounts.push(mailAccount)
+        }
+    }
+    return mailAccounts
+}
+
 export const getMailAccountsFromMailData = async (db, data) => {
     const mailAccounts = []
     const allEmailAdrs = []

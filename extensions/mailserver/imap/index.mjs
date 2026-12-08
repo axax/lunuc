@@ -54,6 +54,74 @@ const MIME_TREE_CACHE_TTL = 60 * 60 * 1000
 // large messages are usually fetched in one go and would bloat the heap
 const MIME_TREE_CACHE_MAX_SIZE = 10 * 1024 * 1024
 
+/*
+ Small LRU cache for stored originals. Clients fetch structure and body parts in
+ separate FETCH commands, so the same file would be read several times in a row.
+ Bounded by bytes (the general Cache only limits the number of entries), large
+ messages are not cached at all.
+ */
+const RAW_CACHE_MAX_BYTES = 64 * 1024 * 1024
+const RAW_CACHE_MAX_ENTRY_SIZE = 5 * 1024 * 1024
+const RAW_CACHE_TTL = 10 * 60 * 1000
+const rawCache = new Map()
+let rawCacheBytes = 0
+
+const rawCacheDelete = (key) => {
+    const entry = rawCache.get(key)
+    if (entry) {
+        rawCacheBytes -= entry.raw.length
+        rawCache.delete(key)
+    }
+}
+
+const rawCacheGet = (key) => {
+    const entry = rawCache.get(key)
+    if (!entry) {
+        return null
+    }
+    if (entry.expires < Date.now()) {
+        rawCacheDelete(key)
+        return null
+    }
+    // move to the end: most recently used
+    rawCache.delete(key)
+    rawCache.set(key, entry)
+    return entry.raw
+}
+
+const rawCacheSet = (key, raw) => {
+    if (raw.length > RAW_CACHE_MAX_ENTRY_SIZE) {
+        return
+    }
+    rawCacheDelete(key)
+    rawCache.set(key, {raw, expires: Date.now() + RAW_CACHE_TTL})
+    rawCacheBytes += raw.length
+    while (rawCacheBytes > RAW_CACHE_MAX_BYTES && rawCache.size) {
+        rawCacheDelete(rawCache.keys().next().value)
+    }
+}
+
+const rawCacheClear = () => {
+    rawCache.clear()
+    rawCacheBytes = 0
+}
+
+// size of a stored original as delivered (extraHeaders are prepended), without reading the file
+const getDeliveredSize = (message) => {
+    if (typeof message.rawSize !== 'number') {
+        return null
+    }
+    let size = message.rawSize
+    if (Array.isArray(message.extraHeaders)) {
+        for (const header of message.extraHeaders) {
+            if (header && header.key) {
+                size += Buffer.byteLength(`${header.key}: ${String(header.value ?? '').replace(/[\r\n]+/g, ' ')}\r\n`)
+            }
+        }
+    }
+    return size
+}
+
 
 /*
  getAttachmentContentFromFileAsync may return a BSON Binary (mongodb driver), a Buffer,
@@ -96,6 +164,7 @@ const LOCAL_SEARCH_KEYS = new Set([
     'deleted', 'undeleted', 'draft', 'undraft', 'recent', 'new', 'old',
     'subject', 'from', 'to', 'cc', 'bcc', 'header',
     'since', 'before', 'senton', 'on', 'sentsince', 'sentbefore',
+    'larger', 'smaller',
     'or', 'not'
 ])
 
@@ -128,6 +197,21 @@ function queryNeedsRawHeaders(query) {
         if (key === 'or' || key === 'not') {
             const nested = Array.isArray(term.value) ? term.value : []
             return nested.some(sub => queryNeedsRawHeaders(Array.isArray(sub) ? sub : [sub]))
+        }
+        return false
+    })
+}
+
+// true if the query compares sizes (LARGER / SMALLER) anywhere, also nested in OR / NOT
+function queryUsesSize(query) {
+    return (Array.isArray(query) ? query : []).some(term => {
+        const key = (term.key || '').toLowerCase()
+        if (key === 'larger' || key === 'smaller') {
+            return true
+        }
+        if (key === 'or' || key === 'not') {
+            const nested = Array.isArray(term.value) ? term.value : []
+            return nested.some(sub => queryUsesSize(Array.isArray(sub) ? sub : [sub]))
         }
         return false
     })
@@ -327,6 +411,16 @@ function matchLocally(message, query, getIdate) {
                 return getIdate().toDateString() === d.toDateString()
             }
 
+            // only reached for messages with a stored original (rawSize), see onSearch
+            case 'larger': {
+                const size = getDeliveredSize(message)
+                return size !== null && size > Number(value)
+            }
+            case 'smaller': {
+                const size = getDeliveredSize(message)
+                return size !== null && size < Number(value)
+            }
+
             case 'or': {
                 const branches = Array.isArray(value) ? value : []
                 return branches.some(sub =>
@@ -424,8 +518,16 @@ function buildMessageData(db, message, loadedContents) {
 function composeMessage(db, message, logger, sessionId) {
     // messages with a stored original are delivered byte by byte as received
     if (message.rawHash && message.mailAccount) {
+        const cacheKey = `${message._id}:${message.rawHash}`
+        const cached = rawCacheGet(cacheKey)
+        if (cached) {
+            return Promise.resolve({raw: cached, messageData: null})
+        }
         return readRawMessage(message)
-            .then(raw => ({raw, messageData: null}))
+            .then(raw => {
+                rawCacheSet(cacheKey, raw)
+                return {raw, messageData: null}
+            })
             .catch(err => {
                 // file missing or unreadable: fall back to the parsed data
                 if (logger) {
@@ -506,6 +608,7 @@ const mongoDbMatchProjectFromIMapData = (options) => {
             // needed to read the stored original
             project.mailAccount = 1
             project.rawHash = 1
+            project.rawSize = 1
             project.extraHeaders = 1
             // uid and flags are needed for the fetch response and the markAsSeen handling
             project.uid = 1
@@ -929,7 +1032,9 @@ const startListening = async (db, context) => {
         )
     }
 
-    // STORE / UID STORE, updates flags for selected UIDs
+    // STORE / UID STORE, updates flags for selected UIDs.
+    // All changes go to the db in one bulkWrite with modseqs reserved in one step,
+    // instead of one update (with hook and folder lookups) per message
     server.onStore = async function (folderId, update, session, callback) {
         logger.debug('[%s] Updating messages in "%s"', session.id, folderId)
 
@@ -939,115 +1044,92 @@ const startListening = async (db, context) => {
             return callback(null, 'NONEXISTENT')
         }
 
-        const messages = await getMessagesForFolder(db,folder._id,{uid: { $in: update.messages }}, { uid: 1, flags: 1, modseq: 1, _id:1})
+        const messages = await getMessagesForFolder(db, folder._id, {uid: {$in: update.messages}}, {uid: 1, flags: 1, modseq: 1, _id: 1})
 
-        // Set lookup instead of indexOf per message (O(n) instead of O(n²))
-        const storeUids = Array.isArray(update.messages) ? new Set(update.messages) : null
-        const isStoreUid = uid => storeUids ? storeUids.has(uid) : update.messages.indexOf(uid) >= 0
+        const condstoreEnabled = !!session.selected.condstoreEnabled
+        const values = (Array.isArray(update.value) ? update.value : []).filter(flag => !!flag)
 
-        let condstoreEnabled = !!session.selected.condstoreEnabled
+        const modified = []
+        const changed = []
 
-        let modified = []
-        let i = 0
-
-        let processMessages = () => {
-            if (i >= messages.length) {
-                this.notifier.fire(session.user.id, null)
-                return callback(null, true, modified)
-            }
-
-            let message = messages[i++]
-            let updated = false
-            if(!message.flags){
-                message.flags = []
-            }
-            if (!isStoreUid(message.uid)) {
-                return processMessages()
-            }
+        for (const message of messages) {
+            const flags = (message.flags || []).filter(flag => !!flag)
 
             if (update.unchangedSince && message.modseq > update.unchangedSince) {
                 modified.push(message.uid)
-                return processMessages()
+                continue
             }
 
+            let newFlags
             switch (update.action) {
                 case 'set':
-                    // check if update set matches current or is different
-                    if (message.flags.length !== update.value.length || update.value.filter(flag => message.flags.indexOf(flag) < 0).length) {
-                        updated = true
-                    }
-                    // set flags
-                    if(update.value) {
-                        message.flags = [].concat(update.value)
-                    }else{
-                        message.flags = []
-                    }
+                    newFlags = [...new Set(values)]
                     break
-
                 case 'add':
-                    message.flags = message.flags.concat(
-                        update.value.filter(flag => {
-                            if (message.flags.indexOf(flag) < 0) {
-                                updated = true
-                                return true
-                            }
-                            return false
-                        })
-                    )
+                    newFlags = flags.concat(values.filter((flag, index) => !flags.includes(flag) && values.indexOf(flag) === index))
                     break
-
                 case 'remove':
-                    message.flags = message.flags.filter(flag => {
-                        if (update.value.indexOf(flag) < 0) {
-                            return true
-                        }
-                        updated = true
-                        return false
-                    });
+                    newFlags = flags.filter(flag => !values.includes(flag))
                     break
+                default:
+                    newFlags = flags
             }
 
-            // notifiy only if something changed
-            if (updated) {
-                message.flags = message.flags? message.flags.filter(f=>!!f): []
-                MailserverResolver(db).Mutation.updateMailAccountMessage({
-                    _id:message._id,
-                    flags: message.flags
-                }, {context}, {forceAdminContext:true}).then((data)=>{
-                    message.modseq = data.modseq
-
-                    // Only show response if not silent or modseq is required
-                    if (!update.silent || condstoreEnabled) {
-                        session.writeStream.write(
-                            session.formatResponse('FETCH', message.uid, {
-                                uid: update.isUid ? message.uid : false,
-                                flags: update.silent ? false : message.flags,
-                                modseq: condstoreEnabled ? message.modseq : false
-                            })
-                        )
-                    }
-
-                    this.notifier.addEntries(
-                        session,
-                        folder,
-                        {
-                            command: 'FETCH',
-                            ignore: session.id,
-                            uid: message.uid,
-                            flags: message.flags,
-                            modseq: message.modseq
-                        },
-                        processMessages
-                    )
-                }).catch(err=>{
-                    console.warn('IMAP onStore', err)
-                    callback(null, 'ERROR')
-                })
-            } else {
-                processMessages()
+            // notify only if something changed
+            if (newFlags.length !== flags.length || newFlags.some(flag => !flags.includes(flag))) {
+                message.flags = newFlags
+                changed.push(message)
             }
         }
-        processMessages()
+
+        if (!changed.length) {
+            return callback(null, true, modified)
+        }
+
+        try {
+            // one atomic step for all modseqs of this command
+            const counters = await incrementFolderCounters(db, folder._id, {modifyIndex: changed.length})
+            let modseq = counters.modifyIndex - changed.length
+            for (const message of changed) {
+                message.modseq = ++modseq
+            }
+
+            await db.collection('MailAccountMessage').bulkWrite(changed.map(message => ({
+                updateOne: {
+                    filter: {_id: message._id},
+                    update: {$set: {flags: message.flags, modseq: message.modseq}}
+                }
+            })), {ordered: false})
+        } catch (err) {
+            console.warn('IMAP onStore', err)
+            return callback(null, 'ERROR')
+        }
+
+        const entries = []
+        for (const message of changed) {
+            // only show response if not silent or modseq is required
+            if (!update.silent || condstoreEnabled) {
+                session.writeStream.write(
+                    session.formatResponse('FETCH', message.uid, {
+                        uid: update.isUid ? message.uid : false,
+                        flags: update.silent ? false : message.flags,
+                        modseq: condstoreEnabled ? message.modseq : false
+                    })
+                )
+            }
+            entries.push({
+                command: 'FETCH',
+                ignore: session.id,
+                uid: message.uid,
+                flags: message.flags,
+                modseq: message.modseq
+            })
+        }
+
+        this.notifier.addEntries(session, folder, entries, () => {
+            this.notifier.fire(session.user.id, null)
+            return callback(null, true, modified)
+        })
     }
 
     // EXPUNGE deletes all messages in selected mailbox marked with \Delete
@@ -1276,6 +1358,9 @@ const startListening = async (db, context) => {
         const {match, project} = mongoDbMatchProjectFromIMapData(options)
         const messages = await getMessagesForFolder(db,folder._id,match, project)
 
+        // items that can be answered from the stored fields of a message with an original
+        const metaOnly = options.query.every(q => ['uid', 'flags', 'modseq', 'rfc822.size', 'internaldate'].includes(q.item))
+
         // Set lookup instead of indexOf per message (O(n) instead of O(n²))
         const requestedUids = Array.isArray(options.messages) ? new Set(options.messages) : null
         const isRequestedUid = uid => requestedUids ? requestedUids.has(uid) : options.messages.indexOf(uid) >= 0
@@ -1373,7 +1458,30 @@ const startListening = async (db, context) => {
                     return setImmediate(processMessage)
                 }
 
-                if(message.data) {
+                if (message.data && metaOnly && typeof message.rawSize === 'number') {
+                    // size and date are known without reading the original (common client sync:
+                    // UID FLAGS RFC822.SIZE INTERNALDATE for every message of a folder)
+                    const stream = imapHandler.compileStream(
+                        session.formatResponse('FETCH', message.uid, {
+                            query: options.query,
+                            values: session.getQueryResponse(options.query, {
+                                ...message,
+                                idate: new Date(message.data.date || Util.dateFromObjectId(message._id.toString(), new Date())),
+                                size: getDeliveredSize(message)
+                            })
+                        })
+                    )
+                    if (!stream || !session?.socket?.writable || session?.socket?.destroyed) {
+                        logger.debug('[%s] socket is not ready anymore, aborting fetch', session.id)
+                        return finish()
+                    }
+                    stream.on('error', (err) => {
+                        logError('stream error: ' + err.message)
+                    })
+                    session.writeStream.write(stream, () => {
+                        setImmediate(processMessage)
+                    })
+                } else if(message.data) {
 
                     // writes the composed message to the client stream.
                     // shared by the cached and the freshly composed path
@@ -1494,11 +1602,13 @@ const startListening = async (db, context) => {
         // (only the fields the query terms actually read - see localSearchProjection)
         // messages with a stored original have only the minimal headers in the db
         const rawHeaderQuery = useLocalMatching && queryNeedsRawHeaders(options.query)
+        // sizes are only known locally for messages with a stored original (rawSize)
+        const sizeQuery = useLocalMatching && queryUsesSize(options.query)
 
         const project = useLocalMatching
             ? {
                 ...localSearchProjection(options.query),
-                ...(rawHeaderQuery ? {'data.date': 1, mailAccount: 1, rawHash: 1, extraHeaders: 1} : {})
+                ...(rawHeaderQuery || sizeQuery ? {'data.date': 1, mailAccount: 1, rawHash: 1, rawSize: 1, extraHeaders: 1} : {})
             }
             : {data: 1, uid: 1, flags: 1, modseq: 1, mailAccount: 1, rawHash: 1, extraHeaders: 1}
 
@@ -1540,7 +1650,8 @@ const startListening = async (db, context) => {
             }
             const message = messages[checked++]
 
-            if (useLocalMatching && !(rawHeaderQuery && message.rawHash)) {
+            const needsMessage = (rawHeaderQuery && message.rawHash) || (sizeQuery && !message.rawHash)
+            if (useLocalMatching && !needsMessage) {
                 // the date is only needed for date based terms, so it is built lazily
                 let idate
                 const getIdate = () => {
@@ -1562,10 +1673,19 @@ const startListening = async (db, context) => {
 
             // fallback: body searches need the composed mime tree
             try {
-                const idate = new Date(message.data?.date ||
+                let source = message
+                if (useLocalMatching && !message.rawHash) {
+                    // the local projection is partial, an old message needs its full data to be composed
+                    const full = await db.collection('MailAccountMessage').findOne(
+                        {_id: message._id},
+                        {projection: {data: 1, mailAccount: 1, rawHash: 1, extraHeaders: 1}}
+                    )
+                    source = {...message, ...(full || {})}
+                }
+                const idate = new Date(source.data?.date ||
                     Util.dateFromObjectId(message._id.toString(), new Date()))
-                const {raw} = await composeMessage(db, message, logger, session.id)
-                const searchTarget = {...message, idate, mimeTree: parseMimeTree(raw)}
+                const {raw} = await composeMessage(db, source, logger, session.id)
+                const searchTarget = {...source, idate, mimeTree: parseMimeTree(raw)}
 
                 session.matchSearchQuery(searchTarget, options.query, (err, isMatch) => {
                     if (err) {
@@ -1597,8 +1717,9 @@ const startListening = async (db, context) => {
 
 
 const stopListening = () => {
-    // free composed mime trees, they can take up a lot of memory
+    // free composed mime trees and cached originals, they can take up a lot of memory
     Cache.clearStartWith(MIME_TREE_CACHE_PREFIX)
+    rawCacheClear()
 }
 
 export default {startListening, stopListening}
