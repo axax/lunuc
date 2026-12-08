@@ -15,6 +15,7 @@ import {getCmsPage} from './util/cmsPage.mjs'
 import {resolveData} from './util/dataResolver.mjs'
 import {registerTypeFiles} from '../../api/util/typeFiles.mjs'
 import {cmsPageTypeFilesHandler} from './util/cmsPageFilesServer.mjs'
+import {extendSetKeyValueGlobal} from './util/pageExtensionsAccess.mjs'
 import {PAGE_APP_MANIFEST_PATH, PAGE_APPS_PATH, PAGE_APP_KEY_PREFIX, pageAppKey, getPageApp, createPageAppManifest} from './util/pageApp.mjs'
 
 // pages are part of the export / import of all data (/admin/system)
@@ -90,6 +91,8 @@ Hook.on('tokenPayload', ({payload, user}) => {
 
 Hook.on('resolver', ({db, resolvers}) => {
     deepMergeToFirst(resolvers, resolver(db))
+    // editors may write PageExtensions-<slug> (SEO, Vorschaubild) of the pages they may edit
+    extendSetKeyValueGlobal(db, resolvers)
 })
 
 // Hook to add mongodb schema

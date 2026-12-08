@@ -50,6 +50,19 @@
           "type": "Boolean"
         },
         {
+          "tab": "elements.generalTab",
+          "name": "messageCount",
+          "label": "Mails",
+          "readOnly": true,
+          "dynamic": {
+            "type": "MailAccountMessage",
+            "action": "count",
+            "query": {
+              "mailAccount": "_id"
+            }
+          }
+        },
+        {
           "tab": "Spam",
           "name": "spamThreshold",
           "type": "Int",

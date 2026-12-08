@@ -79,8 +79,20 @@ export default function CmsPageSeo(props){
             clearTimeout(saveTimeout)
             saveTimeout = setTimeout(()=>{
                 // other page extensions (e.g. pwa) are kept
-                setKeyValue({key: 'PageExtensions-' + cmsPage.realSlug,value:{...extension.all, seo:extension.values},clearCache:true, global:true}).then(()=>{
-                })
+                const notSaved = (e) => {
+                    console.warn('PageExtensions not saved', e)
+                    if (_app_.dispatcher && _app_.dispatcher.addNotification) {
+                        _app_.dispatcher.addNotification({
+                            key: 'cmsPageSeoNotSaved',
+                            message: 'SEO-Einstellungen nicht gespeichert' + (e && e.message ? ': ' + e.message : '')
+                        })
+                    }
+                }
+                setKeyValue({key: 'PageExtensions-' + cmsPage.realSlug,value:{...extension.all, seo:extension.values},clearCache:true, global:true}).then((res)=>{
+                    if (res && res.errors && res.errors.length) {
+                        notSaved(res.errors[0])
+                    }
+                }).catch(notSaved)
             },250)
 
         }} primaryButton={false} fields={extension.definition} values={extension.values}></GenericForm>}

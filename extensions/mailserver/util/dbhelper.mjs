@@ -466,6 +466,43 @@ export const releaseRawMessages = async (db, messages) => {
 }
 
 /*
+ Deletes everything that belongs to the given (already deleted) mail accounts:
+ their messages, their folders and the folder with the original files
+ (mailraw/<mailAccountId>). Returns counts for logging.
+ */
+export const deleteMailAccountData = async (db, mailAccountIds) => {
+    const ids = (mailAccountIds || [])
+        .map(id => String(id))
+        .filter(id => OBJECT_ID_PATTERN.test(id))
+    const result = {messages: 0, folders: 0, rawDirs: 0}
+    if (!ids.length) {
+        return result
+    }
+    const objectIds = ids.map(id => new ObjectId(id))
+
+    const messages = await db.collection('MailAccountMessage').deleteMany({mailAccount: {$in: objectIds}})
+    result.messages = messages.deletedCount || 0
+
+    const folders = await db.collection('MailAccountFolder').deleteMany({mailAccount: {$in: objectIds}})
+    result.folders = folders.deletedCount || 0
+
+    // the whole account folder can go, no other account references its files
+    for (const id of ids) {
+        try {
+            const accountDirAbs = path.join(RAW_MESSAGE_DIR_ABS, id)
+            await fsp.access(accountDirAbs)
+            await fsp.rm(accountDirAbs, {recursive: true, force: true})
+            result.rawDirs++
+        } catch (error) {
+            if (error.code !== 'ENOENT') {
+                console.error('could not delete raw messages of mail account', id, error.message)
+            }
+        }
+    }
+    return result
+}
+
+/*
  Deletes original files that no message references anymore (e.g. after a crash
  between deleting a message and its file). Meant to be called from a CronJob.
  Returns the number of deleted files.

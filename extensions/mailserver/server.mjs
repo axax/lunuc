@@ -11,7 +11,7 @@ import {
     getFolderForMailAccount,
     getFolderForMailAccountById, getMailAccountsFromMailData,
     incrementFolderCounters, releaseRawMessages,
-    composeRawFromData, storeRawMessage, minimizeMailData
+    composeRawFromData, storeRawMessage, minimizeMailData, deleteMailAccountData
 } from './util/dbhelper.mjs'
 import {isExtensionEnabled} from '../../gensrc/extensions-private.mjs'
 import {simpleParser} from 'mailparser'
@@ -49,6 +49,16 @@ if(isExtensionEnabled('dns')){
 Hook.on('typeDeleted_MailAccountMessage', ({db, deletedDocuments}) => {
     releaseRawMessages(db, deletedDocuments).catch(err => {
         console.error('could not release raw messages', err.message)
+    })
+})
+
+// mail account deleted (single or bulk): delete its messages, folders and .eml files as well
+Hook.on('typeDeleted_MailAccount', ({db, deletedDocuments}) => {
+    const ids = (deletedDocuments || []).map(doc => doc?._id).filter(Boolean)
+    deleteMailAccountData(db, ids).then(result => {
+        console.log(`mail account(s) ${ids.join(', ')} deleted: ${result.messages} messages, ${result.folders} folders, ${result.rawDirs} raw message folders removed`)
+    }).catch(err => {
+        console.error('could not delete data of mail account', err.message)
     })
 })
 
