@@ -4,6 +4,9 @@ let EventEmitter = require('events').EventEmitter;
 
 // Expects that the folder listing is a Map
 
+// max entries kept per folder journal
+const MAX_JOURNAL_LENGTH = 2000
+
 class MemoryNotifier extends EventEmitter {
     constructor(options) {
         super()
@@ -48,16 +51,19 @@ class MemoryNotifier extends EventEmitter {
      * @param {Function} handler Function to run once there are new entries in the journal
      */
     removeListener(session, handler) {
-        //console.log('removeListener',this._sessionFolders, session.id)
-        Object.keys(this._sessionFolders).forEach(key=>{
-            const sessionFolder = this._sessionFolders[key]
-            if(sessionFolder.sessionId===session.id){
-                delete this._sessionFolders[key];
-            }
-        })
+        // the journal belongs to the folder, not to a session: it must survive
+        // when the session that happened to create it logs out
         this._listeners.removeListener(session.user.id.toString(), handler);
     }
 
+    /**
+     * Adds entries to the journal of a folder.
+     *
+     * Every entry should carry the modseq that was assigned in the database
+     * (message modseq or a value reserved via incrementFolderCounters). Sessions
+     * start with the db modifyIndex on SELECT and compare against these values,
+     * so journal modseqs and db modseqs must come from the same counter.
+     */
     addEntries(session, folder, entries, callback) {
         if (!folder) {
             return callback(null, new Error('Selected mailbox does not exist'));
@@ -70,15 +76,25 @@ class MemoryNotifier extends EventEmitter {
         }
 
         const folderId = folder._id.toString()
-        if(!this._sessionFolders[folderId]) {
-            this._sessionFolders[folderId] = {sessionId:session.id,journal: [], ...folder}
+        if (!this._sessionFolders[folderId]) {
+            this._sessionFolders[folderId] = {journal: []}
         }
+        const journal = this._sessionFolders[folderId].journal
 
-        // store entires in the folder object
         entries.forEach(entry => {
-            entry.modseq = ++folder.modifyIndex
-            this._sessionFolders[folderId].journal.push(entry)
+            if (typeof entry.modseq !== 'number') {
+                // fallback only, callers are expected to pass the db modseq
+                const last = journal.length ? journal[journal.length - 1].modseq : 0
+                entry.modseq = Math.max(last, Number(folder.modifyIndex) || 0) + 1
+                this.logger.error('MemoryNotifier: entry without modseq for folder %s, using %s', folderId, entry.modseq)
+            }
+            journal.push(entry)
         });
+
+        // keep memory bounded
+        if (journal.length > MAX_JOURNAL_LENGTH) {
+            journal.splice(0, journal.length - MAX_JOURNAL_LENGTH)
+        }
 
         setImmediate(callback)
     }
@@ -103,18 +119,11 @@ class MemoryNotifier extends EventEmitter {
             return callback(null, 'NONEXISTENT');
         }
         const folderId = folderObjectId.toString()
-        const sessionFolder = this._sessionFolders[folderId] || {journal:[]}
-        let minIndex = sessionFolder.journal.length
+        const sessionFolder = this._sessionFolders[folderId] || {journal: []}
 
-        for (let i = sessionFolder.journal.length - 1; i >= 0; i--) {
-            if (sessionFolder.journal[i].modseq > modifyIndex) {
-                minIndex = i;
-            } else {
-                break;
-            }
-        }
-
-        return callback(null, sessionFolder.journal.slice(minIndex))
+        // filter instead of walking back and stopping at the first older entry:
+        // entries of parallel connections can be journaled slightly out of order
+        return callback(null, sessionFolder.journal.filter(entry => entry.modseq > modifyIndex))
     }
 }
 

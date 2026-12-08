@@ -7,7 +7,8 @@ import {deepMergeToFirst} from '../../util/deepMerge.mjs'
 import {ObjectId} from 'mongodb'
 import {
     getFolderForMailAccount,
-    getFolderForMailAccountById, getMailAccountsFromMailData, replaceAttachmentInMailData
+    getFolderForMailAccountById, getMailAccountsFromMailData, replaceAttachmentInMailData,
+    incrementFolderCounters, releaseRawMessages
 } from './util/dbhelper.mjs'
 import {isExtensionEnabled} from '../../gensrc/extensions-private.mjs'
 
@@ -37,6 +38,13 @@ if(isExtensionEnabled('dns')){
     })
 }
 
+// messages deleted in the admin ui: delete their original files as well
+Hook.on('typeDeleted_MailAccountMessage', ({db, deletedDocuments}) => {
+    releaseRawMessages(db, deletedDocuments).catch(err => {
+        console.error('could not release raw messages', err.message)
+    })
+})
+
 Hook.on(['typeBeforeUpdate'], async ({db, type,data}) => {
     if(type==='MailAccountFolder'){
 
@@ -55,20 +63,21 @@ Hook.on(['typeBeforeUpdate'], async ({db, type,data}) => {
                     data.mailAccountFolder = inbox._id
                 }
 
-                inbox.modifyIndex++
-                data.modseq = inbox.modifyIndex
-
                 // a message moved to another folder needs a new uid in the target folder,
                 // otherwise it can collide with the uid of an existing message there
                 const movedToOtherFolder = fullMessage.mailAccountFolder &&
                     String(inbox._id) !== String(fullMessage.mailAccountFolder)
+                const needsNewUid = !fullMessage.uid || movedToOtherFolder
 
-                if(!fullMessage.uid || movedToOtherFolder){
-                    data.uid = inbox.uidNext
-                    inbox.uidNext++
+                // atomic increment: parallel imap connections must never get the same modseq/uid,
+                // and the imap notifier relies on db modseqs being strictly increasing
+                const counters = await incrementFolderCounters(db, inbox._id,
+                    needsNewUid ? {modifyIndex: 1, uidNext: 1} : {modifyIndex: 1})
+
+                data.modseq = counters.modifyIndex
+                if(needsNewUid){
+                    data.uid = counters.uidNext - 1
                 }
-
-                db.collection('MailAccountFolder').updateOne({_id: inbox._id}, {$set: {uidNext: inbox.uidNext, modifyIndex: inbox.modifyIndex}})
             }
         }
     }
@@ -128,18 +137,10 @@ Hook.on(['typeBeforeCreate'], async ({db, type, data}) => {
             if (mailAccountFolder) {
                 data.mailAccountFolder = mailAccountFolder._id
 
-                // is modseq really needed here?
-                mailAccountFolder.modifyIndex++
-                data.modseq = mailAccountFolder.modifyIndex
-
-                data.uid = mailAccountFolder.uidNext
-                mailAccountFolder.uidNext++
-                await db.collection('MailAccountFolder').updateOne({_id: mailAccountFolder._id}, {
-                    $set: {
-                        uidNext: mailAccountFolder.uidNext,
-                        modifyIndex: mailAccountFolder.modifyIndex
-                    }
-                })
+                // atomic increment, see typeBeforeUpdate
+                const counters = await incrementFolderCounters(db, mailAccountFolder._id, {modifyIndex: 1, uidNext: 1})
+                data.modseq = counters.modifyIndex
+                data.uid = counters.uidNext - 1
             }
         }
     }

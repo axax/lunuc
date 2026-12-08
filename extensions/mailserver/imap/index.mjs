@@ -1,6 +1,7 @@
 import Wildduck from 'wildduck/imap-core'
 import parseMimeTree from 'wildduck/imap-core/lib/indexer/parse-mime-tree'
 import imapHandler from 'wildduck/imap-core/lib/handler/imap-handler'
+import imapTools from 'wildduck/imap-core/lib/imap-tools'
 import {
     getRootCertContext,
     getBestMatchingHostRule
@@ -13,7 +14,13 @@ import {
     getMessageUidsForFolderId,
     getMessagesForFolder,
     getFolderForMailAccountById,
-    deleteMessagesForFolderByUids, getAttachmentContentFromFileAsync
+    deleteMessagesForFolderByUids, getAttachmentContentFromFileAsync,
+    incrementFolderCounters,
+    storeRawMessage,
+    readRawMessage,
+    setRawMessageFields,
+    minimizeMailData,
+    cleanupOrphanedRawMessages
 } from '../util/dbhelper.mjs'
 import {getCircularReplacer, MAIL_TLS_CIPHERS} from '../util/index.mjs'
 import ApiUtil from '../../../api/util/index.mjs'
@@ -99,6 +106,31 @@ const HEADER_FIELD_MAP = {
     'references': 'references',
     'subject': 'subject',
     'date': 'date'
+}
+
+// headers that are kept in the minimal data of messages with a stored original
+const isStoredHeader = name => {
+    const lower = (name || '').toLowerCase()
+    return !!HEADER_FIELD_MAP[lower] || ['from', 'to', 'cc', 'bcc', 'reply-to', 'sender'].includes(lower)
+}
+
+/*
+ true if the query searches a header that messages with a stored original
+ do not keep in the db (e.g. HEADER X-Uniform-Type-Identifier). Those messages
+ are then matched against the original instead of the db fields.
+ */
+function queryNeedsRawHeaders(query) {
+    return (Array.isArray(query) ? query : []).some(term => {
+        const key = (term.key || '').toLowerCase()
+        if (key === 'header') {
+            return !isStoredHeader(term.header)
+        }
+        if (key === 'or' || key === 'not') {
+            const nested = Array.isArray(term.value) ? term.value : []
+            return nested.some(sub => queryNeedsRawHeaders(Array.isArray(sub) ? sub : [sub]))
+        }
+        return false
+    })
 }
 
 function canMatchLocally(query) {
@@ -390,6 +422,23 @@ function buildMessageData(db, message, loadedContents) {
  it is null.
  */
 function composeMessage(db, message, logger, sessionId) {
+    // messages with a stored original are delivered byte by byte as received
+    if (message.rawHash && message.mailAccount) {
+        return readRawMessage(message)
+            .then(raw => ({raw, messageData: null}))
+            .catch(err => {
+                // file missing or unreadable: fall back to the parsed data
+                if (logger) {
+                    logger.error('[%s] could not read raw message %s (uid %s): %s', sessionId, message.rawHash, message.uid, err.message)
+                }
+                return composeMessageFromData(db, message, logger, sessionId)
+            })
+    }
+    return composeMessageFromData(db, message, logger, sessionId)
+}
+
+// builds the message from the parsed data (messages stored before originals were kept)
+function composeMessageFromData(db, message, logger, sessionId) {
     return new Promise((resolve, reject) => {
         const cacheKey = `${MIME_TREE_CACHE_PREFIX}${message._id}`
         const cached = Cache.get(cacheKey)
@@ -450,8 +499,14 @@ const mongoDbMatchProjectFromIMapData = (options) => {
         options.query.forEach(q => {
             project[q.item] = 1
         })
-        if(project.bodystructure || project.body || project.content || project['rfc822.size']){
+        // every item except uid, flags and modseq is built from the message itself
+        // (envelope, internaldate, rfc822.* included - without data they came back empty)
+        if(options.query.some(q => !['uid', 'flags', 'modseq'].includes(q.item))){
             project.data = 1
+            // needed to read the stored original
+            project.mailAccount = 1
+            project.rawHash = 1
+            project.extraHeaders = 1
             // uid and flags are needed for the fetch response and the markAsSeen handling
             project.uid = 1
             project.flags = 1
@@ -460,6 +515,27 @@ const mongoDbMatchProjectFromIMapData = (options) => {
     }
     return {match, project}
 }
+// set in startListening, used by notifyNewMessage (e.g. for mails received via smtp)
+let imapNotifier = null
+let imapDb = null
+
+/*
+ Tells open imap sessions (IDLE) about a message that was added outside of imap,
+ e.g. delivered via smtp. Without it clients only see new mail on their next sync.
+ */
+export const notifyNewMessage = async (mailAccountId, folder, uid) => {
+    if (!imapNotifier || !folder || uid === undefined || uid === null) {
+        return
+    }
+    const message = await imapDb.collection('MailAccountMessage').findOne(
+        {mailAccountFolder: folder._id, uid},
+        {projection: {modseq: 1}}
+    )
+    imapNotifier.addEntries(null, folder, {command: 'EXISTS', uid, modseq: message?.modseq}, () => {
+        imapNotifier.fire(mailAccountId.toString(), null)
+    })
+}
+
 const startListening = async (db, context) => {
 
     const settings = {}
@@ -518,9 +594,51 @@ const startListening = async (db, context) => {
         })
     }
 
+    /*
+     reserves modseq values in the db for notifier entries that do not change a
+     message document themselves (EXPUNGE, \\Seen on fetch). The notifier compares
+     journal modseqs with the db modifyIndex the session got on SELECT, so both
+     have to come from the same counter.
+     */
+    const assignModseqs = async (folderId, entries) => {
+        const pending = entries.filter(entry => typeof entry.modseq !== 'number')
+        if (pending.length) {
+            const counters = await incrementFolderCounters(db, folderId, {modifyIndex: pending.length})
+            let modseq = counters.modifyIndex - pending.length
+            pending.forEach(entry => {
+                entry.modseq = ++modseq
+            })
+        }
+        return entries
+    }
+
+    // modseq the create hook assigned to a message
+    const getMessageModseq = async (folderId, uid) => {
+        const message = await db.collection('MailAccountMessage').findOne(
+            {mailAccountFolder: folderId, uid},
+            {projection: {modseq: 1}}
+        )
+        return message?.modseq
+    }
+
     server.notifier = new MemoryNotifier({
         logger
     })
+    imapNotifier = server.notifier
+    imapDb = db
+
+    // used when a message is deleted (is its original still referenced?) and by the cleanup
+    db.collection('MailAccountMessage').createIndex({mailAccount: 1, rawHash: 1}, {sparse: true})
+        .catch(err => console.error('IMAP: could not create rawHash index', err.message))
+
+    // once a day: delete original files that no message references anymore
+    // (e.g. a crash between storing the file and creating the message)
+    const cleanupTimer = setInterval(() => {
+        cleanupOrphanedRawMessages(db)
+            .then(deleted => deleted && console.log(`IMAP: deleted ${deleted} orphaned raw messages`))
+            .catch(err => console.error('IMAP: raw message cleanup failed', err.message))
+    }, 24 * 60 * 60 * 1000)
+    cleanupTimer.unref()
 
     server.on('error', err => {
         console.error('SERVER ERR\n%s', err.stack); // eslint-disable-line no-console
@@ -724,7 +842,9 @@ const startListening = async (db, context) => {
             return callback(null, 'NONEXISTENT');
         }
 
-        folder.uidList = await getMessageUidsForFolderId(db,folder._id)
+        // sequence numbers are positions in this list, so it has to be ascending.
+        // distinct() does not guarantee any order
+        folder.uidList = (await getMessageUidsForFolderId(db,folder._id)).sort((a, b) => a - b)
 
         return callback(null, folder)
     }
@@ -759,36 +879,54 @@ const startListening = async (db, context) => {
         }
 
 
-        await simpleParser(raw, {}, async (err, data) => {
-            if (err) {
-                console.error("IMAP parser error:", err)
-                return callback(null, 'TRYCREATE')
-            } else {
-                const insertResult = await MailserverResolver(db).Mutation.createMailAccountMessage({
-                    mailAccount: session.user.id,
-                    mailAccountFolder: folder._id,
-                    flags: flags ? flags.filter(f=>!!f): [],
-                    data
-                }, {context}, {skipCheck: true, publish: false})
+        let data
+        try {
+            data = await simpleParser(raw, {})
+        } catch (err) {
+            console.error("IMAP parser error:", err)
+            return callback(null, 'TRYCREATE')
+        }
 
-                this.notifier.addEntries(
-                    session,
-                    folder,
-                    {
-                        command: 'EXISTS',
-                        uid: insertResult.uid
-                    },
-                    () => {
-                        this.notifier.fire(session.user.id, null)
+        // keep the original, so clients get back exactly what they stored (all headers,
+        // e.g. the ones mail clients use to recognize their drafts)
+        let rawInfo = null
+        try {
+            rawInfo = await storeRawMessage(session.user.id, raw)
+        } catch (err) {
+            logger.error('[%s] could not store raw message: %s', session.id, err.message)
+        }
 
-                        return callback(null, true, {
-                            uidValidity: folder.uidValidity,
-                            uid: insertResult.uid
-                        })
-                    }
-                )
+        const insertResult = await MailserverResolver(db).Mutation.createMailAccountMessage({
+            mailAccount: session.user.id,
+            mailAccountFolder: folder._id,
+            flags: flags ? flags.filter(f=>!!f): [],
+            // with a stored original only the minimum is kept in the db
+            data: rawInfo ? minimizeMailData(data) : data
+        }, {context}, {skipCheck: true, publish: false})
+
+        if (rawInfo) {
+            await setRawMessageFields(db, folder._id, insertResult.uid, rawInfo)
+        }
+
+        this.notifier.addEntries(
+            session,
+            folder,
+            {
+                command: 'EXISTS',
+                uid: insertResult.uid,
+                // the modseq the create hook assigned, so the entry is ordered
+                // correctly against the modifyIndex the sessions got on SELECT
+                modseq: await getMessageModseq(folder._id, insertResult.uid)
+            },
+            () => {
+                this.notifier.fire(session.user.id, null)
+
+                return callback(null, true, {
+                    uidValidity: folder.uidValidity,
+                    uid: insertResult.uid
+                })
             }
-        })
+        )
     }
 
     // STORE / UID STORE, updates flags for selected UIDs
@@ -896,7 +1034,8 @@ const startListening = async (db, context) => {
                             command: 'FETCH',
                             ignore: session.id,
                             uid: message.uid,
-                            flags: message.flags
+                            flags: message.flags,
+                            modseq: message.modseq
                         },
                         processMessages
                     )
@@ -923,7 +1062,10 @@ const startListening = async (db, context) => {
 
         let messagesUidsToDelete
         if(update.isUid) {
-            messagesUidsToDelete = update.messages
+            // UID EXPUNGE (RFC 4315) only removes messages of the set that are flagged \\Deleted
+            messagesUidsToDelete = update.messages && update.messages.length
+                ? await getMessageUidsForFolderId(db, folder._id, {uid: {$in: update.messages}, flags: '\\Deleted'})
+                : []
         }else{
             messagesUidsToDelete = await getMessageUidsForFolderId(db, folder._id, {flags: {$in:['\\Deleted']}})
         }
@@ -936,11 +1078,16 @@ const startListening = async (db, context) => {
                 uid: messageUidToDelete
             })
             if (!update.silent) {
-                session.writeStream.write(session.formatResponse('EXPUNGE', messageUidToDelete))
+                // formatResponse returns false for uids the session does not know
+                const output = session.formatResponse('EXPUNGE', messageUidToDelete)
+                if (output) {
+                    session.writeStream.write(output)
+                }
             }
         }
 
         await deleteMessagesForFolderByUids(db, folder, messagesUidsToDelete)
+        await assignModseqs(folder._id, entries)
 
         this.notifier.addEntries(session,folder, entries, () => {
             this.notifier.fire(session.user.id, null)
@@ -975,7 +1122,8 @@ const startListening = async (db, context) => {
 
             const destinationMessage = JSON.parse(JSON.stringify(sourceMessage))
 
-            if(destinationMessage?.data?.attachments?.length) {
+            // messages with an original have no attachment content in the db
+            if(!sourceMessage.rawHash && destinationMessage?.data?.attachments?.length) {
 
                 for(const attachment of destinationMessage.data.attachments) {
                     attachment.content = await getAttachmentContentFromFileAsync(attachment, {db, message: destinationMessage})
@@ -998,10 +1146,20 @@ const startListening = async (db, context) => {
             destinationMessage.uid = insertResult.uid
             destinationUid.push(destinationMessage.uid)
 
+            // the copy references the same original file (same account, same folder on disk)
+            if (sourceMessage.rawHash) {
+                await setRawMessageFields(db, destinationFolder._id, insertResult.uid, {
+                    rawHash: sourceMessage.rawHash,
+                    rawSize: sourceMessage.rawSize,
+                    extraHeaders: sourceMessage.extraHeaders || []
+                })
+            }
+
             // do not write directly to stream, use notifications as the currently selected mailbox might not be the one that receives the message
             entries.push({
                 command: 'EXISTS',
-                uid: destinationMessage.uid
+                uid: destinationMessage.uid,
+                modseq: await getMessageModseq(destinationFolder._id, destinationMessage.uid)
             })
         }
 
@@ -1012,6 +1170,93 @@ const startListening = async (db, context) => {
                 uidValidity: destinationFolder.uidValidity,
                 sourceUid,
                 destinationUid
+            })
+        })
+    }
+
+    // MOVE / UID MOVE (RFC 6851). Advertised by imap-core, so clients use it
+    // e.g. for deleting into Trash. Messages keep their document, only folder,
+    // uid and modseq change.
+    server.onMove = async function (folderId, update, session, callback) {
+        logger.debug('[%s] Moving messages from "%s" to "%s"', session.id, folderId, update.destination)
+
+        const sourceFolder = await getFolderForMailAccountById(db, session.user.id, folderId)
+        if (!sourceFolder) {
+            return callback(null, 'NONEXISTENT')
+        }
+
+        const destinationFolder = await getFolderForMailAccount(db, session.user.id, update.destination)
+        if (!destinationFolder) {
+            return callback(null, 'TRYCREATE')
+        }
+
+        const sourceMessages = update.messages && update.messages.length
+            ? await getMessagesForFolder(db, sourceFolder._id, {uid: {$in: update.messages}}, {_id: 1, uid: 1})
+            : []
+
+        const sourceUid = []
+        const destinationUid = []
+        const destinationEntries = []
+
+        let moveError = null
+        try {
+            for (const message of sourceMessages) {
+                const counters = await incrementFolderCounters(db, destinationFolder._id, {uidNext: 1, modifyIndex: 1})
+                const uid = counters.uidNext - 1
+                const modseq = counters.modifyIndex
+
+                await db.collection('MailAccountMessage').updateOne(
+                    {_id: message._id},
+                    {$set: {mailAccountFolder: destinationFolder._id, uid, modseq}}
+                )
+
+                sourceUid.push(message.uid)
+                destinationUid.push(uid)
+                destinationEntries.push({command: 'EXISTS', uid, modseq})
+            }
+        } catch (err) {
+            // messages moved so far are reported below, so the client stays in sync
+            logger.error('MOVE failed: %s', err.message)
+            moveError = err
+        }
+
+        if (sourceUid.length) {
+            // RFC 6851: untagged COPYUID before the EXPUNGE responses
+            session.writeStream.write({
+                tag: '*',
+                command: 'OK',
+                attributes: [{
+                    type: 'SECTION',
+                    section: [{
+                        type: 'TEXT',
+                        value: 'COPYUID ' + destinationFolder.uidValidity + ' ' +
+                            imapTools.packMessageRange(sourceUid) + ' ' + imapTools.packMessageRange(destinationUid)
+                    }]
+                }]
+            })
+        }
+
+        const sourceEntries = []
+        for (const uid of sourceUid) {
+            sourceEntries.push({command: 'EXPUNGE', ignore: session.id, uid})
+            const output = session.formatResponse('EXPUNGE', uid)
+            if (output) {
+                session.writeStream.write(output)
+            }
+        }
+        await assignModseqs(sourceFolder._id, sourceEntries)
+
+        this.notifier.addEntries(session, sourceFolder, sourceEntries, () => {
+            this.notifier.addEntries(session, destinationFolder, destinationEntries, () => {
+                this.notifier.fire(session.user.id, null)
+                if (moveError) {
+                    return callback(moveError)
+                }
+                return callback(null, true, {
+                    uidValidity: destinationFolder.uidValidity,
+                    sourceUid,
+                    destinationUid
+                })
             })
         })
     }
@@ -1075,6 +1320,30 @@ const startListening = async (db, context) => {
                     })
                 }
             })
+        }
+
+        await assignModseqs(folder._id, entries)
+
+        if (entries.length) {
+            // persist \\Seen, otherwise the message is unread again on the next SELECT
+            const seenByUid = new Map(entries.map(entry => [entry.uid, entry.modseq]))
+            const operations = []
+            messages.forEach(message => {
+                if (seenByUid.has(message.uid)) {
+                    message.modseq = seenByUid.get(message.uid)
+                    operations.push({
+                        updateOne: {
+                            filter: {_id: message._id},
+                            update: {$addToSet: {flags: '\\Seen'}, $set: {modseq: message.modseq}}
+                        }
+                    })
+                }
+            })
+            try {
+                await db.collection('MailAccountMessage').bulkWrite(operations, {ordered: false})
+            } catch (err) {
+                logger.error('[%s] could not persist \\Seen: %s', session.id, err.message)
+            }
         }
 
         this.notifier.addEntries(session,folder, entries,() => {
@@ -1223,9 +1492,15 @@ const startListening = async (db, context) => {
         // header fields are small, the body and the attachment metadata are not:
         // only pull what the query actually needs
         // (only the fields the query terms actually read - see localSearchProjection)
+        // messages with a stored original have only the minimal headers in the db
+        const rawHeaderQuery = useLocalMatching && queryNeedsRawHeaders(options.query)
+
         const project = useLocalMatching
-            ? localSearchProjection(options.query)
-            : {data: 1, uid: 1, flags: 1, modseq: 1}
+            ? {
+                ...localSearchProjection(options.query),
+                ...(rawHeaderQuery ? {'data.date': 1, mailAccount: 1, rawHash: 1, extraHeaders: 1} : {})
+            }
+            : {data: 1, uid: 1, flags: 1, modseq: 1, mailAccount: 1, rawHash: 1, extraHeaders: 1}
 
         const messages = await getMessagesForFolder(db, folder._id, match, project)
 
@@ -1265,7 +1540,7 @@ const startListening = async (db, context) => {
             }
             const message = messages[checked++]
 
-            if (useLocalMatching) {
+            if (useLocalMatching && !(rawHeaderQuery && message.rawHash)) {
                 // the date is only needed for date based terms, so it is built lazily
                 let idate
                 const getIdate = () => {

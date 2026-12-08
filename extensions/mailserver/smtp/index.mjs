@@ -3,7 +3,8 @@ import {getBestMatchingHostRule, getHostRules} from '../../../util/hostrules.mjs
 import {simpleParser} from 'mailparser'
 import mailserverResolver from '../gensrc/resolver.mjs'
 import config from '../../../gensrc/config.mjs'
-import {getFolderForMailAccount, getMailAccountByEmail, getMailAccountsFromMailData} from '../util/dbhelper.mjs'
+import {getFolderForMailAccount, getMailAccountByEmail, getMailAccountsFromMailData, storeRawMessage, setRawMessageFields, minimizeMailData} from '../util/dbhelper.mjs'
+import {notifyNewMessage} from '../imap/index.mjs'
 import nodemailerDirectTransport from 'nodemailer-direct-transport'
 import nodemailer from 'nodemailer'
 import {isTemporarilyBlocked, resetCounterForKey} from '../../../server/util/requestBlocker.mjs'
@@ -270,8 +271,30 @@ const startListening = async (db, context) => {
                     }
                 })*/
 
-                simpleParser(stream, {keepCidLinks:true}, async (err, data) => {
-                    if (stream.sizeExceeded) {
+                // read the whole message first: the original is stored unchanged,
+                // the parsed data is only used for spam checks, search and the admin ui
+                const rawChunks = []
+                let rawLength = 0
+                let streamFailed = false
+                stream.on('data', chunk => {
+                    rawLength += chunk.length
+                    // stop buffering once too large, smtp-server keeps reading until the end
+                    if (rawLength <= MAX_EMAIL_SIZE) {
+                        rawChunks.push(chunk)
+                    }
+                })
+                stream.on('error', error => {
+                    streamFailed = true
+                    endWithError({message: error.message, code: 451})
+                })
+                stream.on('end', () => {
+                if (streamFailed) {
+                    return
+                }
+                const raw = Buffer.concat(rawChunks)
+
+                simpleParser(raw, {keepCidLinks:true}, async (err, data) => {
+                    if (stream.sizeExceeded || rawLength > MAX_EMAIL_SIZE) {
                         return endWithError({message:'Message exceeds fixed maximum message size',code:552})
                     }else if (err) {
                         console.log("Error:", err)
@@ -354,12 +377,39 @@ const startListening = async (db, context) => {
                                 data.headers.set('x-spam-score', spamScore)
                                 data.headers.set('x-spam-reason', reason || '-')
 
-                                await mailserverResolver(db).Mutation.createMailAccountMessage({
+                                // stored per account (own folder on disk), before the message is created
+                                let rawInfo = null
+                                try {
+                                    rawInfo = await storeRawMessage(mailAccount._id, raw)
+                                } catch (error) {
+                                    console.error('could not store raw message', error.message)
+                                }
+
+                                const insertResult = await mailserverResolver(db).Mutation.createMailAccountMessage({
                                     mailAccount: mailAccount._id,
                                     mailAccountFolder: inbox._id,
-                                    data,
+                                    // with a stored original only the minimum is kept in the db.
+                                    // a new object: data is still needed for the next account and the redirect
+                                    data: rawInfo ? minimizeMailData(data) : data,
                                     spamScore
                                 }, {context}, {skipCheck: true, publish: false})
+
+                                if (rawInfo) {
+                                    // spam headers are prepended on delivery, the original file stays untouched
+                                    await setRawMessageFields(db, inbox._id, insertResult.uid, {
+                                        ...rawInfo,
+                                        extraHeaders: [
+                                            {key: 'X-Spam-Status', value: `${isSpam ? 'Yes' : 'No'}, score=${spamScore} required=${spamThreshold}`},
+                                            {key: 'X-Spam-Score', value: String(spamScore)},
+                                            {key: 'X-Spam-Reason', value: reason || '-'}
+                                        ]
+                                    })
+                                }
+
+                                // push the new message to idling imap clients
+                                notifyNewMessage(mailAccount._id, inbox, insertResult?.uid).catch(err => {
+                                    console.warn('IMAP notify for new message failed', err.message)
+                                })
 
                                 const contentType = data.headers.get('content-type') || {}
 
@@ -421,6 +471,7 @@ const startListening = async (db, context) => {
                         }
                     }
                     callback(null, "Message queued")
+                })
                 })
 
             }
