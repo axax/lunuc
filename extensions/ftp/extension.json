@@ -1,0 +1,5 @@
+{
+  "name": "FTP",
+  "description": "FTP/FTPS/SFTP client library (sessions, pooled connections, streamed transfers) used by the CmsPage system/ftp and the Api ftp-transfer. SFTP needs the optional npm package ssh2",
+  "author": "Simon Schärer"
+}
