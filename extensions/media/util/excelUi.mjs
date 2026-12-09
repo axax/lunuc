@@ -123,8 +123,8 @@ const CSS = `
 .xlui-phone .jb-m-switch .vc,.xlui-phone .jb-m-switch .sp{display:none}
 ${switchRules('.xlui-phone .jb-m-switch', 'block')}
 .xlui-phone .jb-m-switch tr:not(.sum) .vc.fill{background:none}
-.xlui-phone .jb-m-switch .sp:not(.e){display:block;flex:1 1 0;min-width:0;padding-right:.8em}
-.xlui-phone .jb-m-switch tr:has(>.sp:not(.e))>.lc{flex:1 1 0}
+.xlui-phone .jb-m-switch .sp:not(.e){display:block;flex:0 0 auto;max-width:50%;padding-right:.8em}
+.xlui-phone .xlui-table.jb-m-switch tr>.lc{overflow-wrap:anywhere;-webkit-hyphens:auto;hyphens:auto}
 .xlui-phone .xlui-table.jb-m-switch tr>.lc,.xlui-phone .xlui-table.jb-m-switch tr>.sp{text-align:left;white-space:normal}
 .xlui-phone .xlui-table.jb-m-switch tr .lc.rs{border-bottom:none}
 .xlui-phone .jb-m-switch tr.rse::before{content:'';flex:1 1 auto;border-bottom:1px solid ${GREEN}}
