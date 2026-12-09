@@ -273,9 +273,70 @@ function createFacetSlots(loopFacet) {
     const slots = new Array(len)
     for (let i = 0; i < len; i++) {
         const facet = loopFacet[i]
-        slots[i] = {facet, key: facet.key, isSlider: facet.type === 'slider', before: null}
+        const isSlider = facet.type === 'slider'
+        // slider with `histogram: <number of bars>`: count the values per target (see finishHistograms)
+        const hist = isSlider && facet.histogram > 0
+        slots[i] = {facet, key: facet.key, isSlider, before: null,
+            hist, histBefore: hist ? new Map() : null, histAfter: hist ? new Map() : null}
     }
     return slots
+}
+
+// --- Slider histograms ---------------------------------------------------------
+// Facet option for sliders: { type: 'slider', histogram: 24, scale: 'auto' | 'log' | 'linear' }.
+// During the loop only the numeric values are counted (Map value -> count, one entry per distinct
+// value), the bars are built once afterwards over the range of beforeFilter (= the slider range),
+// so they line up with the slider. Result on the facet:
+//   histogram: { scale: 'linear' | 'log', before: [counts all items], after: [counts filtered] }
+// scale 'auto': log when the range spans more than HIST_LOG_RATIO (e.g. lengths 3 - 17501 mm),
+// with log the bars and core/range_slider (props.scale) use t(v) = ln(v - min + 1).
+const HIST_LOG_RATIO = 50
+
+function countHist(map, facetValue) {
+    if (Array.isArray(facetValue)) {
+        for (let j = 0; j < facetValue.length; j++) {
+            countHist(map, facetValue[j])
+        }
+    } else if (facetValue !== undefined && facetValue !== null && facetValue !== '' && !isNaN(facetValue)) {
+        const v = +facetValue
+        map.set(v, (map.get(v) || 0) + 1)
+    }
+}
+
+function histBars(map, min, max, n, log) {
+    const bars = new Array(n).fill(0)
+    const span = log ? Math.log(max - min + 1) : max - min
+    for (const [v, count] of map) {
+        let x = span > 0 ? (log ? Math.log(Math.max(0, v - min) + 1) : v - min) / span : 0
+        let i = Math.floor(x * n)
+        if (i >= n) i = n - 1
+        if (i < 0) i = 0
+        bars[i] += count
+    }
+    return bars
+}
+
+function finishHistograms(slots) {
+    for (let i = 0; i < slots.length; i++) {
+        const slot = slots[i]
+        if (!slot.hist) continue
+        const facet = slot.facet
+        const before = facet.beforeFilter
+        if (before && before.min !== undefined && before.max !== undefined && before.max > before.min) {
+            const min = +before.min, max = +before.max
+            const log = facet.scale === 'log' ||
+                (facet.scale !== 'linear' && min >= 0 && max - min + 1 > HIST_LOG_RATIO * (min + 1))
+            const n = Math.min(100, Math.max(2, Math.floor(facet.histogram)))
+            facet.histogram = {
+                scale: log ? 'log' : 'linear',
+                before: histBars(slot.histBefore, min, max, n, log),
+                after: histBars(slot.histAfter, min, max, n, log)
+            }
+        } else {
+            delete facet.histogram
+        }
+        slot.histBefore = slot.histAfter = null
+    }
 }
 
 // Add one facet value of an item to a facet target (the facet itself or its
@@ -330,9 +391,11 @@ const createFacets = (slots, data, mode) => {
                     before = slot.before = (facet.beforeFilter || (facet.beforeFilter = {}))
                 }
                 addToFacet(before, isSlider, facetValue)
+                if (slot.hist) countHist(slot.histBefore, facetValue)
             }
             if (mode !== FACETS_BEFORE) {
                 addToFacet(slot.facet, isSlider, facetValue)
+                if (slot.hist) countHist(slot.histAfter, facetValue)
             }
         }
     }
@@ -798,6 +861,7 @@ function doLoopThroughData(re, currentData, rootData, debugLog, depth, debugInfo
     // cacheData is only consumed by Cache.set below, so it is only built when caching
     const cacheData = cacheKey ? {} : null
     if (loopFacet) {
+        finishHistograms(facetSlots)
         applyFacetLookups(re.loop.facets, loopFacet, rootData)
         setFacetToObject(re.loop.facets.path, rootData, loopFacet)
         if (cacheKey) {
