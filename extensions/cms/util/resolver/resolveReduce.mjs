@@ -609,6 +609,9 @@ function doLoopThroughData(re, currentData, rootData, debugLog, depth, debugInfo
     const loopGroup = re.loop.group
     const groupKey  = loopGroup && loopGroup.key
     const groupSeen = loopGroup && loopGroup.keepOnlyOne ? Object.create(null) : null
+    // group.counts: { path } - number of passed items per group value, e.g. to show
+    // "12 of 40 match" on a grouped tile. Only with keepOnlyOne, one increment per item.
+    const groupCounts = groupSeen && loopGroup.counts && loopGroup.counts.path ? Object.create(null) : null
     let groupCount  = 0
     const loopReduce = re.loop.reduce
     const loopAssign = re.loop.assign
@@ -743,6 +746,9 @@ function doLoopThroughData(re, currentData, rootData, debugLog, depth, debugInfo
             let isNewGroup = true
             if (groupSeen) {
                 const groupValue = item ? item[groupKey] : undefined
+                if (groupCounts) {
+                    groupCounts[groupValue] = (groupCounts[groupValue] || 0) + 1
+                }
                 if (groupSeen[groupValue]) {
                     isNewGroup = false
                 } else {
@@ -814,6 +820,14 @@ function doLoopThroughData(re, currentData, rootData, debugLog, depth, debugInfo
         touchPath(loopGroup.total.path, rootData)
         if (cacheKey) {
             cacheData[loopGroup.total.path] = groupCount
+        }
+    }
+
+    if (groupCounts) {
+        setPropertyByPath(groupCounts, loopGroup.counts.path, rootData)
+        touchPath(loopGroup.counts.path, rootData)
+        if (cacheKey) {
+            cacheData[loopGroup.counts.path] = groupCounts
         }
     }
 
