@@ -45,7 +45,7 @@ const CSS = `
 .xlui-hint{color:#666}
 .xlui-grid-info{font-weight:600;color:${GREEN}}
 .xlui-btn{font:inherit;font-size:.8rem;font-weight:600;padding:.3em .8em;border-radius:4px;border:1px solid ${GREEN};background:#fff;color:${GREEN};cursor:pointer;margin-left:auto}
-.xlui-grid-scroll{position:relative;max-height:26rem;overflow:auto;border:1px solid #e3e8d0;user-select:none;background:#fff;color:#333}
+.xlui-grid-scroll{position:relative;max-height:max(26rem,calc(100vh - 30rem));overflow:auto;border:1px solid #e3e8d0;user-select:none;background:#fff;color:#333}
 .xlui-grid-table{border-collapse:collapse;font-size:.72rem;line-height:1.25;table-layout:fixed}
 .xlui-grid-table td{border:1px solid #edf0e4;padding:.2em .35em;width:6.5rem;max-width:6.5rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:cell}
 .xlui-grid-table td.n{text-align:right}
@@ -123,6 +123,9 @@ const CSS = `
 .xlui-phone .jb-m-switch .vc,.xlui-phone .jb-m-switch .sp{display:none}
 ${switchRules('.xlui-phone .jb-m-switch', 'block')}
 .xlui-phone .jb-m-switch tr:not(.sum) .vc.fill{background:none}
+.xlui-phone .jb-m-switch .sp:not(.e){display:block;flex:1 1 0;min-width:0;padding-right:.8em}
+.xlui-phone .jb-m-switch tr:has(>.sp:not(.e))>.lc{flex:1 1 0}
+.xlui-phone .xlui-table.jb-m-switch tr>.lc,.xlui-phone .xlui-table.jb-m-switch tr>.sp{text-align:left;white-space:normal}
 .xlui-phone .xlui-table.jb-m-switch tr .lc.rs{border-bottom:none}
 .xlui-phone .jb-m-switch tr.rse::before{content:'';flex:1 1 auto;border-bottom:1px solid ${GREEN}}
 .xlui-phone .jb-m-switch tr.rse-h::before{border-bottom-color:rgba(35,148,66,.35)}
@@ -159,7 +162,12 @@ export const injectStyles = () => {
 export const MOBILE_MODES = ['scroll', 'switch', 'cards']
 export const MOBILE_NAMES = {scroll: 'seitlich wischen', switch: 'Spaltenumschalter', cards: 'Karten'}
 // mode on the phone: field mobileView, auto = up to 4 value columns scroll, otherwise switch (as on the website)
-export const mobileMode = (data, mobileView) => MOBILE_MODES.includes(mobileView) ? mobileView : ((data.cols || []).length > 4 ? 'switch' : 'scroll')
+// a column switch without any column title (buttons «Spalte 1, Spalte 2») scrolls sideways instead (as on the website)
+export const mobileMode = (data, mobileView) => {
+    const cols = data.cols || []
+    const mode = MOBILE_MODES.includes(mobileView) ? mobileView : (cols.length > 4 ? 'switch' : 'scroll')
+    return mode === 'switch' && cols.length > 1 && !cols.some(c => c && c.label) ? 'scroll' : mode
+}
 // '.vc.c3' (classes of the api in the syntax of the cms templates) -> 'vc c3'
 const mcClass = mc => (mc || '').split('.').filter(Boolean).join(' ')
 
@@ -219,7 +227,8 @@ export const previewTable = (data, options = {}) => {
     const notes = phone && (data.notes || []).length ? el('div', {class: 'xlui-notes'}, data.notes.map(n => el('p', {
         html: (n.head ? '<b class="xlui-note-head">' + n.head + '</b>' : '') + (n.term ? '<strong>' + n.term + '</strong>' : '') + n.text
     }))) : null
-    const colSwitch = mode === 'switch' ? el('div', {class: 'xlui-colswitch'}, cols.map((c, i) => el('button', {
+    // buttons only with more than one value column (as on the website)
+    const colSwitch = mode === 'switch' && cols.length > 1 ? el('div', {class: 'xlui-colswitch'}, cols.map((c, i) => el('button', {
         type: 'button', class: 'xlui-colswitch-btn' + (i === sel ? ' active' : ''),
         onClick: () => options.onCol && options.onCol(i)
     }, colLabel(i)))) : null
@@ -231,7 +240,7 @@ export const previewTable = (data, options = {}) => {
         if (r.left < b.left || r.right > b.right) colSwitch.scrollLeft += r.left - b.left - 8
     })
     // column switch: which column is selected when the page is opened (stored in the beitrag)
-    const startSelect = mode === 'switch' && options.onStartCol && cols.length ? el('label', {
+    const startSelect = mode === 'switch' && options.onStartCol && cols.length > 1 ? el('label', {
         class: 'xlui-start', title: 'Diese Spalte ist auf dem Handy gewählt, wenn die Seite geöffnet wird'
     }, ['Startspalte', el('select', {onChange: e => options.onStartCol(parseInt(e.target.value) || 0)}, [
         el('option', {value: 0, selected: !startFixed}, 'Automatisch (' + colLabel(data.defaultCol || 0) + ')'),
