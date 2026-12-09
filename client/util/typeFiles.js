@@ -87,10 +87,11 @@ export const exportAllTypeFilesAsZip = ({aiGuide = false} = {}) => client.query(
 })
 
 // exclude: entries deselected in the preview, as the import names them ("cronjobs/Foo", "cmspages/home")
-export const importAllTypeFilesFromZip = (file, {dryRun = false, createMissing = true, exclude} = {}) => file.arrayBuffer()
+// force: fields changed in the zip and in the admin since the export (conflicts) are taken from the zip
+export const importAllTypeFilesFromZip = (file, {dryRun = false, createMissing = true, exclude, force = false} = {}) => file.arrayBuffer()
     .then(buffer => client.mutate({
-        mutation: 'mutation importAllTypeFiles($data:String!,$dryRun:Boolean,$createMissing:Boolean,$exclude:[String]){importAllTypeFiles(data:$data,dryRun:$dryRun,createMissing:$createMissing,exclude:$exclude){created updated unchanged skipped names errors}}',
-        variables: {data: bytesToBase64(buffer), dryRun, createMissing, exclude: exclude && exclude.length ? exclude : undefined}
+        mutation: 'mutation importAllTypeFiles($data:String!,$dryRun:Boolean,$createMissing:Boolean,$exclude:[String],$force:Boolean){importAllTypeFiles(data:$data,dryRun:$dryRun,createMissing:$createMissing,exclude:$exclude,force:$force){created updated unchanged skipped conflicts names errors warnings}}',
+        variables: {data: bytesToBase64(buffer), dryRun, createMissing, exclude: exclude && exclude.length ? exclude : undefined, force: !!force}
     })).then(response => {
         const error = firstError(response)
         if (error) throw error
@@ -150,10 +151,10 @@ export const pickZipFile = () => new Promise(resolve => {
     input.click()
 })
 
-export const importTypeFilesFromZip = (file, {type, dryRun = false, createMissing = true}) => file.arrayBuffer()
+export const importTypeFilesFromZip = (file, {type, dryRun = false, createMissing = true, force = false}) => file.arrayBuffer()
     .then(buffer => client.mutate({
-        mutation: 'mutation importTypeFiles($type:String!,$data:String!,$dryRun:Boolean,$createMissing:Boolean){importTypeFiles(type:$type,data:$data,dryRun:$dryRun,createMissing:$createMissing){created updated unchanged skipped names errors}}',
-        variables: {type, data: bytesToBase64(buffer), dryRun, createMissing}
+        mutation: 'mutation importTypeFiles($type:String!,$data:String!,$dryRun:Boolean,$createMissing:Boolean,$force:Boolean){importTypeFiles(type:$type,data:$data,dryRun:$dryRun,createMissing:$createMissing,force:$force){created updated unchanged skipped conflicts names errors warnings}}',
+        variables: {type, data: bytesToBase64(buffer), dryRun, createMissing, force: !!force}
     })).then(response => {
         const error = firstError(response)
         if (error) throw error
@@ -171,6 +172,9 @@ export const formatTypeFilesResult = (result, {trPrefix = 'TypeFiles'} = {}) => 
     const names = result.names || result.slugs
     if (names && names.length) {
         lines.push('', ...names.map(s => '• ' + s))
+    }
+    if (result.warnings && result.warnings.length) {
+        lines.push('', ...result.warnings.map(w => '⚠ ' + w))
     }
     if (result.errors && result.errors.length) {
         lines.push('', _t(trPrefix + '.errors'), ...result.errors.map(e => '• ' + e))

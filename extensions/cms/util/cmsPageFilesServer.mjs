@@ -27,7 +27,10 @@ import {getCmsPageCacheClearKeys} from './cmsPage.mjs'
 import {toPlainJson, fromPlainJson, stableJson} from '../../../api/util/plainJson.mjs'
 import {buildAiGuideFiles} from './cmsPageAiGuide.mjs'
 import {filesToZip, zipToFiles} from '../../../api/util/zipFiles.mjs'
-import {readExportState, writeExportState, hashFields, hashValue, threeWayDiff} from '../../../api/util/exportState.mjs'
+import {
+    readExportState, writeExportState, hashFields, hashValue, threeWayDiff,
+    ZIP_EXPORT_STATE_FILE, createZipExportStateFile
+} from '../../../api/util/exportState.mjs'
 import {
     cmsPagesToFiles,
     filesToCmsPages,
@@ -156,11 +159,36 @@ export const getCmsPagesForExport = async ({db, context, ids, slugs, filter, _ve
 
 
 /**
- * @returns Buffer with a zip containing one folder per page, README.md and - with
- * aiGuide (default) - AGENTS.md / CLAUDE.md plus the Lunuc reference for AI assistants
+ * baseline of a zip export (see ZIP_EXPORT_STATE_FILE in exportState.mjs): same hashes as the
+ * directory export, so importCmsPages can tell changes in the zip from changes in the admin
+ * @returns {path, content}
+ */
+export const cmsPagesToExportStateFile = (pages) => {
+    const items = {}
+    pages.forEach(page => {
+        items[page._id] = {slug: page.slug, fields: hashFields(comparableFields(page), CODE_FIELDS)}
+    })
+    return createZipExportStateFile('CmsPage', items)
+}
+
+/**
+ * page files + baseline for the conflict check of the import
+ */
+export const cmsPagesToZipFiles = (pages) => {
+    const files = cmsPagesToFiles(pages)
+    if (pages.length > 0) {
+        files.push(cmsPagesToExportStateFile(pages))
+    }
+    return files
+}
+
+/**
+ * @returns Buffer with a zip containing one folder per page, README.md, the baseline
+ * _export-state.json and - with aiGuide (default) - AGENTS.md / CLAUDE.md plus the Lunuc
+ * reference for AI assistants
  */
 export const createCmsPagesZip = (pages, {rootFolder, aiGuide = true} = {}) => {
-    const files = cmsPagesToFiles(pages)
+    const files = cmsPagesToZipFiles(pages)
     if (aiGuide && pages.length > 0) {
         files.push(...buildAiGuideFiles())
     }
@@ -168,28 +196,37 @@ export const createCmsPagesZip = (pages, {rootFolder, aiGuide = true} = {}) => {
 }
 
 /**
- * reads a zip (Buffer) into [{path, content}], only the known page files
+ * reads a zip (Buffer) into [{path, content}], only the known page files and the baseline
  * (AGENTS.md, _lunuc/ and other files are ignored)
  */
 export const readCmsPagesZip = (buffer) =>
-    zipToFiles(buffer, {filter: name => KNOWN_FILES.indexOf(name.substring(name.lastIndexOf('/') + 1)) >= 0})
+    zipToFiles(buffer, {filter: name => {
+        const file = name.substring(name.lastIndexOf('/') + 1)
+        return KNOWN_FILES.indexOf(file) >= 0 || file === ZIP_EXPORT_STATE_FILE
+    }})
 
 
 /**
  * creates or updates the pages (matched by slug)
  * @param pages result of filesToCmsPages
- * @returns {created, updated, unchanged, skipped, slugs, errors}
+ * @param baseline {_id: {fields}} of the zip (see takeZipExportState): pages with a baseline are
+ *        compared three way - a field changed in the zip and in the admin since the export is a
+ *        conflict and not written (force: the zip wins). Pages without baseline: the zip wins.
+ * @returns {created, updated, unchanged, skipped, conflicts, slugs, errors}
  */
-export const importCmsPages = async ({db, context, pages, _version, createMissing = true, dryRun = false}) => {
+export const importCmsPages = async ({db, context, pages, _version, createMissing = true, dryRun = false, baseline = null, force = false}) => {
     const collectionName = await resolveCollectionName(db, context, _version)
-    const result = {created: 0, updated: 0, unchanged: 0, skipped: 0, slugs: [], errors: []}
+    const result = {created: 0, updated: 0, unchanged: 0, skipped: 0, conflicts: 0, slugs: [], errors: []}
     const canImportServerCode = await Util.userHasCapability(db, context, CAPABILITY_MANAGE_CMS_TEMPLATE)
 
     // one query for all pages instead of one per page
     const existingBySlug = {}
     const slugs = pages.map(p => p.slug).filter(slug => typeof slug === 'string')
     if (slugs.length) {
-        const docs = await db.collection(collectionName).find({slug: {$in: slugs}}).toArray()
+        // without the runtime / cache values (resolvedData, html, ...): never compared or imported
+        const projection = {}
+        CMS_PAGE_RUNTIME_FIELDS.forEach(f => projection[f] = 0)
+        const docs = await db.collection(collectionName).find({slug: {$in: slugs}}, {projection}).toArray()
         docs.forEach(doc => existingBySlug[doc.slug] = doc)
     }
     // pages of other users are never compared (the result would tell something about their content)
@@ -233,16 +270,40 @@ export const importCmsPages = async ({db, context, pages, _version, createMissin
 
             if (existing) {
                 const changed = {}
-                Object.keys(data).forEach(field => {
-                    // an empty code file is the export of a script that is not set (null / missing in the db)
-                    const emptyValue = CODE_FIELDS.indexOf(field) >= 0 ? '' : null
-                    // stableJson: key order and empty properties (e.g. "fr": null in a localized name) don't count
-                    if (stableJson(toPlainJson(existing[field]) ?? emptyValue) !== stableJson(toPlainJson(data[field]) ?? emptyValue)) {
-                        changed[field] = data[field]
-                    }
-                })
+                const itemState = baseline && baseline[existing._id.toString()]
+                let forced = [], conflicts = []
+                if (itemState) {
+                    // values as in the files (plain json, code as text), only the fields that are imported
+                    const fileValues = {}
+                    Object.keys(data).forEach(field => fileValues[field] = page[field])
+                    const diff = threeWayDiff({
+                        fileValues,
+                        dbValues: comparableFields(docToExportPage(existing)),
+                        base: itemState.fields,
+                        codeFields: CODE_FIELDS,
+                        force
+                    })
+                    Object.keys(diff.changed).forEach(field => changed[field] = data[field])
+                    forced = diff.forced
+                    conflicts = diff.conflicts
+                } else {
+                    Object.keys(data).forEach(field => {
+                        // an empty code file is the export of a script that is not set (null / missing in the db)
+                        const emptyValue = CODE_FIELDS.indexOf(field) >= 0 ? '' : null
+                        // stableJson: key order and empty properties (e.g. "fr": null in a localized name) don't count
+                        if (stableJson(toPlainJson(existing[field]) ?? emptyValue) !== stableJson(toPlainJson(data[field]) ?? emptyValue)) {
+                            changed[field] = data[field]
+                        }
+                    })
+                }
+                if (conflicts.length) {
+                    result.conflicts++
+                    result.slugs.push(slug + ': conflict, changed in the zip and in the admin since the export: ' + conflicts.join(', '))
+                }
                 if (Object.keys(changed).length === 0) {
-                    result.unchanged++
+                    if (!conflicts.length) {
+                        result.unchanged++
+                    }
                     continue
                 }
                 if (dryRun) {
@@ -259,7 +320,9 @@ export const importCmsPages = async ({db, context, pages, _version, createMissin
                     })
                 }
                 result.updated++
-                result.slugs.push(slug + ' (' + Object.keys(changed).join(', ') + ')')
+                result.slugs.push(slug + ' (' + Object.keys(changed).join(', ') +
+                    // no ": " in this format, the preview splits "name: text" at the first one
+                    (forced.length ? '; forced, overwrites admin changes in ' + forced.join(', ') : '') + ')')
             } else if (createMissing) {
                 if (dryRun) {
                     if (!await userCanCreate({db, context, typeName: 'CmsPage'})) {
@@ -624,6 +687,22 @@ export const importChangedCmsPagesFromDirectory = async ({db, context, dir, _ver
 }
 
 /**
+ * import of page files (zip of the page list or folder cmspages of "import all"): one path for both.
+ * @param files [{path, content}] page files, without the baseline file
+ * @param baseline {_id: {fields}} of the zip or null (see takeZipBaseline)
+ * @returns {created, updated, unchanged, skipped, conflicts, slugs, errors}
+ */
+export const importCmsPageFiles = async ({db, context, files, _version, createMissing = true, dryRun = false, baseline = null, force = false}) => {
+    const {pages, errors} = filesToCmsPages(files)
+    if (pages.length === 0) {
+        return {created: 0, updated: 0, unchanged: 0, skipped: 0, conflicts: 0, slugs: [], errors: errors.length ? errors : ['no page.json found']}
+    }
+    const result = await importCmsPages({db, context, pages, _version, createMissing, dryRun, baseline, force})
+    result.errors.unshift(...errors)
+    return result
+}
+
+/**
  * handler for api/util/typeFiles.mjs: pages are part of "export / import all" (folder cmspages),
  * the per type export of the pages has its own UI (exportCmsPages / importCmsPages)
  */
@@ -635,17 +714,15 @@ export const cmsPageTypeFilesHandler = {
     aiGuideFiles: () => buildAiGuideFiles(),
     // the import names pages by slug, not by folder (deselecting entries in the preview)
     entryName: (metaFile) => metaFile.path.endsWith(CMS_PAGE_META_FILE) ? JSON.parse(metaFile.content).slug : null,
+    // the zip carries a baseline (_export-state.json), typeFiles.mjs passes it to importFiles
+    supportsBaseline: true,
     exportFiles: async ({db, context, ids, all}) => {
         const pages = await getCmsPagesForExport({db, context, ...(all ? {filter: {}} : {ids})})
-        return cmsPagesToFiles(pages)
+        return cmsPagesToZipFiles(pages)
     },
-    importFiles: async ({db, context, files, dryRun, createMissing}) => {
-        const {pages, errors} = filesToCmsPages(files)
-        const result = await importCmsPages({db, context, pages, createMissing, dryRun})
-        return {
-            created: result.created, updated: result.updated, unchanged: result.unchanged, skipped: result.skipped,
-            names: result.slugs, errors: [...errors, ...result.errors]
-        }
+    importFiles: async ({db, context, files, dryRun, createMissing, baseline, force}) => {
+        const {slugs, ...result} = await importCmsPageFiles({db, context, files, createMissing, dryRun, baseline, force})
+        return {...result, names: slugs}
     }
 }
 

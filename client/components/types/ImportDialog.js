@@ -77,7 +77,8 @@ const styles = {
 
 /**
  * @param knownFields names of the fields the import uses (other columns are ignored by the server)
- * @param importZip optional (file, {dryRun, createMissing}) => result, for types with a files handler
+ * @param importZip optional (file, {dryRun, createMissing, force}) => result, for types with a files handler
+ *        (force: on conflicts - changed in the zip and in the admin since the export - the zip wins)
  * @param onImported called after a real import (refresh of the list)
  */
 const ImportDialog = ({open, onClose, type, meta, knownFields = [], importZip, onImported}) => {
@@ -87,6 +88,7 @@ const ImportDialog = ({open, onClose, type, meta, knownFields = [], importZip, o
     const [text, setText] = React.useState('')
     const [dragOver, setDragOver] = React.useState(false)
     const [createMissing, setCreateMissing] = React.useState(true)
+    const [force, setForce] = React.useState(false)
     const [busy, setBusy] = React.useState(false)
     const [result, setResult] = React.useState(null)
     const [error, setError] = React.useState(null)
@@ -100,6 +102,7 @@ const ImportDialog = ({open, onClose, type, meta, knownFields = [], importZip, o
             setResult(null)
             setError(null)
             setBusy(false)
+            setForce(false)
         }
     }, [open])
 
@@ -123,6 +126,7 @@ const ImportDialog = ({open, onClose, type, meta, knownFields = [], importZip, o
 
     const handleFile = async f => {
         resetResult()
+        setForce(false)
         if (!f) return
         setFile(f)
         if (/\.zip$/i.test(f.name)) {
@@ -144,13 +148,13 @@ const ImportDialog = ({open, onClose, type, meta, knownFields = [], importZip, o
     const unknownColumns = analysis && analysis.columns ? analysis.columns.filter(c => knownColumns.indexOf(c) < 0) : []
     const hasData = isZip ? zipAvailable : !!(analysis && !analysis.error && analysis.count > 0 && analyzedText === text)
 
-    const runImport = async (dryRun) => {
+    const runImport = async (dryRun, forceZip = force) => {
         setBusy(true)
         resetResult()
         try {
             let res
             if (isZip) {
-                res = await importZip(file, {dryRun, createMissing})
+                res = await importZip(file, {dryRun, createMissing, force: forceZip})
             } else {
                 // importCollection is a query in the schema (api/schema/system.mjs)
                 const response = await client.query({
@@ -293,6 +297,20 @@ const ImportDialog = ({open, onClose, type, meta, knownFields = [], importZip, o
 
         {busy && <LinearProgress sx={{mt: 2}}/>}
         {error && <Typography color="error" sx={{mt: 2}}>{error}</Typography>}
+
+        {/* conflicts: new dry run with the option, so the result shows what the zip would overwrite */}
+        {!done && isZip && (force || (result && result.conflicts > 0)) && <Box sx={{mt: 2}}>
+            <FormControlLabel disabled={busy}
+                              control={<Checkbox size="small" checked={force}
+                                                 onChange={e => {
+                                                     setForce(e.target.checked)
+                                                     runImport(true, e.target.checked)
+                                                 }}/>}
+                              label={_t('TypeFiles.forceConflicts')}/>
+            <Typography variant="caption" color="text.secondary" component="p" sx={{ml: 4}}>
+                {_t('TypeFiles.forceConflictsHint')}
+            </Typography>
+        </Box>}
 
         {result && <Box sx={{mt: 2}}>
             <Typography variant="subtitle2" sx={{mb: 1}}>

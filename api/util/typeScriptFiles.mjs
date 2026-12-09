@@ -18,7 +18,7 @@ import Util from './index.mjs'
 import {createMatchForCurrentUser, userCanUpdateDoc, userCanCreate, filterReadableIds} from './dbquery.mjs'
 import {CAPABILITY_MANAGE_OTHER_USERS} from '../../util/capabilities.mjs'
 import {toPlainJson, fromPlainJson, stableJson} from './plainJson.mjs'
-import {readExportState, writeExportState, hashFields, hashValue, threeWayDiff} from './exportState.mjs'
+import {readExportState, writeExportState, hashFields, hashValue, threeWayDiff, createZipExportStateFile} from './exportState.mjs'
 import GenericResolver from '../resolver/generic/genericResolver.mjs'
 import {isExtensionEnabled} from '../../gensrc/extensions-private.mjs'
 import {getType} from '../../util/types.mjs'
@@ -182,6 +182,20 @@ export const typeItemsToFiles = (type, items) => {
         files.push({path: 'README.md', content: README(type)})
     }
     return files
+}
+
+/**
+ * baseline of a zip export (see ZIP_EXPORT_STATE_FILE in exportState.mjs): same hashes as the
+ * directory export, so importTypeScriptFiles can tell changes in the zip from changes in the admin
+ * @returns {path, content}
+ */
+export const typeItemsToExportStateFile = (type, items) => {
+    const scriptFields = TYPE_SCRIPT_DEFINITIONS[type].scripts.map(s => s.field)
+    const stateItems = {}
+    items.forEach(item => {
+        stateItems[item._id.toString()] = {fields: hashFields(comparableValues(type, item), scriptFields)}
+    })
+    return createZipExportStateFile(type, stateItems)
 }
 
 const findManagedFolders = (root, dir, result) => {
@@ -533,9 +547,13 @@ export const getTypeScriptItems = async ({db, context, type, ids, all = false}) 
  * one entry, matched by the _id in meta.json. Changed fields are written (scripts and attributes),
  * an entry that does not exist is created with that _id if createMissing is set.
  * Secret fields, info fields (createdBy, modifiedAt) and fields with "typeFiles": false are never imported.
- * @returns {created, updated, unchanged, skipped, names, errors}
+ *
+ * baseline ({_id: {fields}} of the zip, see takeZipExportState): entries with a baseline are compared
+ * three way like the directory import - a field changed in the zip and in the admin since the export
+ * is a conflict and not written (force: the zip wins). Entries without baseline: the zip wins.
+ * @returns {created, updated, unchanged, skipped, conflicts, names, errors}
  */
-export const importTypeScriptFiles = async ({db, context, type, files, dryRun = false, createMissing = true}) => {
+export const importTypeScriptFiles = async ({db, context, type, files, dryRun = false, createMissing = true, baseline = null, force = false}) => {
     const definition = TYPE_SCRIPT_DEFINITIONS[type]
     if (!definition) {
         throw new Error(`no script definition for type ${type}`)
@@ -543,7 +561,7 @@ export const importTypeScriptFiles = async ({db, context, type, files, dryRun = 
     const scriptFields = definition.scripts.map(s => s.field)
     const secretFields = definition.secretFields || []
     const ignored = ignoredFields(type)
-    const result = {created: 0, updated: 0, unchanged: 0, skipped: 0, names: [], errors: []}
+    const result = {created: 0, updated: 0, unchanged: 0, skipped: 0, conflicts: 0, names: [], errors: []}
 
     const byPath = {}
     files.forEach(f => byPath[f.path] = f.content)
@@ -618,10 +636,25 @@ export const importTypeScriptFiles = async ({db, context, type, files, dryRun = 
                 continue
             }
             const dbValues = comparableValues(type, doc)
-            const changed = Object.keys(values).filter(field =>
-                stableJson(values[field] === undefined ? null : values[field]) !== stableJson(dbValues[field] === undefined ? null : dbValues[field]))
+            const itemState = baseline && baseline[doc._id.toString()]
+            let changed, forced = [], conflicts = []
+            if (itemState) {
+                const diff = threeWayDiff({fileValues: values, dbValues, base: itemState.fields, codeFields: scriptFields, force})
+                changed = Object.keys(diff.changed)
+                forced = diff.forced
+                conflicts = diff.conflicts
+            } else {
+                changed = Object.keys(values).filter(field =>
+                    stableJson(values[field] === undefined ? null : values[field]) !== stableJson(dbValues[field] === undefined ? null : dbValues[field]))
+            }
+            if (conflicts.length) {
+                result.conflicts++
+                result.names.push(label + ': conflict, changed in the zip and in the admin since the export: ' + conflicts.join(', '))
+            }
             if (changed.length === 0) {
-                result.unchanged++
+                if (!conflicts.length) {
+                    result.unchanged++
+                }
                 continue
             }
             if (dryRun) {
@@ -637,7 +670,8 @@ export const importTypeScriptFiles = async ({db, context, type, files, dryRun = 
                 await GenericResolver.updateEntity(db, context, type, {_id, ...data})
             }
             result.updated++
-            result.names.push(label + ': ' + changed.join(', '))
+            result.names.push(label + ': ' + changed.join(', ') +
+                (forced.length ? ' (forced, admin changes overwritten: ' + forced.join(', ') + ')' : ''))
         } catch (e) {
             result.errors.push(`${label}: ${e.message}`)
         }

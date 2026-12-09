@@ -5,7 +5,8 @@ import {execute, subscribe} from 'graphql'
 import {USE_COOKIES} from './constants/index.mjs'
 import {parseCookies} from './util/parseCookies.mjs'
 import {decodeToken} from './util/jwt.mjs'
-import {validateContextUser} from './util/userSession.mjs'
+import {validateContextUser, removeLogin} from './util/userSession.mjs'
+import {isScopedContext} from './util/accessScope.mjs'
 
 // the default PubSub is based on EventEmitters. It can easily
 // be replaced with one different one, e.g. Redis
@@ -57,6 +58,10 @@ const createSubscriptionServer = ({server, schema, rootValue}) => {
                 }
                 // blocked / deleted user or password changed since the token was issued
                 context = await validateContextUser(server._db, context)
+                // logins limited to lunuc: scopes only work for POST /graphql (api/util/accessScope.mjs)
+                if (isScopedContext(context)) {
+                    removeLogin(context)
+                }
 
                 context.lang = payload.lang
 

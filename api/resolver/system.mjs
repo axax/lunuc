@@ -787,11 +787,11 @@ export const systemResolver = (db) => ({
             await Util.checkIfUserHasCapability(db, context, CAPABILITY_RUN_COMMAND)
             return setMongoFeatureCompatibility({db, version})
         },
-        importTypeFiles: async ({type, data, dryRun, createMissing}, {context}) => {
-            return importTypeFiles({db, context, type, data, dryRun, createMissing})
+        importTypeFiles: async ({type, data, dryRun, createMissing, force}, {context}) => {
+            return importTypeFiles({db, context, type, data, dryRun, createMissing, force: !!force})
         },
-        importAllTypeFiles: async ({data, dryRun, createMissing, exclude}, {context}) => {
-            return importAllTypeFiles({db, context, data, dryRun, createMissing, exclude})
+        importAllTypeFiles: async ({data, dryRun, createMissing, exclude, force}, {context}) => {
+            return importAllTypeFiles({db, context, data, dryRun, createMissing, exclude, force: !!force})
         },
         createDbIndexes: async ({}, {context}) => {
             await Util.checkIfUserHasCapability(db, context, CAPABILITY_MANAGE_COLLECTION)

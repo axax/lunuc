@@ -161,18 +161,36 @@ const BaseLayout = props => {
     }
 
     const menuEditorRef = useRef()
+    const [menuSaving, setMenuSaving] = React.useState(false)
+    const [menuSaveError, setMenuSaveError] = React.useState(null)
 
     const handleCloseMenuEditor = (action) => {
-        if (action.key === 'save') {
+        if (action && action.key === 'save') {
             if (menuEditorRef.current) {
-                if (menuEditorRef.current.getStateError()) {
+                if (menuSaving || menuEditorRef.current.getStateError()) {
                     return
                 }
-                setKeyValue({key: 'BaseLayoutSettings', value: menuEditorRef.current.getValue(), clearCache:true}).then(() => {
-                    location.href = location.href
+                // the dialog stays open until the value is stored: if saving fails, the changes are
+                // still in the editor and the error is shown, instead of closing with the old state
+                setMenuSaving(true)
+                setMenuSaveError(null)
+                setKeyValue({key: 'BaseLayoutSettings', value: menuEditorRef.current.getValue(), clearCache: true}).then(res => {
+                    if (res && res.errors && res.errors.length) {
+                        throw new Error(res.errors[0].message)
+                    }
+                    // reload() also works when the url has a hash (location.href = location.href does not reload then)
+                    window.location.reload()
+                }).catch(e => {
+                    setMenuSaving(false)
+                    setMenuSaveError(e && e.message ? e.message : String(e))
                 })
+                return
             }
         }
+        if (menuSaving) {
+            return
+        }
+        setMenuSaveError(null)
         setOpenMenuEditor(false)
     }
     // BaseLayout re-renders on every navigation (same layout for all admin routes) - settings,
@@ -461,11 +479,12 @@ const BaseLayout = props => {
                 {
                     key: 'save',
                     label: _t('core.save'),
-                    type: 'primary'
+                    type: 'primary',
+                    disabled: menuSaving
                 }]}
         >
 
-            {openMenuEditor && <MenuEditor settings={settings} asyncRef={menuEditorRef}/>}
+            {openMenuEditor && <MenuEditor settings={settings} saveError={menuSaveError} asyncRef={menuEditorRef}/>}
         </SimpleDialog>}
     </UIProvider>
 

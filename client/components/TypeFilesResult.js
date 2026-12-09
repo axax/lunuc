@@ -5,7 +5,7 @@ import {_t} from '../../util/i18n.mjs'
  Result of an import of files (zip / dbscripts): counters as chips, the entries grouped by
  folder (cronjobs, apis, cmspages, ...) with a status badge, errors at the end.
 
- result: {created, updated, unchanged, skipped, names | slugs, errors}
+ result: {created, updated, unchanged, skipped, conflicts, names | slugs, errors, warnings}
  excluded / onToggle (optional, preview): entries with a change get a checkbox, excluded is an array
    of entry keys ("cronjobs/System__Foo", "cmspages/home") that are not imported
 
@@ -61,6 +61,8 @@ const styles = {
     name: {fontWeight: 500, wordBreak: 'break-word'},
     detail: {opacity: 0.7, fontSize: '0.82rem', wordBreak: 'break-word'},
     errors: {marginTop: '0.5rem', padding: '0.6rem 0.8rem', borderRadius: '6px', background: COLORS.error.bg},
+    warnings: {marginBottom: '1rem', padding: '0.6rem 0.8rem', borderRadius: '6px', background: COLORS.updated.bg},
+    warningTitle: {fontWeight: 600, color: COLORS.updated.color, marginBottom: '0.3rem'},
     errorTitle: {fontWeight: 600, color: COLORS.error.color, marginBottom: '0.3rem'},
     empty: {opacity: 0.7}
 }
@@ -141,9 +143,11 @@ const TypeFilesResult = ({result, excluded, onToggle}) => {
         ['created', result.created, tr('TypeFiles.count.created', 'neu')],
         ['updated', result.updated, tr('TypeFiles.count.updated', 'geändert')],
         ['unchanged', result.unchanged, tr('TypeFiles.count.unchanged', 'unverändert')],
-        ['skipped', result.skipped, tr('TypeFiles.count.skipped', 'übersprungen')]
+        ['skipped', result.skipped, tr('TypeFiles.count.skipped', 'übersprungen')],
+        ['conflict', result.conflicts, tr('TypeFiles.count.conflicts', 'Konflikte')]
     ]
     const errors = result.errors || []
+    const warnings = result.warnings || []
 
     return <div style={styles.root}>
         <div style={styles.chips}>
@@ -157,6 +161,13 @@ const TypeFilesResult = ({result, excluded, onToggle}) => {
                 <span>{tr('TypeFiles.count.errors', 'Fehler')}</span>
             </span>}
         </div>
+
+        {warnings.length > 0 && <div style={styles.warnings}>
+            <div style={styles.warningTitle}>{tr('TypeFiles.warnings', 'Hinweise')}</div>
+            <ul style={{margin: 0, paddingLeft: '1.1rem'}}>
+                {warnings.map((w, i) => <li key={i} style={{wordBreak: 'break-word'}}>{w}</li>)}
+            </ul>
+        </div>}
 
         {entries.length === 0 && errors.length === 0 &&
             <div style={styles.empty}>{tr('TypeFiles.nothingChanged', 'Keine Änderungen.')}</div>}

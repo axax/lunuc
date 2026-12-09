@@ -3,7 +3,8 @@ import Util from './util/index.mjs'
 import {_t} from '../util/i18nServer.mjs'
 import {SECRET_KEY,AUTH_EXPIRES_IN} from './constants/index.mjs'
 import {contextByRequest, removeAuthCookies, setAuthCookies} from './util/sessionContext.mjs'
-import {validateContextUser} from './util/userSession.mjs'
+import {validateContextUser, removeLogin} from './util/userSession.mjs'
+import {isScopedContext, isScopedRequestAllowed} from './util/accessScope.mjs'
 import {USE_COOKIES} from './constants/index.mjs'
 import {ObjectId} from 'mongodb'
 import crypto from 'crypto'
@@ -153,6 +154,17 @@ export const auth = {
                 req.context = await validateContextUser(db, context)
                 if (req.context.loginRevoked && USE_COOKIES) {
                     removeAuthCookies(req, res)
+                }
+
+                // other kinds of login, e.g. personal access tokens (extension accesstoken).
+                // Only for requests without login (a cookie login always wins).
+                if (!req.context.id) {
+                    await HookAsync.call('requestContext', {req, res, db})
+                }
+
+                // a login limited to lunuc: scopes only works for POST /graphql (see api/util/accessScope.mjs)
+                if (isScopedContext(req.context) && !isScopedRequestAllowed(req)) {
+                    removeLogin(req.context)
                 }
                 next()
             } catch (e) {

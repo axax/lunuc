@@ -14,7 +14,10 @@
  *       aiGuideFiles: () => [{path: 'AGENTS.md', content: '...'}],  // optional: guide for LLMs, added to the root of "export all" if requested
  *       // ids: selected entries, all: every entry the user has access to (export of everything)
  *       exportFiles: async ({db, context, ids, all}) => [{path: 'a/meta.json', content: '...'}],
- *       importFiles: async ({db, context, files, dryRun, createMissing}) => ({created, updated, unchanged, skipped, names, errors}),
+ *       importFiles: async ({db, context, files, dryRun, createMissing, baseline, force}) => ({created, updated, unchanged, skipped, conflicts, names, errors}),
+ *       // optional: exportFiles adds a baseline (_export-state.json, see exportState.mjs) and importFiles
+ *       // compares three way against it (baseline = items of that file or null, force: the zip wins on conflicts)
+ *       supportsBaseline: true,
  *       // optional: name of an entry as the import reports it, from its meta.json / page.json
  *       // (default: the folder of the entry). Used to leave out entries deselected in the preview.
  *       entryName: (metaFile) => JSON.parse(metaFile.content).slug
@@ -27,7 +30,8 @@
 import Util from './index.mjs'
 import {CAPABILITY_RUN_SCRIPT, CAPABILITY_EXPORT_IMPORT_DATA} from '../../util/capabilities.mjs'
 import {filesToZip, zipToFiles} from './zipFiles.mjs'
-import {getTypeScriptTypes, typeItemsToFiles, getTypeScriptItems, importTypeScriptFiles} from './typeScriptFiles.mjs'
+import {getTypeScriptTypes, typeItemsToFiles, typeItemsToExportStateFile, getTypeScriptItems, importTypeScriptFiles} from './typeScriptFiles.mjs'
+import {takeZipBaseline, ZIP_EXPORT_STATE_FILE} from './exportState.mjs'
 
 const handlers = {}
 
@@ -45,8 +49,17 @@ getTypeScriptTypes().forEach(type => {
         capability: type === 'GenericDataDefinition' ? undefined : CAPABILITY_RUN_SCRIPT,
         // same folder names as the cronjob "System: export all dbscripts" writes into ./dbscripts
         folder: type.toLowerCase() + 's',
-        exportFiles: async ({db, context, ids, all}) => typeItemsToFiles(type, await getTypeScriptItems({db, context, type, ids, all})),
-        importFiles: ({db, context, files, dryRun, createMissing}) => importTypeScriptFiles({db, context, type, files, dryRun, createMissing})
+        supportsBaseline: true,
+        exportFiles: async ({db, context, ids, all}) => {
+            const items = await getTypeScriptItems({db, context, type, ids, all})
+            const files = typeItemsToFiles(type, items)
+            if (items.length > 0) {
+                files.push(typeItemsToExportStateFile(type, items))
+            }
+            return files
+        },
+        importFiles: ({db, context, files, dryRun, createMissing, baseline, force}) =>
+            importTypeScriptFiles({db, context, type, files, dryRun, createMissing, baseline, force})
     })
 })
 
@@ -93,10 +106,28 @@ export const exportTypeFiles = async ({db, context, type, ids, aiGuide = false})
     }
 }
 
-export const importTypeFiles = async ({db, context, type, data, dryRun = false, createMissing = true}) => {
+/**
+ * runs the import of one handler: takes the baseline out of the files and passes it on
+ * (handlers with supportsBaseline). Without baseline the zip wins, reported as warning.
+ * @returns {created, updated, unchanged, skipped, conflicts, names, errors, warnings}
+ */
+const runHandlerImport = async ({db, context, type, handler, files, dryRun, createMissing, force}) => {
+    let warnings = [], baseline = null
+    if (handler.supportsBaseline) {
+        ({files, baseline, warnings} = takeZipBaseline(files, {type}))
+    } else {
+        files = files.filter(f => f.path !== ZIP_EXPORT_STATE_FILE && !f.path.endsWith('/' + ZIP_EXPORT_STATE_FILE))
+    }
+    const result = await handler.importFiles({
+        db, context, files, dryRun: !!dryRun, createMissing: createMissing !== false, baseline, force: !!force
+    })
+    return {conflicts: 0, ...result, warnings: [...warnings, ...(result.warnings || [])]}
+}
+
+export const importTypeFiles = async ({db, context, type, data, dryRun = false, createMissing = true, force = false}) => {
     const handler = await handlerFor(db, context, type)
     const files = zipToFiles(Buffer.from(data, 'base64'))
-    return handler.importFiles({db, context, files, dryRun: !!dryRun, createMissing: createMissing !== false})
+    return runHandlerImport({db, context, type, handler, files, dryRun, createMissing, force})
 }
 
 
@@ -109,6 +140,10 @@ const ALL_README = `# Export
 One folder per type, one sub folder per entry (same layout as ./dbscripts).
 Only entries the exporting user has access to are included. On import every entry is written
 with the access rights of the importing user, entries without permission are reported as errors.
+
+\`_export-state.json\` in every type folder is the baseline of the export (hashes of the values).
+The import uses it to detect conflicts: a field changed here and in the admin since the export
+is not written. Do not edit or delete it.
 `
 
 const userMayUse = async (db, context, handler) => !handler.capability || await Util.userHasCapability(db, context, handler.capability)
@@ -204,9 +239,10 @@ const removeExcludedEntries = (handler, files, excluded) => {
  * imports a zip of exportAllTypeFiles. Folders of types the user has no permission for are
  * rejected (not imported), the rest is imported with the access rights of the user.
  * exclude: entries not to import, as the preview names them ("cronjobs/System__Foo", "cmspages/home")
- * @returns {created, updated, unchanged, skipped, names, errors}
+ * force: on a conflict (changed in the zip and in the admin since the export) the zip wins
+ * @returns {created, updated, unchanged, skipped, conflicts, names, errors, warnings}
  */
-export const importAllTypeFiles = async ({db, context, data, dryRun = false, createMissing = true, exclude}) => {
+export const importAllTypeFiles = async ({db, context, data, dryRun = false, createMissing = true, exclude, force = false}) => {
     const sources = await getExportAllSources({db, context})
     const allowed = {}
     sources.forEach(s => allowed[s.folder] = s.type)
@@ -220,7 +256,7 @@ export const importAllTypeFiles = async ({db, context, data, dryRun = false, cre
         files = files.map(f => ({...f, path: f.path.substring(f.path.indexOf('/') + 1)}))
     }
 
-    const result = {created: 0, updated: 0, unchanged: 0, skipped: 0, names: [], errors: []}
+    const result = {created: 0, updated: 0, unchanged: 0, skipped: 0, conflicts: 0, names: [], errors: [], warnings: []}
     const byFolder = {}
     files.forEach(f => {
         const i = f.path.indexOf('/')
@@ -263,12 +299,13 @@ export const importAllTypeFiles = async ({db, context, data, dryRun = false, cre
             }
         }
         try {
-            const r = await handler.importFiles({
-                db, context, files: folderFiles, dryRun: !!dryRun, createMissing: createMissing !== false
+            const r = await runHandlerImport({
+                db, context, type: allowed[folder], handler, files: folderFiles, dryRun, createMissing, force
             })
-            ;['created', 'updated', 'unchanged', 'skipped'].forEach(k => result[k] += r[k] || 0)
+            ;['created', 'updated', 'unchanged', 'skipped', 'conflicts'].forEach(k => result[k] += r[k] || 0)
             ;(r.names || []).forEach(n => result.names.push(`${folder}/${n}`))
             ;(r.errors || []).forEach(e => result.errors.push(`${folder}/${e}`))
+            ;(r.warnings || []).forEach(w => result.warnings.push(`${folder}: ${w}`))
         } catch (e) {
             result.errors.push(`${folder}: ${e.message}`)
         }

@@ -1,0 +1,342 @@
+#!/usr/bin/env node
+/**
+ * lunuc cli - edit pages, cronjobs, hooks and apis of a lunuc site as local files.
+ *
+ *   lunuc login <host> [--token]     sign in (browser, or token from the profile)
+ *   lunuc pull [pattern...]          get the files (only entries without local changes)
+ *   lunuc status [pattern...]        local changes since the last pull / push
+ *   lunuc push [pattern...]          preview, confirm, import (conflicts are never overwritten)
+ *
+ * Exit codes: 0 ok, 1 error, 2 conflicts (push) / entries kept because of local changes (pull)
+ */
+import fs from 'fs'
+import readline from 'readline'
+import {spawn} from 'child_process'
+import {
+    normalizeHost, saveCredential, removeCredential, readCredentials, findProjectRoot, readProject, saveProject
+} from '../lib/config.mjs'
+import {whoami, checkServer, ApiError, CLI_VERSION} from '../lib/api.mjs'
+import {browserLogin, tokenLogin, promptSecret, openBrowser} from '../lib/login.mjs'
+import {pull, status, buildPushZip, classifyResult, refreshAfterPush, importAll} from '../lib/sync.mjs'
+import {entryLabel, readLocalFiles} from '../lib/files.mjs'
+
+const VERSION = CLI_VERSION
+
+const HELP = `lunuc ${VERSION} - lunuc-Seiten, CronJobs, Hooks und APIs als Dateien bearbeiten
+
+  lunuc login <host> [--token]     anmelden (Browser, oder Token aus dem Profil)
+  lunuc logout [host]              lokale Anmeldung entfernen
+  lunuc whoami                     angemeldeter Benutzer
+  lunuc pull [muster…] [--host h]  Dateien holen (lokal geänderte Einträge bleiben, ausser --force)
+  lunuc status [muster…]           lokale Änderungen seit dem letzten pull / push
+  lunuc push [muster…]             Vorschau, bestätigen, importieren
+        --yes        ohne Rückfrage     --dry-run   nur Vorschau
+        --force      Konflikte überschreiben (die Änderungen im Admin gehen verloren)
+  lunuc open <ordner>              Seite im Browser öffnen
+  lunuc update [host]              CLI vom lunuc-Server neu installieren
+
+  Muster: cmspages/gemeinde, cmspages/gemeinde/*, cronjobs/**
+  --json: Ausgabe als JSON (für Skripte und KI-Agents)
+  Exit-Codes: 0 ok · 1 Fehler · 2 Konflikte bzw. lokal geänderte Einträge nicht überschrieben`
+
+// ─── arguments ───────────────────────────────────────────────────────────────────────────────
+const parseArgs = (argv) => {
+    const args = {_: [], flags: {}}
+    for (let i = 0; i < argv.length; i++) {
+        const a = argv[i]
+        if (a.startsWith('--')) {
+            const [key, value] = a.substring(2).split('=')
+            if (value !== undefined) {
+                args.flags[key] = value
+            } else if (['host', 'admin-path'].includes(key) && argv[i + 1] && !argv[i + 1].startsWith('-')) {
+                args.flags[key] = argv[++i]
+            } else if (key === 'token' && argv[i + 1] && argv[i + 1].startsWith('lunuc_pat_')) {
+                // better: LUNUC_TOKEN or the prompt, a token on the command line ends up in the shell history
+                args.flags[key] = argv[++i]
+            } else {
+                args.flags[key] = true
+            }
+        } else if (a === '-y') {
+            args.flags.yes = true
+        } else if (a === '-h') {
+            args.flags.help = true
+        } else {
+            args._.push(a)
+        }
+    }
+    return args
+}
+
+const args = parseArgs(process.argv.slice(2))
+const json = !!args.flags.json
+const log = (...m) => {
+    if (!json) console.log(...m)
+}
+const output = (data) => {
+    if (json) console.log(JSON.stringify(data, null, 2))
+}
+
+class CliError extends Error {
+}
+
+const fail = (message) => {
+    throw new CliError(message)
+}
+
+// ─── project / host ──────────────────────────────────────────────────────────────────────────
+/**
+ * root and host of the project in the current folder. pull may create the project:
+ * --host, or the only host you are logged in to.
+ */
+const resolveProject = ({create = false} = {}) => {
+    let root = findProjectRoot()
+    const flagHost = args.flags.host ? normalizeHost(args.flags.host) : null
+    if (root) {
+        const project = readProject(root)
+        if (flagHost && flagHost !== project.host) {
+            fail(`Dieser Ordner gehört zu ${project.host}, nicht zu ${flagHost}.`)
+        }
+        return {root, host: project.host}
+    }
+    if (!create) {
+        fail('Kein lunuc-Projekt in diesem Ordner. Zuerst: lunuc pull --host <host>')
+    }
+    let host = flagHost
+    if (!host) {
+        const hosts = Object.keys(readCredentials())
+        if (hosts.length !== 1) {
+            fail(hosts.length ? `Mehrere Anmeldungen (${hosts.join(', ')}) - bitte mit --host <host> wählen.` :
+                'Nicht angemeldet. Zuerst: lunuc login <host>')
+        }
+        host = hosts[0]
+    }
+    root = process.cwd()
+    const entries = fs.readdirSync(root).filter(n => !n.startsWith('.'))
+    if (entries.length && !args.flags.here) {
+        fail(`Der Ordner ist nicht leer. In einem leeren Ordner starten, oder mit --here hier anlegen.`)
+    }
+    saveProject(root, {host})
+    return {root, host}
+}
+
+/**
+ * protocol check before pull / push; a newer cli on the server is reported on stderr
+ */
+const checkCompatible = async (host) => {
+    const {newer, version} = await checkServer(host)
+    if (newer) {
+        console.error(`Hinweis: ${host} hat eine neuere Version des CLI (${version}, installiert ${VERSION}) - lunuc update`)
+    }
+}
+
+const ask = (question) => new Promise(resolve => {
+    const rl = readline.createInterface({input: process.stdin, output: process.stdout})
+    rl.question(question, answer => {
+        rl.close()
+        resolve(answer.trim().toLowerCase())
+    })
+})
+
+// ─── output of an import result ──────────────────────────────────────────────────────────────
+const STATUS_LABEL = {created: 'neu      ', updated: 'geändert ', conflict: 'Konflikt ', skipped: 'übersprungen'}
+
+const parseName = (name) => {
+    const colon = name.indexOf(': ')
+    const paren = name.match(/^(.*?) \((.*)\)$/)
+    let label = name, text = ''
+    if (colon > 0 && (!paren || colon < paren[1].length)) {
+        label = name.substring(0, colon)
+        text = name.substring(colon + 2)
+    } else if (paren) {
+        label = paren[1]
+        text = paren[2]
+    }
+    const status = /^(created|new)\b/.test(text) ? 'created' : /conflict/.test(text) ? 'conflict' :
+        /skipped|does not exist|ignored|no permission/.test(text) ? 'skipped' : 'updated'
+    return {label, status, text: status === 'created' ? text.replace(/^(created|new)\s*/, '') : text}
+}
+
+const printResult = (result) => {
+    for (const name of result.names || []) {
+        const {label, status, text} = parseName(name)
+        log(`  ${STATUS_LABEL[status]} ${label}${text ? '   ' + text : ''}`)
+    }
+    for (const w of result.warnings || []) log(`  Hinweis   ${w}`)
+    for (const e of result.errors || []) log(`  Fehler    ${e}`)
+    if (!(result.names || []).length && !(result.errors || []).length) log('  keine Änderungen')
+}
+
+// ─── commands ────────────────────────────────────────────────────────────────────────────────
+const commands = {
+    async login() {
+        const host = normalizeHost(args._[0] || args.flags.host || (findProjectRoot() && readProject(findProjectRoot()).host))
+        if (!host) fail('Bitte den Host angeben: lunuc login https://example.com')
+        let credential
+        if (args.flags.token) {
+            const token = typeof args.flags.token === 'string' ? args.flags.token :
+                process.env.LUNUC_TOKEN || await promptSecret('Token (Profil → Zugriffstokens): ')
+            credential = await tokenLogin({host, token})
+        } else {
+            credential = await browserLogin({host, adminPath: args.flags['admin-path'] || '/admin', log})
+            // the token works (and belongs to that user)
+            credential.username = await whoami(host, {token: credential.token})
+        }
+        saveCredential(host, {...credential, createdAt: Date.now()})
+        const until = credential.expiresAt ? ` · gültig bis ${new Date(credential.expiresAt).toLocaleDateString()}` : ''
+        log(`✓ Angemeldet als ${credential.username} auf ${host}`)
+        log(`  Zugriff: ${(credential.scopes || []).join(', ') || 'lunuc:files'}${until}`)
+        output({host, username: credential.username, scopes: credential.scopes, expiresAt: credential.expiresAt})
+    },
+
+    async logout() {
+        const host = normalizeHost(args._[0] || (findProjectRoot() && readProject(findProjectRoot()).host))
+        if (!host) fail('Bitte den Host angeben: lunuc logout https://example.com')
+        const removed = removeCredential(host)
+        log(removed ? `✓ Lokale Anmeldung für ${host} entfernt.` : `Keine Anmeldung für ${host}.`)
+        if (removed) log('  Das Token selbst gilt weiter, bis es abläuft - widerrufen im Profil unter "Zugriffstokens".')
+        output({host, removed})
+    },
+
+    async whoami() {
+        const host = normalizeHost(args.flags.host || args._[0]) || resolveProject().host
+        const username = await whoami(host)
+        log(`${username} auf ${host}`)
+        output({host, username})
+    },
+
+    async pull() {
+        const {root, host} = resolveProject({create: true})
+        await checkCompatible(host)
+        const result = await pull({root, host, patterns: args._, force: !!args.flags.force})
+        log(`✓ ${result.written.length} Einträge von ${host} geholt (${result.folders.join(', ')})`)
+        for (const dir of result.keptLocal) {
+            log(`  lokal geändert, nicht überschrieben: ${dir}   (erst pushen, oder lunuc pull ${dir} --force)`)
+        }
+        for (const dir of result.localOnly) {
+            log(`  nur noch lokal: ${dir}   (auf dem Server gelöscht oder umbenannt)`)
+        }
+        output({host, ...result})
+        return result.keptLocal.length ? 2 : 0
+    },
+
+    async status() {
+        const {root, host} = resolveProject()
+        const {entries, unknown} = status(root, args._)
+        const list = [...entries].map(([dir, changes]) => ({entry: dir, files: changes}))
+        if (!list.length) {
+            log(`Keine lokalen Änderungen (${host}).`)
+        }
+        const mark = {modified: 'M', added: 'A', deleted: 'D'}
+        for (const {entry, files} of list) {
+            log(entry)
+            files.forEach(f => log(`  ${mark[f.status]} ${f.path.substring(entry.length + 1)}`))
+        }
+        for (const p of unknown) log(`  ? ${p}   (gehört zu keinem Eintrag, wird nicht importiert)`)
+        output({host, entries: list, unknown})
+    },
+
+    async push() {
+        const {root, host} = resolveProject()
+        const {entries} = status(root, args._)
+        if (entries.size === 0) {
+            log('Nichts zu pushen - keine lokalen Änderungen.')
+            output({host, pushed: [], result: null})
+            return 0
+        }
+        const {zip, warnings} = buildPushZip(root, entries)
+        warnings.forEach(w => log(`  Hinweis   ${w}`))
+        if (!zip) {
+            output({host, pushed: [], warnings})
+            return 0
+        }
+        const force = !!args.flags.force
+        await checkCompatible(host)
+
+        const preview = await importAll(host, zip, {dryRun: true, force})
+        log(`Vorschau (${host}):`)
+        printResult(preview)
+        const changes = (preview.created || 0) + (preview.updated || 0)
+        if (changes === 0 || args.flags['dry-run']) {
+            output({host, dryRun: true, preview})
+            return preview.conflicts ? 2 : (preview.errors || []).length ? 1 : 0
+        }
+        if (!args.flags.yes) {
+            if (!process.stdin.isTTY || json) {
+                log('Nur Vorschau. Mit --yes importieren.')
+                output({host, dryRun: true, preview})
+                return preview.conflicts ? 2 : 0
+            }
+            const answer = await ask(`${changes} Einträge übernehmen? [j/N] `)
+            if (!['j', 'ja', 'y', 'yes'].includes(answer)) {
+                log('Abgebrochen.')
+                return 0
+            }
+        }
+
+        const result = await importAll(host, zip, {dryRun: false, force})
+        const classified = classifyResult(root, entries, result)
+        const refresh = await refreshAfterPush({root, host, entries, classified})
+        log(`✓ ${result.created || 0} neu · ${result.updated || 0} geändert · ${result.conflicts || 0} Konflikte`)
+        printResult({...result, warnings: []})
+        for (const {from, to} of refresh.moved) log(`  ${from} liegt jetzt unter ${to}`)
+        for (const dir of refresh.missing) log(`  ${dir}: auf dem Server nicht gefunden - lunuc pull ausführen`)
+        for (const dir of classified.conflicts) {
+            log(`  Konflikt ${dir}: lunuc pull ${dir} --force holt den Server-Stand (lokale Änderungen vorher sichern), oder lunuc push ${dir} --force überschreibt den Admin`)
+        }
+        output({host, result, conflicts: classified.conflicts, failed: classified.failed, refreshed: refresh.refreshed, moved: refresh.moved})
+        return classified.conflicts.length ? 2 : classified.failed.length || (result.errors || []).length ? 1 : 0
+    },
+
+    async update() {
+        let host = args._[0] ? normalizeHost(args._[0]) : null
+        if (!host) {
+            const root = findProjectRoot()
+            const hosts = Object.keys(readCredentials())
+            host = root ? readProject(root).host : hosts.length === 1 ? hosts[0] : null
+        }
+        if (!host) fail('Von welchem Server? lunuc update <host>')
+        if (process.platform === 'win32') fail(`Unter Windows: das Installationsskript in WSL / Git Bash ausführen (curl -fsSL ${host}/cli.sh | sh)`)
+        log(`Installiere das CLI von ${host} …`)
+        return new Promise(resolve => {
+            const child = spawn('sh', ['-c', `curl -fsSL "${host}/cli.sh" | sh -s -- --no-login`], {stdio: 'inherit'})
+            child.on('close', code => resolve(code ? 1 : 0))
+        })
+    },
+
+    async open() {
+        const {root, host} = resolveProject()
+        const dir = (args._[0] || '').replace(/\/+$/, '')
+        let url = host
+        if (dir.startsWith('cmspages/')) {
+            // the url of a page is its slug (page.json), not the folder
+            const label = entryLabel(readLocalFiles(root, ['cmspages']), dir)
+            url = host + '/' + label.substring('cmspages/'.length)
+        }
+        log(url)
+        openBrowser(url)
+    }
+}
+
+const main = async () => {
+    const [command] = args._.splice(0, 1)
+    if (args.flags.version) {
+        console.log(VERSION)
+        return 0
+    }
+    if (!command || args.flags.help || !commands[command]) {
+        console.log(HELP)
+        return command && !commands[command] ? 1 : 0
+    }
+    return (await commands[command]()) || 0
+}
+
+main().then(code => process.exit(code), e => {
+    const message = e instanceof ApiError && e.auth && !/lunuc login/.test(e.message) ?
+        `${e.message}\n  Anmelden: lunuc login` : e.message
+    if (json) {
+        console.log(JSON.stringify({error: message}, null, 2))
+    } else {
+        console.error((e instanceof CliError || e instanceof ApiError ? '✗ ' : '✗ Fehler: ') + message)
+    }
+    process.exit(1)
+})

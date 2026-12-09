@@ -1744,7 +1744,7 @@ class TypesContainer extends React.Component {
         }
         return kind === 'export' ?
             ({ids, aiGuide}) => exportTypeFilesAsZip({type, ids, aiGuide}) :
-            (file, {dryRun, createMissing}) => importTypeFilesFromZip(file, {type, dryRun, createMissing})
+            (file, {dryRun, createMissing, force}) => importTypeFilesFromZip(file, {type, dryRun, createMissing, force})
     }
 
     // fields the import of json / csv uses (for the preview of the import dialog)

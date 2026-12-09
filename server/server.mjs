@@ -42,6 +42,7 @@ import {parseWebsite} from './util/web2html.mjs'
 import {proxyToApiServer, proxyWsToApiServer} from './util/apiProxy.mjs'
 import {verifyTokenAndResponse} from './util/tokenLink.mjs'
 import {sendChromeExtensionZip} from './util/chromeExtension.mjs'
+import {isCliRequest, sendCli} from './util/cliDownload.mjs'
 import {CHROME_EXTENSION_ZIP_URL} from '../util/chromeExtension.mjs'
 //import heapdump from 'heapdump'
 import {clientAddress, isFromTrustedProxy} from '../util/host.mjs'
@@ -1099,7 +1100,10 @@ const app = (USE_HTTPX ? httpx : http).createServer(options, async function (req
             proxyToApiServer(req, res, {host, path: parsedUrl.path})
         } else {
 
-            if (urlPathname.startsWith('/tokenlink/')) {
+            if (isCliRequest(urlPathname)) {
+                // package of the lunuc cli (extension accesstoken), the installer is static_template/cli.sh
+                sendCli(req, res)
+            } else if (urlPathname.startsWith('/tokenlink/')) {
 
                 let token = urlPathname.substring(11)
                 token = token.substring(0, token.indexOf('/'))

@@ -44,8 +44,11 @@ type CmsPagesImportResult{
     updated: Int
     unchanged: Int
     skipped: Int
+    # pages with fields changed in the zip and in the admin since the export (not written)
+    conflicts: Int
     slugs: [String]
     errors: [String]
+    warnings: [String]
 }
 
 type Query {
@@ -64,7 +67,7 @@ type CmsPageCopyResult{
 }
 
 type Mutation {
-    importCmsPages(data: String!, _version: String, createMissing: Boolean, dryRun: Boolean): CmsPagesImportResult
+    importCmsPages(data: String!, _version: String, createMissing: Boolean, dryRun: Boolean, force: Boolean): CmsPagesImportResult
     copyCmsPageToVersion(slug: String!, _version: String!): CmsPageCopyResult
 }
 

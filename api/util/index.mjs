@@ -8,6 +8,7 @@ import {
     CAPABILITY_MANAGE_OTHER_USERS
 } from '../../util/capabilities.mjs'
 import {ApiError} from '../error.mjs'
+import {scopeAllowsCapability} from './accessScope.mjs'
 import {getType} from '../../util/types.mjs'
 import {_t} from '../../util/i18nServer.mjs'
 import config from '../../gensrc/config.mjs'
@@ -719,6 +720,10 @@ const Util = {
 
         if (capability === 'anonymous') {
             return true
+        }
+        // logins limited to lunuc: scopes never get some capabilities (see api/util/accessScope.mjs)
+        if (!scopeAllowsCapability(context, capability)) {
+            return false
         }
         if (context && context.id) {
 

@@ -13,7 +13,18 @@ import {ObjectId} from 'mongodb'
 
 // fields of the context that come from the login token
 const LOGIN_FIELDS = ['id', 'username', 'role', 'domain', 'group', 'junior', 'tokenVersion',
-    'accessScope', 'oauth', 'groupName', 'exp', 'iat', 'auth']
+    'accessScope', 'oauth', 'groupName', 'exp', 'iat', 'auth', 'accessTokenId']
+
+/**
+ * removes the login from the context itself (the request then counts as not logged in).
+ * In place: properties that are not enumerable (requestInfo) stay.
+ */
+export const removeLogin = (context) => {
+    if (context) {
+        LOGIN_FIELDS.forEach(key => delete context[key])
+    }
+    return context
+}
 
 export const isLoginStillValid = (user, context) =>
     !!user && !user.blocked && (user.tokenVersion || 0) === (context.tokenVersion || 0)

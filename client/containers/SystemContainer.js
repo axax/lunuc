@@ -127,7 +127,7 @@ class SystemContainer extends React.Component {
             if (!file) return
             this.setState({exportBusy: true})
             return importAllTypeFilesFromZip(file, {dryRun: true}).then(result => {
-                this.setState({importPreview: {file, result, changes: result.created + result.updated, excluded: []}})
+                this.setState({importPreview: {file, result, changes: result.created + result.updated, excluded: [], force: false}})
             })
         }).catch(e => {
             this.setState({message: e.message})
@@ -136,9 +136,25 @@ class SystemContainer extends React.Component {
         })
     }
 
-    runImportAll(file, exclude) {
+    // conflicts (changed in the zip and in the admin since the export): new dry run, so the preview
+    // shows what the zip would overwrite
+    setImportForce(force) {
+        const {importPreview} = this.state
+        this.setState({exportBusy: true})
+        importAllTypeFilesFromZip(importPreview.file, {dryRun: true, force}).then(result => {
+            if (this.state.importPreview && this.state.importPreview.file === importPreview.file) {
+                this.setState({importPreview: {...this.state.importPreview, result, force, changes: result.created + result.updated}})
+            }
+        }).catch(e => {
+            this.setState({message: e.message})
+        }).then(() => {
+            if (!this._unmounted) this.setState({exportBusy: false})
+        })
+    }
+
+    runImportAll(file, exclude, force) {
         this.setState({importPreview: null, exportBusy: true})
-        importAllTypeFilesFromZip(file, {exclude}).then(result => {
+        importAllTypeFilesFromZip(file, {exclude, force}).then(result => {
             this.setState({importResult: result})
             client.resetStore()
         }).catch(e => {
@@ -383,7 +399,7 @@ class SystemContainer extends React.Component {
             </SimpleTabPanel>}
             {importPreview && <SimpleDialog open={true} onClose={(e) => {
                 if (e.key === 'import') {
-                    this.runImportAll(importPreview.file, importPreview.excluded)
+                    this.runImportAll(importPreview.file, importPreview.excluded, importPreview.force)
                 } else {
                     this.setState({importPreview: null})
                 }
@@ -392,6 +408,15 @@ class SystemContainer extends React.Component {
                 ...(importPreview.changes - importPreview.excluded.length > 0 ? [{key: 'import', label: _t('SystemContainer.importNow') +
                     (importPreview.excluded.length ? ` (${importPreview.changes - importPreview.excluded.length})` : ''), type: 'primary'}] : [])
             ]} title={_t('SystemContainer.importPreview')}>
+                {(importPreview.force || importPreview.result.conflicts > 0) && <div style={{marginBottom: '1rem'}}>
+                    <FormControlLabel
+                        control={<Checkbox checked={!!importPreview.force} disabled={exportBusy}
+                                           onChange={e => this.setImportForce(e.target.checked)}/>}
+                        label={_t('TypeFiles.forceConflicts')}/>
+                    <Typography variant="caption" component="div" sx={{color: 'text.secondary', ml: 4}}>
+                        {_t('TypeFiles.forceConflictsHint')}
+                    </Typography>
+                </div>}
                 <TypeFilesResult result={importPreview.result} excluded={importPreview.excluded}
                                  onToggle={(keys, selected) => {
                                      const excluded = new Set(this.state.importPreview.excluded)

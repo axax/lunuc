@@ -35,12 +35,12 @@ export const exportCmsPagesAsZip = ({ids, slugs, _version, aiGuide = getExportAi
 
 /**
  * uploads a zip created by the export (or edited afterwards) and imports it
- * @returns Promise with {created, updated, unchanged, skipped, slugs, errors}
+ * @returns Promise with {created, updated, unchanged, skipped, conflicts, slugs, errors, warnings}
  */
-export const importCmsPagesFromZip = (file, {_version, createMissing = true, dryRun = false} = {}) => {
+export const importCmsPagesFromZip = (file, {_version, createMissing = true, dryRun = false, force = false} = {}) => {
     return file.arrayBuffer().then(buffer => client.mutate({
-        mutation: 'mutation importCmsPages($data:String!,$_version:String,$createMissing:Boolean,$dryRun:Boolean){importCmsPages(data:$data,_version:$_version,createMissing:$createMissing,dryRun:$dryRun){created updated unchanged skipped slugs errors}}',
-        variables: {data: bytesToBase64(buffer), _version, createMissing, dryRun}
+        mutation: 'mutation importCmsPages($data:String!,$_version:String,$createMissing:Boolean,$dryRun:Boolean,$force:Boolean){importCmsPages(data:$data,_version:$_version,createMissing:$createMissing,dryRun:$dryRun,force:$force){created updated unchanged skipped conflicts slugs errors warnings}}',
+        variables: {data: bytesToBase64(buffer), _version, createMissing, dryRun, force: !!force}
     })).then(response => {
         const error = firstError(response)
         if (error) {

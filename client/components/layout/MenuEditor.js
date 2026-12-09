@@ -1,4 +1,4 @@
-import React, {useState, useRef, useMemo, useImperativeHandle, forwardRef} from 'react'
+import React, {useState, useRef, useMemo, useImperativeHandle, forwardRef, memo} from 'react'
 import Box from '@mui/material/Box'
 import TextField from '@mui/material/TextField'
 import Switch from '@mui/material/Switch'
@@ -14,8 +14,10 @@ import Menu from '@mui/material/Menu'
 import MenuItem from '@mui/material/MenuItem'
 import ListItemIcon from '@mui/material/ListItemIcon'
 import ListItemText from '@mui/material/ListItemText'
-import Collapse from '@mui/material/Collapse'
 import Alert from '@mui/material/Alert'
+import Tabs from '@mui/material/Tabs'
+import Tab from '@mui/material/Tab'
+import SwapHorizIcon from '@mui/icons-material/SwapHoriz'
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator'
 import DeleteIcon from '@mui/icons-material/Delete'
 import AddIcon from '@mui/icons-material/Add'
@@ -132,12 +134,32 @@ const moveNode = (tree, dragId, targetId, position) => {
     return newTree
 }
 
-const updateTree = (tree, id, fn) => {
-    const newTree = copyTree(tree)
-    const found = findNode(newTree, id)
-    if (found) {
-        fn(found, newTree)
+// copies only the nodes and lists on the path to the node with the id - all other nodes keep
+// their identity, so the memoized rows of unchanged entries are not rendered again
+const clonePath = (nodes, id) => {
+    for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i]
+        if (n.id === id) {
+            const copy = nodes.slice()
+            copy[i] = Object.assign({}, n)
+            return copy
+        }
+        const sub = clonePath(n.children, id)
+        if (sub) {
+            const copy = nodes.slice()
+            copy[i] = Object.assign({}, n, {children: sub})
+            return copy
+        }
     }
+    return null
+}
+
+// fn may replace attributes of the found node and change the list it is in (both are copies),
+// other nodes (e.g. the siblings in the list) must be replaced instead of changed
+const updateTree = (tree, id, fn) => {
+    const newTree = clonePath(tree, id)
+    if (!newTree) return tree
+    fn(findNode(newTree, id), newTree)
     return newTree
 }
 
@@ -152,8 +174,8 @@ const rowSx = (theme, drop, kind) => {
         gap: 1,
         pl: 0.5,
         pr: 1,
-        py: kind === 'divider' ? 0.25 : 0.5,
-        mb: 0.75,
+        py: kind === 'divider' ? 0 : 0.25,
+        mb: 0.5,
         borderRadius: 2,
         border: '1px solid',
         borderColor: drop === 'inside' ? primary : theme.palette.divider,
@@ -183,18 +205,14 @@ const IconPicker = ({anchorEl, onClose, onSelect, value}) => {
         <TextField size="small" fullWidth autoFocus placeholder={_t('MenuEditor.searchIcon')}
                    value={search} onChange={e => setSearch(e.target.value)} sx={{mb: 1}}/>
         <Box sx={{display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(40px, 1fr))', gap: 0.5, maxHeight: 260, overflowY: 'auto'}}>
-            <Tip title={_t('MenuEditor.noIcon')}>
-                <IconButton size="small" onClick={() => onSelect(undefined)}
-                            sx={{borderRadius: 1, bgcolor: !value ? 'action.selected' : undefined}}><BlockIcon/></IconButton>
-            </Tip>
+            <IconButton size="small" title={_t('MenuEditor.noIcon')} onClick={() => onSelect(undefined)}
+                        sx={{borderRadius: 1, bgcolor: !value ? 'action.selected' : undefined}}><BlockIcon/></IconButton>
             {filtered.map(key => {
                 const Icon = getIconByKey(key)
-                return <Tip key={key} title={key} disableInteractive>
-                    <IconButton size="small" onClick={() => onSelect(key)}
-                                sx={{borderRadius: 1, color: key === value ? 'primary.main' : undefined, bgcolor: key === value ? 'action.selected' : undefined}}>
-                        <Icon/>
-                    </IconButton>
-                </Tip>
+                return <IconButton key={key} size="small" title={key} onClick={() => onSelect(key)}
+                                   sx={{borderRadius: 1, color: key === value ? 'primary.main' : undefined, bgcolor: key === value ? 'action.selected' : undefined}}>
+                    <Icon/>
+                </IconButton>
             })}
         </Box>
     </Popover>
@@ -210,22 +228,25 @@ const summary = (item, kind) => {
     return ''
 }
 
-const DetailFields = ({node, kind, onChange, onChangeKind, onMove, onPickIcon, typeNames}) => {
+const DetailFields = memo(({node, actions, typeNames, otherSection}) => {
     const {item} = node
+    const kind = getKind(item)
+    const onChange = changes => actions.changeItem(node.id, changes)
+    const onMove = direction => actions.moveItem(node.id, direction)
     const field = (key, label, props = {}) => <TextField size="small" label={label} value={item[key] || ''}
                                                        onChange={e => onChange({[key]: e.target.value || (KEEP_EMPTY.indexOf(key) >= 0 ? '' : undefined)})}
                                                        {...props}/>
     return <Box sx={{display: 'grid', gridTemplateColumns: {xs: '1fr', sm: '1fr 1fr'}, gap: 1.5, p: 1.5, pt: 1}}>
         <TextField select size="small" label={_t('MenuEditor.kind')} value={kind}
                    SelectProps={{MenuProps: {sx: popupSx}}}
-                   onChange={e => onChangeKind(e.target.value)}>
+                   onChange={e => actions.changeKind(node.id, e.target.value)}>
             {KINDS.map(k => <MenuItem key={k} value={k}>{kindLabel(k)}</MenuItem>)}
         </TextField>
         {kind === 'subheader' && field('name', _t('MenuEditor.text'))}
         {kind !== 'divider' && kind !== 'subheader' && field('label', _t('MenuEditor.label'))}
         {kind !== 'divider' && kind !== 'subheader' &&
         <Box sx={{display: 'flex', alignItems: 'center', gap: 1}}>
-            <Button variant="outlined" onClick={onPickIcon} startIcon={<KindIcon kind={kind} icon={item.icon}/>}
+            <Button variant="outlined" onClick={e => actions.pickIcon(e.currentTarget, node.id, item.icon)} startIcon={<KindIcon kind={kind} icon={item.icon}/>}
                     sx={{textTransform: 'none'}}>
                 {item.icon || _t('MenuEditor.noIcon')}
             </Button>
@@ -252,16 +273,101 @@ const DetailFields = ({node, kind, onChange, onChangeKind, onMove, onPickIcon, t
             <Tip title={_t('MenuEditor.moveDown')}><IconButton size="small" onClick={() => onMove('down')}><ArrowDownwardIcon fontSize="small"/></IconButton></Tip>
             <Tip title={_t('MenuEditor.indent')}><IconButton size="small" onClick={() => onMove('indent')}><FormatIndentIncreaseIcon fontSize="small"/></IconButton></Tip>
             <Tip title={_t('MenuEditor.outdent')}><IconButton size="small" onClick={() => onMove('outdent')}><FormatIndentDecreaseIcon fontSize="small"/></IconButton></Tip>
+            <Button size="small" startIcon={<SwapHorizIcon/>} onClick={() => actions.moveToSection(node.id)} sx={{ml: 1, textTransform: 'none'}}>
+                {_t('MenuEditor.moveToSection')}: {_t(otherSection === ROOT_ITEMS ? 'MenuEditor.sectionItems' : 'MenuEditor.sectionGeneric')}
+            </Button>
         </Box>
     </Box>
-}
+})
 
-const MenuEditor = forwardRef(({settings}, ref) => {
+// one row of the tree. Memoized: it gets only scalar props and the stable actions object, so
+// typing in an entry or dragging over the list renders just the rows whose state changed
+const MenuRow = memo(({node, isExpanded, childrenOpen, dropPosition, armed, actions}) => {
+    const {item} = node
+    const kind = getKind(item)
+    const label = kind === 'subheader' ? item.name : kind === 'existing' ? (item.label || item.key) : (item.label || item.type || item.name)
+    const sub = summary(item, kind)
+    const toggle = () => actions.toggle(node.id)
+
+    return <Box draggable={armed}
+                onDragStart={e => actions.dragStart(e, node)}
+                onDragEnd={actions.dragEnd}
+                onDragOver={e => actions.dragOver(e, node)}
+                onDragLeave={e => {
+                    if (dropPosition && !e.currentTarget.contains(e.relatedTarget)) actions.clearDrop()
+                }}
+                onDrop={e => actions.drop(e, node.id)}
+                sx={theme => Object.assign(rowSx(theme, dropPosition, kind), {opacity: item.remove ? 0.55 : 1})}>
+        <Box onMouseDown={() => actions.arm(node.id)} onMouseUp={() => actions.arm(null)}
+             onTouchStart={() => actions.arm(node.id)}
+             sx={{display: 'flex', cursor: 'grab', color: 'text.secondary', p: 0.5, '&:active': {cursor: 'grabbing'}}}>
+            <DragIndicatorIcon fontSize="small"/>
+        </Box>
+        {kind === 'divider' ?
+            <Box sx={{flex: 1, display: 'flex', alignItems: 'center', gap: 1}}>
+                <Box sx={{flex: 1, borderTop: '2px solid', borderColor: 'divider'}}/>
+                <Typography variant="caption" color="textSecondary">{kindLabel('divider')}</Typography>
+                <Box sx={{flex: 1, borderTop: '2px solid', borderColor: 'divider'}}/>
+            </Box> : <>
+                <IconButton size="small" disabled={kind === 'subheader'} title={kind === 'subheader' ? undefined : _t('MenuEditor.chooseIcon')}
+                            onClick={e => actions.pickIcon(e.currentTarget, node.id, item.icon)}
+                            sx={{color: 'primary.main', border: '1px solid', borderColor: 'divider', borderRadius: 1.5, p: 0.5}}>
+                    <KindIcon kind={kind} icon={item.icon}/>
+                </IconButton>
+                <Box sx={{flex: 1, minWidth: 0, cursor: 'pointer', display: 'flex', alignItems: 'baseline', gap: 1}} onClick={toggle}>
+                    <Typography variant={kind === 'subheader' ? 'overline' : 'body2'} noWrap
+                                sx={{fontWeight: kind === 'subheader' ? 600 : 500, textDecoration: item.remove ? 'line-through' : undefined}}>
+                        {label || <em>{_t('MenuEditor.noLabel')}</em>}
+                    </Typography>
+                    {sub && <Typography variant="caption" color="textSecondary" noWrap>{sub}</Typography>}
+                </Box>
+            </>}
+        <Typography variant="caption" color="textSecondary" sx={{display: {xs: 'none', sm: 'block'}, whiteSpace: 'nowrap'}}>{kindLabel(kind)}</Typography>
+        {node.children.length > 0 &&
+        <Chip size="small" label={node.children.length} color="primary"
+              title={childrenOpen ? _t('MenuEditor.collapse') : _t('MenuEditor.expand')}
+              onClick={() => actions.toggle(node.id + '_children', true)}/>}
+        <Box className="menu-editor-actions" sx={{display: 'flex', opacity: {xs: 1, md: 0.35}, transition: 'opacity .15s'}}>
+            {canHaveChildren(kind) &&
+            <IconButton size="small" title={_t('MenuEditor.addChild')} onClick={() => actions.addItem('type', node.id)}>
+                <SubdirectoryArrowRightIcon fontSize="small"/></IconButton>}
+            <IconButton size="small" title={_t('MenuEditor.duplicate')} onClick={() => actions.duplicateItem(node.id)}>
+                <ContentCopyIcon fontSize="small"/></IconButton>
+            <IconButton size="small" title={_t('MenuEditor.delete')} onClick={() => actions.removeItem(node.id)}>
+                <DeleteIcon fontSize="small"/></IconButton>
+        </Box>
+        <IconButton size="small" onClick={toggle}>
+            {isExpanded ? <ExpandLessIcon/> : <ExpandMoreIcon/>}
+        </IconButton>
+    </Box>
+})
+
+const NodeList = ({nodes, expanded, drop, armed, actions, typeNames, otherSection}) => nodes.map(node => {
+    const isExpanded = !!expanded[node.id]
+    const childrenOpen = expanded[node.id + '_children'] !== false
+    return <Box key={node.id}>
+        <MenuRow node={node} isExpanded={isExpanded} childrenOpen={childrenOpen}
+                 dropPosition={drop && drop.id === node.id ? drop.position : null}
+                 armed={armed === node.id} actions={actions}/>
+        {isExpanded &&
+        <Box sx={{mt: -0.25, mb: 1, ml: 4, border: '1px solid', borderColor: 'divider', borderTop: 0, borderRadius: '0 0 8px 8px', bgcolor: 'action.hover'}}>
+            <DetailFields node={node} actions={actions} typeNames={typeNames} otherSection={otherSection}/>
+        </Box>}
+        {node.children.length > 0 && childrenOpen &&
+        <Box sx={{ml: 2.5, pl: 1.5, borderLeft: '2px dashed', borderColor: 'divider'}}>
+            <NodeList nodes={node.children} expanded={expanded} drop={drop} armed={armed}
+                      actions={actions} typeNames={typeNames} otherSection={otherSection}/>
+        </Box>}
+    </Box>
+})
+
+const MenuEditor = forwardRef(({settings, saveError}, ref) => {
     const baseSettings = useMemo(() => JSON.parse(JSON.stringify(settings || {})), [])
     const [tree, setTree] = useState(() => settingsToTree(baseSettings))
     const [title, setTitle] = useState(baseSettings.title || '')
     const [history, setHistory] = useState(baseSettings.history === true)
     const [mode, setMode] = useState('visual')
+    const [tab, setTab] = useState(0)
     const [jsonValue, setJsonValue] = useState(null)
     const [jsonError, setJsonError] = useState(null)
     const [expanded, setExpanded] = useState({})
@@ -270,6 +376,8 @@ const MenuEditor = forwardRef(({settings}, ref) => {
     const [iconPicker, setIconPicker] = useState(null)
     const [addMenu, setAddMenu] = useState(null)
     const dragRef = useRef(null)
+    const dropRef = useRef(null)
+    dropRef.current = drop
     const codeRef = useRef()
     const typeNames = useMemo(() => Object.keys(getTypes()).sort(), [])
 
@@ -321,210 +429,148 @@ const MenuEditor = forwardRef(({settings}, ref) => {
         }
     }
 
-    const changeItem = (id, changes) => setTree(t => updateTree(t, id, ({node}) => {
-        node.item = Object.assign({}, node.item, changes)
-        Object.keys(node.item).forEach(k => node.item[k] === undefined && delete node.item[k])
-    }))
+    const expand = changes => setExpanded(e => Object.assign({}, e, changes))
 
-    const changeKind = (id, kind) => setTree(t => updateTree(t, id, ({node}) => {
-        const item = Object.assign({}, node.item)
-        KIND_ATTRIBUTES.forEach(k => delete item[k])
-        if (kind === 'divider') {
-            node.item = {divider: true}
-            node.children = []
-            return
-        }
-        if (kind === 'subheader') {
-            node.item = {subheader: true, name: item.label || ''}
-            node.children = []
-            return
-        }
-        if (kind === 'type') item.type = typeNames[0] || ''
-        else if (kind === 'generic') item.name = ''
-        else if (kind === 'link') item.to = '/'
-        else if (kind === 'existing') item.key = 'home'
-        else if (kind === 'form') item.type = 'form'
-        node.item = item
-    }))
-
-    const removeItem = id => setTree(t => updateTree(t, id, ({list, index}) => list.splice(index, 1)))
-
-    const duplicateItem = id => setTree(t => updateTree(t, id, ({list, index, node}) => list.splice(index + 1, 0, cloneNodes([node])[0])))
-
-    const moveItem = (id, direction) => setTree(t => updateTree(t, id, ({list, index, node, parent}, newTree) => {
-        if (direction === 'up' && index > 0) {
-            list.splice(index, 1)
-            list.splice(index - 1, 0, node)
-        } else if (direction === 'down' && index < list.length - 1) {
-            list.splice(index, 1)
-            list.splice(index + 1, 0, node)
-        } else if (direction === 'indent' && index > 0 && canHaveChildren(getKind(list[index - 1].item))) {
-            list.splice(index, 1)
-            list[index - 1].children.push(node)
-            setExpanded(e => Object.assign({}, e, {[list[index - 1].id + '_children']: true}))
-        } else if (direction === 'outdent' && parent && !isRoot(parent.id)) {
-            const p = findNode(newTree, parent.id)
-            list.splice(index, 1)
-            p.list.splice(p.index + 1, 0, node)
-        }
-    }))
-
-    const addItem = (kind, parentId) => {
-        const id = newId()
-        let item
-        if (kind === 'divider') item = {divider: true}
-        else if (kind === 'subheader') item = {subheader: true, name: _t('MenuEditor.newSubheader')}
-        else {
-            item = {label: _t('MenuEditor.newEntry'), icon: 'settings'}
-            if (kind === 'type') item.type = typeNames[0] || ''
-            else if (kind === 'generic') item.name = ''
-            else if (kind === 'link') item.to = '/'
-            else if (kind === 'existing') item = {key: 'home'}
-        }
-        const node = {id, item, children: []}
-        setTree(t => updateTree(t, parentId, ({node: p}) => p.children.push(node)))
-        setExpanded(e => Object.assign({}, e, {[id]: kind !== 'divider'}, {[parentId + '_children']: true}))
-    }
-
-    // drag and drop (native html5)
-    const onDragStart = (e, node) => {
-        dragRef.current = node
-        e.dataTransfer.effectAllowed = 'move'
-        try {
-            e.dataTransfer.setData('text/plain', node.id)
-        } catch (err) {
-            // old browsers only allow 'text'
-        }
-        e.stopPropagation()
-    }
-
-    const onDragEnd = () => {
-        dragRef.current = null
-        setDrop(null)
-        setArmed(null)
-    }
-
-    const onDragOver = (e, node) => {
-        const dragged = dragRef.current
-        if (!dragged || dragged.id === node.id || containsNode(dragged, node.id)) {
-            return
-        }
-        e.preventDefault()
-        e.stopPropagation()
-        e.dataTransfer.dropEffect = 'move'
-        const rect = e.currentTarget.getBoundingClientRect()
-        const ratio = (e.clientY - rect.top) / rect.height
-        let position
-        if (canHaveChildren(getKind(node.item))) {
-            position = ratio < 0.3 ? 'before' : ratio > 0.7 ? 'after' : 'inside'
-        } else {
-            position = ratio < 0.5 ? 'before' : 'after'
-        }
-        if (!drop || drop.id !== node.id || drop.position !== position) {
-            setDrop({id: node.id, position})
-        }
-    }
-
-    const onDrop = (e, targetId) => {
-        e.preventDefault()
-        e.stopPropagation()
-        const dragged = dragRef.current
-        if (dragged) {
-            const position = isRoot(targetId) ? 'inside' : drop && drop.id === targetId ? drop.position : 'after'
-            setTree(t => moveNode(t, dragged.id, targetId, position))
-            if (position === 'inside') {
-                setExpanded(ex => Object.assign({}, ex, {[targetId + '_children']: true}))
+    // created once - all functions only use setters with updater functions and refs,
+    // so the memoized rows can keep the same object
+    const actions = useMemo(() => {
+        const a = {
+            toggle: (key, defaultOpen) => setExpanded(e => {
+                const current = defaultOpen ? e[key] !== false : !!e[key]
+                return Object.assign({}, e, {[key]: !current})
+            }),
+            changeItem: (id, changes) => setTree(t => updateTree(t, id, ({node}) => {
+                node.item = Object.assign({}, node.item, changes)
+                Object.keys(node.item).forEach(k => node.item[k] === undefined && delete node.item[k])
+            })),
+            changeKind: (id, kind) => setTree(t => updateTree(t, id, ({node}) => {
+                const item = Object.assign({}, node.item)
+                KIND_ATTRIBUTES.forEach(k => delete item[k])
+                if (kind === 'divider') {
+                    node.item = {divider: true}
+                    node.children = []
+                    return
+                }
+                if (kind === 'subheader') {
+                    node.item = {subheader: true, name: item.label || ''}
+                    node.children = []
+                    return
+                }
+                if (kind === 'type') item.type = typeNames[0] || ''
+                else if (kind === 'generic') item.name = ''
+                else if (kind === 'link') item.to = '/'
+                else if (kind === 'existing') item.key = 'home'
+                else if (kind === 'form') item.type = 'form'
+                node.item = item
+            })),
+            removeItem: id => setTree(t => updateTree(t, id, ({list, index}) => list.splice(index, 1))),
+            duplicateItem: id => setTree(t => updateTree(t, id, ({list, index, node}) => list.splice(index + 1, 0, cloneNodes([node])[0]))),
+            moveItem: (id, direction) => setTree(t => updateTree(t, id, ({list, index, node, parent}, newTree) => {
+                if (direction === 'up' && index > 0) {
+                    list.splice(index, 1)
+                    list.splice(index - 1, 0, node)
+                } else if (direction === 'down' && index < list.length - 1) {
+                    list.splice(index, 1)
+                    list.splice(index + 1, 0, node)
+                } else if (direction === 'indent' && index > 0 && canHaveChildren(getKind(list[index - 1].item))) {
+                    const prev = list[index - 1]
+                    list.splice(index, 1)
+                    list[index - 1] = Object.assign({}, prev, {children: [...prev.children, node]})
+                    expand({[prev.id + '_children']: true})
+                } else if (direction === 'outdent' && parent && !isRoot(parent.id)) {
+                    const p = findNode(newTree, parent.id)
+                    list.splice(index, 1)
+                    p.list.splice(p.index + 1, 0, node)
+                }
+            })),
+            // moves the entry to the end of the other tab (menu entries <-> generic types)
+            moveToSection: id => setTree(t => {
+                const found = findNode(t, id)
+                if (!found) return t
+                const targetRoot = findNode(t[0].children, id) ? ROOT_GENERIC : ROOT_ITEMS
+                const withoutNode = updateTree(t, id, ({list, index}) => list.splice(index, 1))
+                return updateTree(withoutNode, targetRoot, ({node: root}) => {
+                    root.children = [...root.children, found.node]
+                })
+            }),
+            addItem: (kind, parentId) => {
+                const id = newId()
+                let item
+                if (kind === 'divider') item = {divider: true}
+                else if (kind === 'subheader') item = {subheader: true, name: _t('MenuEditor.newSubheader')}
+                else {
+                    item = {label: _t('MenuEditor.newEntry'), icon: 'settings'}
+                    if (kind === 'type') item.type = typeNames[0] || ''
+                    else if (kind === 'generic') item.name = ''
+                    else if (kind === 'link') item.to = '/'
+                    else if (kind === 'existing') item = {key: 'home'}
+                }
+                const node = {id, item, children: []}
+                setTree(t => updateTree(t, parentId, ({node: p}) => {
+                    p.children = [...p.children, node]
+                }))
+                expand({[id]: kind !== 'divider', [parentId + '_children']: true})
+            },
+            pickIcon: (anchorEl, id, value) => setIconPicker({anchorEl, id, value}),
+            arm: id => setArmed(id),
+            clearDrop: () => setDrop(null),
+            // drag and drop (native html5)
+            dragStart: (e, node) => {
+                dragRef.current = node
+                e.dataTransfer.effectAllowed = 'move'
+                try {
+                    e.dataTransfer.setData('text/plain', node.id)
+                } catch (err) {
+                    // old browsers only allow 'text'
+                }
+                e.stopPropagation()
+            },
+            dragEnd: () => {
+                dragRef.current = null
+                setDrop(null)
+                setArmed(null)
+            },
+            dragOver: (e, node) => {
+                const dragged = dragRef.current
+                if (!dragged || dragged.id === node.id || containsNode(dragged, node.id)) {
+                    return
+                }
+                e.preventDefault()
+                e.stopPropagation()
+                e.dataTransfer.dropEffect = 'move'
+                const rect = e.currentTarget.getBoundingClientRect()
+                const ratio = (e.clientY - rect.top) / rect.height
+                let position
+                if (canHaveChildren(getKind(node.item))) {
+                    position = ratio < 0.3 ? 'before' : ratio > 0.7 ? 'after' : 'inside'
+                } else {
+                    position = ratio < 0.5 ? 'before' : 'after'
+                }
+                const current = dropRef.current
+                if (!current || current.id !== node.id || current.position !== position) {
+                    setDrop({id: node.id, position})
+                }
+            },
+            drop: (e, targetId) => {
+                e.preventDefault()
+                e.stopPropagation()
+                const dragged = dragRef.current
+                if (dragged) {
+                    const current = dropRef.current
+                    const position = isRoot(targetId) ? 'inside' : current && current.id === targetId ? current.position : 'after'
+                    setTree(t => moveNode(t, dragged.id, targetId, position))
+                    if (position === 'inside') {
+                        expand({[targetId + '_children']: true})
+                    }
+                }
+                a.dragEnd()
             }
         }
-        onDragEnd()
-    }
+        return a
+    }, [])
 
-    const renderNodes = (nodes, depth) => nodes.map(node => {
-        const {item} = node
-        const kind = getKind(item)
-        const isExpanded = !!expanded[node.id]
-        const childrenOpen = expanded[node.id + '_children'] !== false
-        const dropPosition = drop && drop.id === node.id ? drop.position : null
-        const label = kind === 'subheader' ? item.name : kind === 'existing' ? (item.label || item.key) : (item.label || item.type || item.name)
-        const sub = summary(item, kind)
-
-        return <Box key={node.id}>
-            <Box draggable={armed === node.id}
-                 onDragStart={e => onDragStart(e, node)}
-                 onDragEnd={onDragEnd}
-                 onDragOver={e => onDragOver(e, node)}
-                 onDragLeave={e => {
-                     if (dropPosition && !e.currentTarget.contains(e.relatedTarget)) setDrop(null)
-                 }}
-                 onDrop={e => onDrop(e, node.id)}
-                 sx={theme => Object.assign(rowSx(theme, dropPosition, kind), {opacity: item.remove ? 0.55 : 1})}>
-                <Box onMouseDown={() => setArmed(node.id)} onMouseUp={() => setArmed(null)}
-                     onTouchStart={() => setArmed(node.id)}
-                     sx={{display: 'flex', cursor: 'grab', color: 'text.secondary', p: 0.5, '&:active': {cursor: 'grabbing'}}}>
-                    <DragIndicatorIcon fontSize="small"/>
-                </Box>
-                {kind === 'divider' ?
-                    <Box sx={{flex: 1, display: 'flex', alignItems: 'center', gap: 1}}>
-                        <Box sx={{flex: 1, borderTop: '2px solid', borderColor: 'divider'}}/>
-                        <Typography variant="caption" color="textSecondary">{kindLabel('divider')}</Typography>
-                        <Box sx={{flex: 1, borderTop: '2px solid', borderColor: 'divider'}}/>
-                    </Box> : <>
-                        <Tip title={kind === 'subheader' ? '' : _t('MenuEditor.chooseIcon')}>
-                            <span>
-                                <IconButton size="small" disabled={kind === 'subheader'}
-                                            onClick={e => setIconPicker({anchorEl: e.currentTarget, id: node.id, value: item.icon})}
-                                            sx={{color: 'primary.main', border: '1px solid', borderColor: 'divider', borderRadius: 1.5}}>
-                                    <KindIcon kind={kind} icon={item.icon}/>
-                                </IconButton>
-                            </span>
-                        </Tip>
-                        <Box sx={{flex: 1, minWidth: 0, cursor: 'pointer'}}
-                             onClick={() => setExpanded(ex => Object.assign({}, ex, {[node.id]: !isExpanded}))}>
-                            <Typography variant={kind === 'subheader' ? 'overline' : 'body1'} noWrap
-                                        sx={{fontWeight: kind === 'subheader' ? 600 : 500, lineHeight: 1.4, textDecoration: item.remove ? 'line-through' : undefined}}>
-                                {label || <em>{_t('MenuEditor.noLabel')}</em>}
-                            </Typography>
-                            {sub && <Typography variant="caption" color="textSecondary" noWrap component="div">{sub}</Typography>}
-                        </Box>
-                    </>}
-                <Chip size="small" label={kindLabel(kind)} variant="outlined" sx={{display: {xs: 'none', sm: 'inline-flex'}}}/>
-                {node.children.length > 0 &&
-                <Tip title={childrenOpen ? _t('MenuEditor.collapse') : _t('MenuEditor.expand')}>
-                    <Chip size="small" label={node.children.length} color="primary"
-                          onClick={() => setExpanded(ex => Object.assign({}, ex, {[node.id + '_children']: !childrenOpen}))}/>
-                </Tip>}
-                <Box className="menu-editor-actions" sx={{display: 'flex', opacity: {xs: 1, md: 0.35}, transition: 'opacity .15s'}}>
-                    {canHaveChildren(kind) &&
-                    <Tip title={_t('MenuEditor.addChild')}>
-                        <IconButton size="small" onClick={() => addItem('type', node.id)}><SubdirectoryArrowRightIcon fontSize="small"/></IconButton>
-                    </Tip>}
-                    <Tip title={_t('MenuEditor.duplicate')}>
-                        <IconButton size="small" onClick={() => duplicateItem(node.id)}><ContentCopyIcon fontSize="small"/></IconButton>
-                    </Tip>
-                    <Tip title={_t('MenuEditor.delete')}>
-                        <IconButton size="small" onClick={() => removeItem(node.id)}><DeleteIcon fontSize="small"/></IconButton>
-                    </Tip>
-                </Box>
-                <IconButton size="small" onClick={() => setExpanded(ex => Object.assign({}, ex, {[node.id]: !isExpanded}))}>
-                    {isExpanded ? <ExpandLessIcon/> : <ExpandMoreIcon/>}
-                </IconButton>
-            </Box>
-            <Collapse in={isExpanded} unmountOnExit>
-                <Box sx={{mt: -0.5, mb: 1, ml: 4, border: '1px solid', borderColor: 'divider', borderTop: 0, borderRadius: '0 0 8px 8px', bgcolor: 'action.hover'}}>
-                    <DetailFields node={node} kind={kind} typeNames={typeNames}
-                                  onChange={changes => changeItem(node.id, changes)}
-                                  onChangeKind={k => changeKind(node.id, k)}
-                                  onMove={direction => moveItem(node.id, direction)}
-                                  onPickIcon={e => setIconPicker({anchorEl: e.currentTarget, id: node.id, value: item.icon})}/>
-                </Box>
-            </Collapse>
-            {node.children.length > 0 && <Collapse in={childrenOpen}>
-                <Box sx={{ml: 2.5, pl: 1.5, borderLeft: '2px dashed', borderColor: 'divider'}}>
-                    {renderNodes(node.children, depth + 1)}
-                </Box>
-            </Collapse>}
-        </Box>
-    })
+    const root = tree[tab]
+    const otherSection = root.id === ROOT_ITEMS ? ROOT_GENERIC : ROOT_ITEMS
 
     return <Box sx={{minHeight: 400}}>
         <Box sx={{display: 'flex', alignItems: 'center', gap: 1, mb: 2, flexWrap: 'wrap'}}>
@@ -535,6 +581,7 @@ const MenuEditor = forwardRef(({settings}, ref) => {
             </ButtonGroup>
         </Box>
 
+        {saveError && <Alert severity="error" sx={{mb: 2}}>{_t('MenuEditor.saveError')}: {saveError}</Alert>}
         {jsonError && <Alert severity="error" sx={{mb: 2}} onClose={() => setJsonError(null)}>{_t('MenuEditor.jsonError')}: {jsonError}</Alert>}
 
         {mode === 'json' ?
@@ -542,61 +589,58 @@ const MenuEditor = forwardRef(({settings}, ref) => {
                 {jsonValue}
             </CodeEditor> :
             <>
-                <Box sx={{display: 'flex', gap: 2, alignItems: 'center', flexWrap: 'wrap', mb: 3}}>
+                <Box sx={{display: 'flex', gap: 2, alignItems: 'center', flexWrap: 'wrap', mb: 1}}>
                     <TextField size="small" label={_t('MenuEditor.title')} value={title}
                                onChange={e => setTitle(e.target.value)} sx={{minWidth: 240, flex: 1}}/>
                     <FormControlLabel label={_t('MenuEditor.history')}
                                       control={<Switch checked={history} onChange={e => setHistory(e.target.checked)}/>}/>
                 </Box>
 
+                <Tabs value={tab} onChange={(e, v) => setTab(v)} sx={{mb: 1, borderBottom: 1, borderColor: 'divider'}}>
+                    {tree.map(r => <Tab key={r.id} sx={{textTransform: 'none'}} label={<Box sx={{display: 'flex', alignItems: 'center', gap: 1}}>
+                        {_t(r.id === ROOT_ITEMS ? 'MenuEditor.sectionItems' : 'MenuEditor.sectionGeneric')}
+                        <Chip size="small" label={r.children.length}/>
+                    </Box>}/>)}
+                </Tabs>
+
                 <Typography variant="caption" color="textSecondary" component="div" sx={{mb: 1}}>
-                    {_t('MenuEditor.help')}
+                    {_t(root.id === ROOT_ITEMS ? 'MenuEditor.sectionItemsHelp' : 'MenuEditor.sectionGenericHelp')} · {_t('MenuEditor.help')}
                 </Typography>
 
-                {tree.map(root => <Box key={root.id} sx={{mb: 3}}>
-                    <Box sx={{display: 'flex', alignItems: 'baseline', gap: 1, mb: 1}}>
-                        <Typography variant="subtitle1" sx={{fontWeight: 600}}>
-                            {_t(root.id === ROOT_ITEMS ? 'MenuEditor.sectionItems' : 'MenuEditor.sectionGeneric')}
-                        </Typography>
-                        <Typography variant="caption" color="textSecondary">
-                            {_t(root.id === ROOT_ITEMS ? 'MenuEditor.sectionItemsHelp' : 'MenuEditor.sectionGenericHelp')}
-                        </Typography>
-                    </Box>
+                {root.children.length === 0 && <Box sx={{p: 2, mb: 0.75, textAlign: 'center', border: '2px dashed', borderColor: 'divider', borderRadius: 2, color: 'text.secondary'}}>
+                    {_t('MenuEditor.empty')}
+                </Box>}
 
-                    {root.children.length === 0 && <Box sx={{p: 2, mb: 0.75, textAlign: 'center', border: '2px dashed', borderColor: 'divider', borderRadius: 2, color: 'text.secondary'}}>
-                        {_t('MenuEditor.empty')}
-                    </Box>}
+                <NodeList nodes={root.children} expanded={expanded} drop={drop} armed={armed}
+                          actions={actions} typeNames={typeNames} otherSection={otherSection}/>
 
-                    {renderNodes(root.children, 0)}
-
-                    <Box onDragOver={e => {
-                        if (dragRef.current) {
-                            e.preventDefault()
-                            if (!drop || drop.id !== root.id) setDrop({id: root.id, position: 'inside'})
-                        }
-                    }}
-                         onDragLeave={e => {
-                             if (drop && drop.id === root.id && !e.currentTarget.contains(e.relatedTarget)) setDrop(null)
-                         }}
-                         onDrop={e => onDrop(e, root.id)}
-                         sx={{
-                             p: 0.5, borderRadius: 2, border: '2px dashed',
-                             borderColor: drop && drop.id === root.id ? 'primary.main' : 'transparent',
-                             display: 'flex', justifyContent: 'center'
-                         }}>
-                        <Button startIcon={<AddIcon/>} variant="outlined" size="small"
-                                onClick={e => setAddMenu({anchorEl: e.currentTarget, root: root.id})}>
-                            {_t('MenuEditor.add')}
-                        </Button>
-                    </Box>
-                </Box>)}
+                <Box onDragOver={e => {
+                    if (dragRef.current) {
+                        e.preventDefault()
+                        if (!drop || drop.id !== root.id) setDrop({id: root.id, position: 'inside'})
+                    }
+                }}
+                     onDragLeave={e => {
+                         if (drop && drop.id === root.id && !e.currentTarget.contains(e.relatedTarget)) setDrop(null)
+                     }}
+                     onDrop={e => actions.drop(e, root.id)}
+                     sx={{
+                         p: 0.5, borderRadius: 2, border: '2px dashed',
+                         borderColor: drop && drop.id === root.id ? 'primary.main' : 'transparent',
+                         display: 'flex', justifyContent: 'center'
+                     }}>
+                    <Button startIcon={<AddIcon/>} variant="outlined" size="small"
+                            onClick={e => setAddMenu({anchorEl: e.currentTarget, root: root.id})}>
+                        {_t('MenuEditor.add')}
+                    </Button>
+                </Box>
 
                 <Menu anchorEl={addMenu && addMenu.anchorEl} open={!!addMenu} onClose={() => setAddMenu(null)} sx={popupSx}>
                     {(addMenu && addMenu.root === ROOT_GENERIC ? ['generic', 'type', 'link', 'group', 'subheader', 'divider'] : KINDS.filter(k => k !== 'form')).map(k =>
                         <MenuItem key={k} onClick={() => {
-                            const root = addMenu.root
+                            const r = addMenu.root
                             setAddMenu(null)
-                            addItem(k, root)
+                            actions.addItem(k, r)
                         }}>
                             <ListItemIcon><KindIcon kind={k} icon={{type: 'build', generic: 'storage', link: 'link', group: 'folder', existing: 'edit'}[k]}/></ListItemIcon>
                             <ListItemText primary={kindLabel(k)} secondary={_t('MenuEditor.kindHelp.' + k)}/>
@@ -610,7 +654,7 @@ const MenuEditor = forwardRef(({settings}, ref) => {
                 {iconPicker && <IconPicker anchorEl={iconPicker.anchorEl} value={iconPicker.value}
                                            onClose={() => setIconPicker(null)}
                                            onSelect={icon => {
-                                               changeItem(iconPicker.id, {icon})
+                                               actions.changeItem(iconPicker.id, {icon})
                                                setIconPicker(null)
                                            }}/>}
             </>}

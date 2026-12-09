@@ -110,6 +110,9 @@
     },
     "oauth": {
       "active": true
+    },
+    "accesstoken": {
+      "active": true
     }
   },
   "ui": [

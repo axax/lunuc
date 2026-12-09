@@ -1,0 +1,6 @@
+{
+  "name": "Access tokens",
+  "description": "Personal access tokens limited to scopes (e.g. lunuc:files for the cli)",
+  "author": "Simon Schärer",
+  "public": false
+}

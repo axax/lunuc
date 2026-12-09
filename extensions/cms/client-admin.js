@@ -261,8 +261,8 @@ export default () => {
                     exportAction.exportZip = ({ids, aiGuide}) => exportCmsPagesAsZip({ids, _version: this.pageParams._version, aiGuide})
                 }
                 if (importAction) {
-                    importAction.importZip = (file, {dryRun, createMissing}) =>
-                        importCmsPagesFromZip(file, {_version: this.pageParams._version, dryRun, createMissing})
+                    importAction.importZip = (file, {dryRun, createMissing, force}) =>
+                        importCmsPagesFromZip(file, {_version: this.pageParams._version, dryRun, createMissing, force})
                 }
             }
 

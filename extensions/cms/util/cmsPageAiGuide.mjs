@@ -89,13 +89,20 @@ talk about output, they do not apply here:**
 7. Pages often reference each other by slug (\`"t": "Cms"\` with \`slug\`) and media
    by id - these are not in the export; do not change such references blindly.
 8. Change only what the task needs and keep the existing code style.
+9. Never edit or delete \`_export-state.json\`. It holds the state at export time; the
+   import uses it to detect pages that were also changed in the admin meanwhile (such
+   fields are reported as conflicts and not overwritten).
 
 ## Import
 
-Zip the edited folders (the structure may sit inside one top folder) and import
+If this folder was created with the lunuc cli (there is a \`.lunuc/\` folder): \`lunuc status\` shows
+the changes, \`lunuc push --yes --json\` imports them. Exit code 2 = conflict (the page was also
+changed in the admin): tell the user, don't use \`--force\` on your own.
+
+Otherwise: zip the edited folders (the structure may sit inside one top folder) and import
 the ZIP in the Lunuc admin. Only page folders and their known files are read;
-this guide and \`${AI_GUIDE_DOCS_FOLDER}/\` are ignored. The import reports which pages were
-created, updated or left unchanged.
+this guide and \`${AI_GUIDE_DOCS_FOLDER}/\` are ignored. Keep \`_export-state.json\` in the
+ZIP. The import reports which pages were created, updated, left unchanged or are in conflict.
 `
 
 const CLAUDE_MD = `# Claude Code

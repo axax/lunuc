@@ -2,6 +2,7 @@ import {execute, specifiedRules, validateSchema, Source, GraphQLError,
         NoSchemaIntrospectionCustomRule} from 'graphql'
 import {cachedParse, cachedValidate} from './graphqlDocumentCache.mjs'
 import config from '../../gensrc/config.mjs'
+import {checkScopedOperation} from './accessScope.mjs'
 
 // Introspection only in dev; off in production so the schema isn't
 // exposed to anonymous clients. Constant array -> stays cache-friendly
@@ -94,6 +95,12 @@ export const executeGraphqlRequest = async (req, res, {schema, rootValue, format
         const validationErrors = cachedValidate(schema, document, validationRules)
         if (validationErrors.length > 0) {
             throw httpError(400, 'GraphQL validation error.', validationErrors)
+        }
+
+        // logins limited to lunuc: scopes may only call the operations of their scopes
+        const scopeError = checkScopedOperation(req.context, document)
+        if (scopeError) {
+            throw httpError(403, scopeError)
         }
 
         try {

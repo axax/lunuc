@@ -57,8 +57,8 @@ import {CAPABILITY_MANAGE_OTHER_USERS, CAPABILITY_MANAGE_COLLECTION} from '../..
 import {createMatchForCurrentUser} from '../../../api/util/dbquery.mjs'
 import {matchExpr, parseOrElse} from '../../../client/util/json.mjs'
 import {userHasAccessToObject} from '../../../api/util/access.mjs'
-import {getCmsPagesForExport, createCmsPagesZip, readCmsPagesZip, importCmsPages} from '../util/cmsPageFilesServer.mjs'
-import {filesToCmsPages} from '../util/cmsPageFiles.mjs'
+import {getCmsPagesForExport, createCmsPagesZip, readCmsPagesZip, importCmsPageFiles} from '../util/cmsPageFilesServer.mjs'
+import {takeZipBaseline} from '../../../api/util/exportState.mjs'
 import {findCmsIncludes, cmsPageForInclude, MAX_INCLUDE_DEPTH, MAX_INCLUDES} from '../util/cmsIncludes.mjs'
 
 
@@ -783,24 +783,23 @@ export default db => ({
 
             return {status: 'created', _id: page._id.toString()}
         },
-        importCmsPages: async ({data, _version, createMissing, dryRun}, {context}) => {
+        importCmsPages: async ({data, _version, createMissing, dryRun, force}, {context}) => {
             // roles with the page files capability may import (author and up). serverScript and
             // dataResolver run on the server: they are only imported with manage_cms_template
             // (see importCmsPages), for other users these fields are left unchanged
             await Util.checkIfUserHasCapability(db, context, CAPABILITY_CMS_PAGE_FILES)
 
-            const files = readCmsPagesZip(Buffer.from(data, 'base64'))
-            const {pages, errors} = filesToCmsPages(files)
-            if (pages.length === 0) {
-                return {created: 0, updated: 0, unchanged: 0, skipped: 0, slugs: [], errors: errors.length ? errors : ['no page.json found in zip']}
-            }
-            const result = await importCmsPages({
-                db, context, pages, _version,
+            // baseline of the export: fields changed in the zip and in the admin since then are conflicts
+            const {files, baseline, warnings} = takeZipBaseline(readCmsPagesZip(Buffer.from(data, 'base64')), {type: 'CmsPage'})
+            // same import as the folder cmspages of "import all" (cmsPageTypeFilesHandler), plus the version
+            const result = await importCmsPageFiles({
+                db, context, files, _version,
                 createMissing: createMissing !== false,
-                dryRun: !!dryRun
+                dryRun: !!dryRun,
+                baseline,
+                force: !!force
             })
-            result.errors.unshift(...errors)
-            return result
+            return {...result, warnings}
         },
         createCmsPage: async ({slug,ownerGroup,template,style,script,resources,meta, ...rest}, req) => {
             await Util.checkIfUserHasCapability(db, req.context, CAPABILITY_MANAGE_CMS_CONTENT)

@@ -1,0 +1,251 @@
+/**
+ * pull / push between the project folder and lunuc.
+ */
+import fs from 'fs'
+import path from 'path'
+import {readZip, createZip} from './zip.mjs'
+import {exportAll, importAll} from './api.mjs'
+import {hashContent, readState, saveState} from './config.mjs'
+import {
+    ZIP_STATE_FILE, dirOf, baseName, typeOf, entryDirsOf, entryOf, entryLabel, entryId, localChanges, entryMatcher,
+    writeFile, removeFile
+} from './files.mjs'
+
+const isEntryFolder = name => !name.startsWith('_') && !name.includes('.')
+
+/**
+ * export of the server as {files: {path: Buffer}, folders: [type folders], entries: Set, guide: [path]}
+ */
+export const fetchServerFiles = async (host) => {
+    const files = {}
+    for (const f of readZip(await exportAll(host))) {
+        files[f.path] = f.content
+    }
+    const folders = [...new Set(Object.keys(files).filter(p => p.includes('/')).map(typeOf))]
+        .filter(isEntryFolder).sort()
+    return {files, folders, entries: entryDirsOf(Object.keys(files))}
+}
+
+const readJsonBuffer = (buf, fallback) => {
+    try {
+        return JSON.parse(buf.toString('utf8'))
+    } catch (e) {
+        return fallback
+    }
+}
+
+/**
+ * writes the given server entries into the project and updates the baselines:
+ * - state.json: hashes of the written files
+ * - <type>/_export-state.json: the server baseline of the written entries, the other entries keep
+ *   their local baseline (otherwise a later push of an entry that was not pulled again would look
+ *   like "changed in the file" and overwrite the newer server version)
+ * @returns [dir] the written entries
+ */
+export const writeServerEntries = (root, server, dirs, state) => {
+    const written = []
+    const local = readLocalFilesOfEntries(root, dirs)
+    const idsByType = {}
+    for (const dir of dirs) {
+        const serverPaths = Object.keys(server.files).filter(p => dirOf(p) === dir)
+        // files of the entry that are no longer exported (e.g. emptied manual.md)
+        for (const p of Object.keys(local).filter(p => dirOf(p) === dir)) {
+            if (!server.files[p]) {
+                removeFile(root, p)
+                delete state.files[p]
+            }
+        }
+        for (const p of serverPaths) {
+            writeFile(root, p, server.files[p])
+            state.files[p] = hashContent(server.files[p])
+        }
+        const id = entryId(server.files, dir)
+        if (id) {
+            (idsByType[typeOf(dir)] = idsByType[typeOf(dir)] || []).push(id)
+        }
+        written.push(dir)
+    }
+
+    // baseline of the server for the written entries
+    for (const type of Object.keys(idsByType)) {
+        const serverState = readJsonBuffer(server.files[type + '/' + ZIP_STATE_FILE] || Buffer.from(''), null)
+        if (!serverState || !serverState.items) continue
+        const localPath = path.join(root, type, ZIP_STATE_FILE)
+        const localState = fs.existsSync(localPath) ? readJsonBuffer(fs.readFileSync(localPath), {}) : {}
+        const items = {...(localState.items || {})}
+        for (const id of idsByType[type]) {
+            if (serverState.items[id]) {
+                items[id] = serverState.items[id]
+            }
+        }
+        writeFile(root, type + '/' + ZIP_STATE_FILE, JSON.stringify({...serverState, items}, null, 1) + '\n')
+    }
+    return written
+}
+
+const readLocalFilesOfEntries = (root, dirs) => {
+    const files = {}
+    for (const dir of dirs) {
+        const abs = path.join(root, dir)
+        if (!fs.existsSync(abs)) continue
+        for (const entry of fs.readdirSync(abs, {withFileTypes: true})) {
+            if (entry.isFile() && !entry.name.startsWith('.')) {
+                files[dir + '/' + entry.name] = true
+            }
+        }
+    }
+    return files
+}
+
+/**
+ * AGENTS.md, CLAUDE.md, README.md, _lunuc/ and the README.md of the type folders: always the
+ * version of the server (not imported, not tracked)
+ */
+const writeGuideFiles = (root, server) => {
+    for (const p of Object.keys(server.files)) {
+        const isRootFile = !p.includes('/')
+        const isGuide = p.startsWith('_lunuc/')
+        const isTypeReadme = p.split('/').length === 2 && baseName(p) === 'README.md'
+        if (isRootFile || isGuide || isTypeReadme) {
+            writeFile(root, p, server.files[p])
+        }
+    }
+}
+
+/**
+ * @returns {written: [dir], keptLocal: [dir], localOnly: [dir]}
+ */
+export const pull = async ({root, host, patterns, force = false}) => {
+    const state = readState(root)
+    const server = await fetchServerFiles(host)
+    const match = entryMatcher(patterns)
+    const {entries: changed} = localChanges(root, {...state, folders: [...new Set([...(state.folders || []), ...server.folders])]})
+
+    const selected = [...server.entries].filter(match).sort()
+    const keptLocal = force ? [] : selected.filter(dir => changed.has(dir))
+    const toWrite = selected.filter(dir => keptLocal.indexOf(dir) < 0)
+
+    state.folders = [...new Set([...(state.folders || []), ...server.folders])].sort()
+    writeGuideFiles(root, server)
+    const written = writeServerEntries(root, server, toWrite, state)
+
+    // entries of earlier pulls that the export no longer has (deleted or renamed on the server)
+    const known = entryDirsOf(Object.keys(state.files))
+    const localOnly = [...known].filter(dir => match(dir) && !server.entries.has(dir) && !changed.has(dir))
+
+    saveState(root, state)
+    return {written, keptLocal, localOnly, folders: server.folders}
+}
+
+/**
+ * entries with local changes (optionally limited by patterns)
+ */
+export const status = (root, patterns) => {
+    const state = readState(root)
+    const {entries, unknown} = localChanges(root, state)
+    const match = entryMatcher(patterns)
+    const result = new Map()
+    for (const [dir, changes] of entries) {
+        if (match(dir)) result.set(dir, changes)
+    }
+    return {entries: result, unknown}
+}
+
+/**
+ * builds the zip of the changed entries: all files of the entry folder and the baseline of each type
+ */
+export const buildPushZip = (root, entries) => {
+    const state = readState(root)
+    const {local} = localChanges(root, state)
+    const files = [], types = new Set(), warnings = []
+    for (const [dir, changes] of entries) {
+        const entryFiles = Object.keys(local).filter(p => dirOf(p) === dir)
+        if (!entryFiles.some(p => ['page.json', 'meta.json'].includes(baseName(p)))) {
+            warnings.push(`${dir}: page.json / meta.json fehlt - Einträge werden nicht gelöscht, nur im Admin`)
+            continue
+        }
+        for (const change of changes) {
+            if (change.status === 'deleted') {
+                warnings.push(`${change.path}: gelöscht - eine fehlende Datei lässt das Feld unverändert, für ein leeres Feld eine leere Datei speichern`)
+            }
+        }
+        entryFiles.forEach(p => files.push({path: p, content: local[p]}))
+        types.add(typeOf(dir))
+    }
+    for (const type of types) {
+        const p = type + '/' + ZIP_STATE_FILE
+        const abs = path.join(root, p)
+        if (fs.existsSync(abs)) {
+            files.push({path: p, content: fs.readFileSync(abs)})
+        }
+    }
+    return {zip: files.length ? createZip(files) : null, warnings, count: [...entries.keys()].length}
+}
+
+/**
+ * which pushed entries the import result mentions with a conflict / an error
+ * (names: "cmspages/<slug>: conflict, ...", "cronjobs/<folder>: script", errors: "cmspages/<slug>: message")
+ */
+export const classifyResult = (root, entries, result) => {
+    const state = readState(root)
+    const {local} = localChanges(root, state)
+    const labels = new Map()
+    for (const dir of entries.keys()) {
+        labels.set(dir, entryLabel(local, dir))
+    }
+    const mentions = (text, label) => text === label || text.startsWith(label + ': ') || text.startsWith(label + ' (')
+    const conflicts = [], failed = [], created = []
+    for (const [dir, label] of labels) {
+        const names = (result.names || []).filter(n => mentions(n, label))
+        const errors = (result.errors || []).filter(e => mentions(e, label))
+        if (names.some(n => /conflict/.test(n.substring(label.length)))) conflicts.push(dir)
+        else if (errors.length || names.some(n => /no permission|not allowed/.test(n))) failed.push(dir)
+        if (names.some(n => /^(: created|\s\(new\))/.test(n.substring(label.length)))) created.push(dir)
+    }
+    return {conflicts, failed, created, labels}
+}
+
+/**
+ * after a push: the written entries are pulled again (new baseline, values as the server stores them).
+ * Entries with a conflict or an error keep their local files and baseline.
+ * @returns {refreshed: [dir], moved: [{from, to}], missing: [dir]}
+ */
+export const refreshAfterPush = async ({root, host, entries, classified}) => {
+    const server = await fetchServerFiles(host)
+    const state = readState(root)
+    const skip = new Set([...classified.conflicts, ...classified.failed])
+    const toWrite = [], moved = [], missing = []
+    for (const dir of entries.keys()) {
+        if (skip.has(dir)) continue
+        if (server.entries.has(dir)) {
+            toWrite.push(dir)
+            continue
+        }
+        // new entry, the server named the folder differently (e.g. page folder from the slug)
+        const label = classified.labels.get(dir)
+        const serverDir = [...server.entries].find(d => entryLabel(server.files, d) === label)
+        if (serverDir) {
+            toWrite.push(serverDir)
+            moved.push({from: dir, to: serverDir})
+        } else {
+            missing.push(dir)
+        }
+    }
+    state.folders = [...new Set([...(state.folders || []), ...server.folders])].sort()
+    const refreshed = writeServerEntries(root, server, toWrite, state)
+    for (const {from} of moved) {
+        for (const p of Object.keys(state.files)) {
+            if (dirOf(p) === from) delete state.files[p]
+        }
+        const abs = path.join(root, from)
+        if (fs.existsSync(abs)) {
+            for (const name of fs.readdirSync(abs)) {
+                if (fs.statSync(path.join(abs, name)).isFile()) removeFile(root, from + '/' + name)
+            }
+        }
+    }
+    saveState(root, state)
+    return {refreshed, moved, missing}
+}
+
+export {importAll}

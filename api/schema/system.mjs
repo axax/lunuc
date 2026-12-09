@@ -122,8 +122,11 @@ export const systemSchemaRaw = `
         updated: Int
         unchanged: Int
         skipped: Int
+        # entries with fields changed in the zip and in the admin since the export (not written)
+        conflicts: Int
         names: [String]
         errors: [String]
+        warnings: [String]
     }
 
     type SystemInfoResult{
@@ -262,8 +265,8 @@ export const systemSchemaRaw = `
     	cloneCollection(type: String!, name: String, empty: Boolean): CloneCollectionResult
     	deleteCollection(name: String!): DeleteCollectionResult
     	syncCollectionEntries(fromVersion:String!,toVersion:String!,type:String!,ids:[ID]!): CollectionSyncResult
-    	importTypeFiles(type: String!, data: String!, dryRun: Boolean, createMissing: Boolean): TypeFilesImportResult
-    	importAllTypeFiles(data: String!, dryRun: Boolean, createMissing: Boolean, exclude: [String]): TypeFilesImportResult
+    	importTypeFiles(type: String!, data: String!, dryRun: Boolean, createMissing: Boolean, force: Boolean): TypeFilesImportResult
+    	importAllTypeFiles(data: String!, dryRun: Boolean, createMissing: Boolean, exclude: [String], force: Boolean): TypeFilesImportResult
     }
     
     type Subscription{

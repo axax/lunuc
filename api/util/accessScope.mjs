@@ -1,0 +1,131 @@
+/**
+ * Logins limited to scopes ("lunuc:files", ...).
+ *
+ * A login (cookie JWT, OAuth token or personal access token of the extension accesstoken) is
+ * limited as soon as context.accessScope contains at least one scope with the prefix "lunuc:".
+ * Without such a scope nothing changes - e.g. OAuth clients with "group:read" or "openid profile"
+ * keep their unlimited login exactly as before (accessScope had no function for them).
+ *
+ * A limited login
+ * - only works for POST /graphql (api/auth.mjs removes the login on every other route and on
+ *   websockets, api/subscription.mjs)
+ * - may only call the root fields of its scopes (checkScopedOperation in graphqlExecute.mjs)
+ * - never gets the capabilities in SCOPED_DENIED_CAPABILITIES (Util.userHasCapability) - the
+ *   operations of a scope don't need them, so this is a second line of defense
+ * Everything else is unchanged: the rights of the user (role, ownerGroup, ...) apply as usual.
+ */
+import {
+    CAPABILITY_RUN_COMMAND, CAPABILITY_MANAGE_BACKUPS, CAPABILITY_MANAGE_USER_ROLE, CAPABILITY_MANAGE_USER_GROUP,
+    CAPABILITY_SET_INITIAL_PASSWORD, CAPABILITY_BULK_EDIT, CAPABILITY_BULK_EDIT_SCRIPT, CAPABILITY_MANAGE_COLLECTION
+} from '../../util/capabilities.mjs'
+
+export const LUNUC_SCOPE_PREFIX = 'lunuc:'
+
+/**
+ * name -> {description, operations: root fields of Query / Mutation, requires: the user needs one of
+ * these capabilities to get a token with this scope}. Extensions can add scopes with registerAccessScope.
+ */
+const scopes = {
+    'lunuc:files': {
+        description: 'Export / import of pages, cronjobs, hooks, apis ... as files (the rights of the user apply)',
+        requires: ['export_import_data', 'cms_page_files'],
+        operations: [
+            // who am I, which cli version the server delivers (lunuc cli)
+            'me', 'cliInfo',
+            // export / import of everything (api/util/typeFiles.mjs)
+            'exportAllTypeFilesSources', 'exportAllTypeFiles', 'importAllTypeFiles',
+            // per type
+            'typeFilesTypes', 'exportTypeFiles', 'importTypeFiles',
+            // pages with collection version (extensions/cms)
+            'exportCmsPages', 'importCmsPages'
+        ]
+    }
+}
+
+export const registerAccessScope = (name, definition) => {
+    if (!name || !name.startsWith(LUNUC_SCOPE_PREFIX)) {
+        throw new Error(`access scope "${name}" must start with ${LUNUC_SCOPE_PREFIX}`)
+    }
+    scopes[name] = definition
+}
+
+export const getAccessScopes = () => scopes
+
+// never granted to a limited login, whatever its role has
+export const SCOPED_DENIED_CAPABILITIES = [
+    CAPABILITY_RUN_COMMAND, CAPABILITY_MANAGE_BACKUPS, CAPABILITY_MANAGE_USER_ROLE, CAPABILITY_MANAGE_USER_GROUP,
+    CAPABILITY_SET_INITIAL_PASSWORD, CAPABILITY_BULK_EDIT, CAPABILITY_BULK_EDIT_SCRIPT, CAPABILITY_MANAGE_COLLECTION
+]
+
+/**
+ * the lunuc: scopes of a context, [] for an unlimited login
+ */
+export const getLunucScopes = (context) =>
+    context && Array.isArray(context.accessScope) ?
+        context.accessScope.filter(s => typeof s === 'string' && s.startsWith(LUNUC_SCOPE_PREFIX)) : []
+
+export const isScopedContext = (context) => getLunucScopes(context).length > 0
+
+export const scopeAllowsCapability = (context, capability) =>
+    !isScopedContext(context) || SCOPED_DENIED_CAPABILITIES.indexOf(capability) < 0
+
+/**
+ * true if the routes of a request may use a limited login (only POST /graphql)
+ */
+export const isScopedRequestAllowed = (req) => req.method === 'POST' && req.path === '/graphql'
+
+const allowedOperations = (context) => {
+    const allowed = new Set(['__typename'])
+    getLunucScopes(context).forEach(scope => {
+        // unknown scopes allow nothing
+        (scopes[scope] && scopes[scope].operations || []).forEach(op => allowed.add(op))
+    })
+    return allowed
+}
+
+// root field names of a selection set, fragments resolved
+const rootFieldNames = (selectionSet, fragments, visited, names) => {
+    if (!selectionSet) return names
+    for (const selection of selectionSet.selections) {
+        if (selection.kind === 'Field') {
+            names.push(selection.name.value)
+        } else if (selection.kind === 'InlineFragment') {
+            rootFieldNames(selection.selectionSet, fragments, visited, names)
+        } else if (selection.kind === 'FragmentSpread') {
+            const name = selection.name.value
+            if (!visited.has(name) && fragments[name]) {
+                visited.add(name)
+                rootFieldNames(fragments[name].selectionSet, fragments, visited, names)
+            }
+        }
+    }
+    return names
+}
+
+/**
+ * @param document parsed and validated graphql document
+ * @returns null if allowed, otherwise the error message
+ */
+export const checkScopedOperation = (context, document) => {
+    if (!isScopedContext(context)) {
+        return null
+    }
+    const allowed = allowedOperations(context)
+    const fragments = {}
+    document.definitions.forEach(d => {
+        if (d.kind === 'FragmentDefinition') fragments[d.name.value] = d
+    })
+    // all operations of the document, not only the executed one: stricter and simpler
+    for (const definition of document.definitions) {
+        if (definition.kind !== 'OperationDefinition') continue
+        if (definition.operation === 'subscription') {
+            return 'subscriptions are not allowed with the scopes of this login'
+        }
+        const denied = rootFieldNames(definition.selectionSet, fragments, new Set(), [])
+            .filter(name => !allowed.has(name))
+        if (denied.length) {
+            return `not allowed with the scopes of this login (${getLunucScopes(context).join(', ')}): ${[...new Set(denied)].join(', ')}`
+        }
+    }
+    return null
+}
