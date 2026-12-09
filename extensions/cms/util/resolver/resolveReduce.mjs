@@ -575,10 +575,14 @@ function doSorting(re, currentData, debugInfo) {
             }
         }
     } else {
+        // missing values (undefined / null) always go last, also with desc - otherwise
+        // the comparator is inconsistent (neither < nor >) and they end up anywhere
         if (sort.desc) {
             value.sort((a, b) => {
                 const sa = a[sortKey]
                 const sb = b[sortKey]
+                if (sa == null) return sb == null ? 0 : 1
+                if (sb == null) return -1
                 if (sa > sb) return -1
                 if (sa < sb) return 1
                 return 0
@@ -587,6 +591,8 @@ function doSorting(re, currentData, debugInfo) {
             value.sort((a, b) => {
                 const sa = a[sortKey]
                 const sb = b[sortKey]
+                if (sa == null) return sb == null ? 0 : 1
+                if (sb == null) return -1
                 if (sa < sb) return -1
                 if (sa > sb) return 1
                 return 0
