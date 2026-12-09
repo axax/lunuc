@@ -187,13 +187,53 @@ const checkout = async (root, branch, create) => {
 // pattern of the panel ("/file", "/folder/", "*.ext") -> line of .gitignore (the same syntax)
 const ignore = {file: '.gitignore', line: (pattern) => pattern}
 
+// is a rebase stopped (conflict)? -> .git/rebase-merge or .git/rebase-apply exists
+const rebaseInProgress = async (root) => {
+    for (const name of ['rebase-merge', 'rebase-apply']) {
+        const p = await git(root, ['rev-parse', '--git-path', name]).catch(() => null)
+        if (p && await fs.lstat(path.resolve(root, p)).then(() => true, () => false)) {
+            return true
+        }
+    }
+    return false
+}
+
+/*
+ * fast-forward if possible, otherwise the local (not yet pushed) commits are rebased onto the remote branch
+ * (no merge commit). Local changes are stashed and restored (--autostash).
+ * On a conflict the rebase is aborted: the repository is exactly as before and the error says so.
+ */
+const pull = async (root, auth) => {
+    try {
+        return await git(root, ['pull', '--rebase', '--autostash'], {timeout: REMOTE_TIMEOUT, ...auth})
+    } catch (e) {
+        if (await rebaseInProgress(root)) {
+            await git(root, ['rebase', '--abort']).catch(() => {})
+            throw new Error('Pull aborted: your local commits conflict with the remote changes. ' +
+                'Nothing was changed. Resolve it in a terminal (git pull --rebase).\n\n' + e.message)
+        }
+        throw e
+    }
+}
+
+// the remote has commits that are not local (push rejected as non fast-forward)
+const isBehindError = (message) => /non-fast-forward|fetch first|\[rejected\]|Updates were rejected/i.test(message || '')
+
 const push = async (root, auth) => {
     let hasUpstream = true
     await git(root, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}']).catch(() => {
         hasUpstream = false
     })
     if (hasUpstream) {
-        return git(root, ['push'], {timeout: REMOTE_TIMEOUT, ...auth})
+        try {
+            return await git(root, ['push'], {timeout: REMOTE_TIMEOUT, ...auth})
+        } catch (e) {
+            if (!isBehindError(e.message)) throw e
+            // remote is ahead: get its commits first (rebase), then push again
+            const pulled = await pull(root, auth)
+            const pushed = await git(root, ['push'], {timeout: REMOTE_TIMEOUT, ...auth})
+            return [pulled, pushed].filter(s => s).join('\n')
+        }
     }
     // first push of a new branch
     const remotes = (await git(root, ['remote'])).split('\n').filter(r => r)
@@ -203,9 +243,6 @@ const push = async (root, auth) => {
     const remote = remotes.indexOf('origin') >= 0 ? 'origin' : remotes[0]
     return git(root, ['push', '-u', remote, 'HEAD'], {timeout: REMOTE_TIMEOUT, ...auth})
 }
-
-// never creates a merge commit; diverged branches have to be solved in a terminal
-const pull = (root, auth) => git(root, ['pull', '--ff-only'], {timeout: REMOTE_TIMEOUT, ...auth})
 
 /*
  * history with parents for the graph: all branches (local, remote, tags) or one branch, newest first in
