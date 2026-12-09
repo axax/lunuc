@@ -19,19 +19,24 @@ import styled from '@emotion/styled'
 import {getIconByKey} from './icon'
 import {_t} from 'util/i18n.mjs'
 
-// gap instead of negative margins: with many values the chips wrap and the rows must not overlap
+// gap instead of negative margins: with many values the chips wrap and the rows must not overlap.
+// The chips must not be higher than one text line of the input (1.4375em), otherwise a multi select
+// is clearly higher than the other fields of a form. Hence no theme margin (MuiChip: '0 8px 8px 8px')
+// and a fixed, compact line height.
 const StyledChips = styled.div`
     display: flex;
     flex-wrap: wrap;
     gap: 4px;
-    padding: 2px 0;
+    padding: 0;
 `
 const StyledChip = styled(Chip)({
     height: 'auto',
     maxWidth: '100%',
+    margin: 0,
     '& .MuiChip-label': {
-        paddingTop: '3px',
-        paddingBottom: '3px'
+        paddingTop: 0,
+        paddingBottom: 0,
+        lineHeight: '19px'
     }
 })
 
