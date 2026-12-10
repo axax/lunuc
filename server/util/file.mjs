@@ -1224,6 +1224,18 @@ const applyShareMeta = (content, meta, {req, host, parsedUrl}) => {
     return result.replace('</head>', () => tags.join('\n') + '\n</head>')
 }
 
+// <meta name="author"> of the hostrule (system/hostrules, field "Autor"). Replaces the tag of the template.
+// Before, the author was set per cms page (JsonDom added it in the browser) - now one value per domain,
+// also visible for crawlers without javascript
+const RE_AUTHOR_META_TAG = /<meta\b[^>]*\bname=["']author["'][^>]*>\s*/gi
+const applyAuthorMeta = (content, hostrule) => {
+    const author = hostrule && typeof hostrule.author === 'string' ? hostrule.author.trim().substring(0, 200) : ''
+    if (!author) {
+        return content
+    }
+    return content.replace(RE_AUTHOR_META_TAG, '').replace('</head>', () => `<meta name="author" content="${escapeAttr(author)}">\n</head>`)
+}
+
 // a changed index html is active after at most this time
 const INDEX_TEMPLATE_CHECK_MS = 1000
 
@@ -1292,6 +1304,7 @@ export const parseAndSendFile = async (req, res, {filename, headers, statusCode,
     let finalContent = applyLinkVersions(data, await getLinkVersions(hostrule))
         .replace('<%=encodedUrl%>', encodeURIComponent(parsedUrl.href)).replace(HEAD_DATA_PLACEHOLDER, appHeadContent(hostrule))
     finalContent = applyShareMeta(finalContent, await getShareMeta(hostrule), {req, host, parsedUrl})
+    finalContent = applyAuthorMeta(finalContent, hostrule)
 
     if (cspNonce) {
         // nonce for the scripts of the template (and hostrule.htmlHead) - BEFORE the dynamic

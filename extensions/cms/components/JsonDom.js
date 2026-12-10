@@ -716,7 +716,8 @@ class JsonDom extends React.Component {
         if(props.editMode){
             return
         }
-        const keys = ['keywords','author']
+        // the author meta tag comes from the hostrule (server/util/file.mjs applyAuthorMeta)
+        const keys = ['keywords']
         if(!props.dynamic){
             keys.push('description')
         }

@@ -370,7 +370,7 @@ export default () => {
                 props.actions = []
                 props.children = <><CircularProgress color="success" size={40}/>loading....</>
             }else if (dialogKey === 'addFromZip' || dialogKey === 'addFromHtml'){
-                const newFields = {author:formFields.author,slug:formFields.slug,name:formFields.name}
+                const newFields = {slug:formFields.slug,name:formFields.name}
 
                 if(dialogKey === 'addFromZip'){
                     newFields.zip={accept:'zip,application/octet-stream,application/zip,application/x-zip,application/x-zip-compressed',uitype:'upload',required:true,label:'ZIP File',name:'zip',tab:'elements.generalTab'}

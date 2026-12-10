@@ -35,15 +35,6 @@
           "tab": "elements.generalTab"
         },
         {
-          "name": "author",
-          "label": "Author",
-          "index": 1,
-          "bulkEditable": true,
-          "fullWidth": true,
-          "vagueSearchable": false,
-          "tab": "seo"
-        },
-        {
           "name": "keyword",
           "label": "Keywords",
           "localized": true,

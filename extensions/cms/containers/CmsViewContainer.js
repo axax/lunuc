@@ -125,7 +125,6 @@ class CmsViewContainer extends React.Component {
             resources={cmsPage.resources}
             description={cmsPage.description}
             keywords={cmsPage.keyword}
-            author={cmsPage.author}
             urlSensitiv={cmsPage.urlSensitiv}
             editMode={editMode}
             // an included component (Cms element) follows the edit mode switch of the page it is included in

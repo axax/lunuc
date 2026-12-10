@@ -134,7 +134,6 @@ const CMS_PAGE_FIELDS = [
     'ownerGroup',
     'name',
     'keyword',
-    'author',
     'description',
     'template',
     'script',

@@ -27,19 +27,6 @@ export default function CmsPageSeo(props){
                    value={values.name ? values.name[_app_.lang] : ''}
                    fullWidth={true}/>
 
-        <TextField key="pageAuthor"
-                   name="pageAuthor"
-                   label={_t('CmsViewEditorContainer.pageAuthor')}
-                   slotProps={{inputLabel:{
-                       shrink: true,
-                   }}}
-                   onChange={(e) => {
-                       onChange('author', null, e.target.value)
-                   }}
-                   sx={{ mt: 0, mb: 2 }}
-                   value={values.author}
-                   fullWidth={true}/>
-
         <TextField key="pageKeywords"
                    name="pageKeywords"
                    label={_t('CmsViewEditorContainer.pageKeywords')}

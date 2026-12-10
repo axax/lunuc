@@ -36,7 +36,7 @@ export const CMS_PAGE_CODE_FILES = [
 
 // fields that are stored in page.json
 export const CMS_PAGE_META_FIELDS = [
-    'slug', 'name', 'author', 'keyword', 'description', 'hostRule', 'public', 'urlSensitiv',
+    'slug', 'name', 'keyword', 'description', 'hostRule', 'public', 'urlSensitiv',
     'fetchPolicy', 'parseResolvedData', 'alwaysLoadAssets', 'compress', 'loadPageOptions',
     'uniqueStyle', 'ssr', 'ssrStyle', 'publicEdit', 'editable', 'isTemplate', 'disableRendering'
 ]
@@ -85,7 +85,7 @@ the real slug is the one in \`page.json\`.
 
 | File | Field | Content |
 |---|---|---|
-| page.json | all attributes | slug, name, author, keyword, description, flags, ownerGroup, ... - required for the import |
+| page.json | all attributes | slug, name, keyword, description, flags, ownerGroup, ... - required for the import |
 | template.json | template | JSON template (JsonDom) |
 | style.css | style | styles of the page |
 | script.js | script | client script |

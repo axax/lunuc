@@ -224,7 +224,7 @@ export default db => ({
         },
         cmsPages: async ({limit, page, offset, filter, sort, _version}, {headers, context}) => {
             Util.checkIfUserIsLoggedIn(context)
-            const fields = ['public', 'slug', 'hostRule', 'name', 'author','keyword', 'description', 'urlSensitiv', 'fetchPolicy', 'parseResolvedData', 'alwaysLoadAssets', 'loadPageOptions', 'ssrStyle', 'uniqueStyle', 'publicEdit', 'compress', 'isTemplate','ownerGroup$[UserGroup]','disableRendering']
+            const fields = ['public', 'slug', 'hostRule', 'name', 'keyword', 'description', 'urlSensitiv', 'fetchPolicy', 'parseResolvedData', 'alwaysLoadAssets', 'loadPageOptions', 'ssrStyle', 'uniqueStyle', 'publicEdit', 'compress', 'isTemplate','ownerGroup$[UserGroup]','disableRendering']
 
             if (filter) {
 
@@ -297,7 +297,7 @@ export default db => ({
 
             const {
                 _id, createdBy, template, script, style, resources, dataResolver, parseResolvedData, fetchPolicy, alwaysLoadAssets, loadPageOptions, ssrStyle, uniqueStyle, publicEdit, compress,
-                ssr, modifiedAt, urlSensitiv, name, keyword, author, description, serverScript, manual, disableRendering
+                ssr, modifiedAt, urlSensitiv, name, keyword, description, serverScript, manual, disableRendering
             } = cmsPages.results[0]
 
 
@@ -368,7 +368,6 @@ export default db => ({
                 subscriptions,
                 urlSensitiv,
                 editable: userCanPotentiallyChangePage, // if false editor is not shown
-                author,
                 disableRendering
             }
 

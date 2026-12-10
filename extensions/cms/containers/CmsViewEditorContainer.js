@@ -319,7 +319,6 @@ class CmsViewEditorContainer extends React.Component {
             urlSensitiv,
             name,
             keyword,
-            author,
             description,
             parseResolvedData,
             alwaysLoadAssets,
@@ -335,7 +334,6 @@ class CmsViewEditorContainer extends React.Component {
             slug,
             name,
             keyword,
-            author,
             description,
             template,
             templateChangeCount:0,
@@ -1137,7 +1135,6 @@ class CmsViewEditorContainer extends React.Component {
             state.urlSensitiv !== this.state.urlSensitiv ||
             state.name !== this.state.name ||
             state.keyword !== this.state.keyword ||
-            state.author !== this.state.author ||
             state.description !== this.state.description ||
             state.compress !== this.state.compress ||
             state.simpleDialog !== this.state.simpleDialog ||
@@ -2911,7 +2908,7 @@ const CmsViewEditorContainerWithGql = compose(
     // the result only contains what the update callback below reads (modifiedAt, status, resolvedData,
     // subscriptions). template, script, style ... are taken from the client values, requesting them
     // again would send the whole page back on every save (e.g. 340 KB for a large page)
-    graphql(`mutation updateCmsPage($_id:ID!,$_version:String,$template:String,$slug:String,$realSlug:String,$name:LocalizedStringInput,$author:String,$keyword:LocalizedStringInput,$description:LocalizedStringInput,$script:String,$serverScript:String,$resources:String,$style:String,$dataResolver:String,$manual:String,$ssr:Boolean,$public:Boolean,$urlSensitiv:String,$parseResolvedData:Boolean,$fetchPolicy:String,$alwaysLoadAssets:Boolean,$loadPageOptions:Boolean,$ssrStyle:Boolean,$uniqueStyle:Boolean,$publicEdit:Boolean,$disableRendering:Boolean,$compress:Boolean,$query:String,$props:String,$baseVersions:String){updateCmsPage(_id:$_id,_version:$_version,template:$template,slug:$slug,realSlug:$realSlug,name:$name,author:$author,keyword:$keyword,description:$description,script:$script,style:$style,serverScript:$serverScript,manual:$manual,resources:$resources,dataResolver:$dataResolver,ssr:$ssr,public:$public,urlSensitiv:$urlSensitiv,alwaysLoadAssets:$alwaysLoadAssets,loadPageOptions:$loadPageOptions,compress:$compress,ssrStyle:$ssrStyle,uniqueStyle:$uniqueStyle,publicEdit:$publicEdit,disableRendering:$disableRendering,parseResolvedData:$parseResolvedData,fetchPolicy:$fetchPolicy,query:$query,props:$props,baseVersions:$baseVersions){_id modifiedAt status resolvedData subscriptions}}`, {
+    graphql(`mutation updateCmsPage($_id:ID!,$_version:String,$template:String,$slug:String,$realSlug:String,$name:LocalizedStringInput,$keyword:LocalizedStringInput,$description:LocalizedStringInput,$script:String,$serverScript:String,$resources:String,$style:String,$dataResolver:String,$manual:String,$ssr:Boolean,$public:Boolean,$urlSensitiv:String,$parseResolvedData:Boolean,$fetchPolicy:String,$alwaysLoadAssets:Boolean,$loadPageOptions:Boolean,$ssrStyle:Boolean,$uniqueStyle:Boolean,$publicEdit:Boolean,$disableRendering:Boolean,$compress:Boolean,$query:String,$props:String,$baseVersions:String){updateCmsPage(_id:$_id,_version:$_version,template:$template,slug:$slug,realSlug:$realSlug,name:$name,keyword:$keyword,description:$description,script:$script,style:$style,serverScript:$serverScript,manual:$manual,resources:$resources,dataResolver:$dataResolver,ssr:$ssr,public:$public,urlSensitiv:$urlSensitiv,alwaysLoadAssets:$alwaysLoadAssets,loadPageOptions:$loadPageOptions,compress:$compress,ssrStyle:$ssrStyle,uniqueStyle:$uniqueStyle,publicEdit:$publicEdit,disableRendering:$disableRendering,parseResolvedData:$parseResolvedData,fetchPolicy:$fetchPolicy,query:$query,props:$props,baseVersions:$baseVersions){_id modifiedAt status resolvedData subscriptions}}`, {
         props: ({ownProps, mutate}) => ({
             updateCmsPage: ({_id, realSlug, ...rest}, cb) => {
 
