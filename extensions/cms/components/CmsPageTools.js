@@ -16,6 +16,10 @@ import Util from "../../../client/util/index.mjs";
 import {CAPABILITY_RUN_COMMAND} from '../../../util/capabilities.mjs'
 import {getIconByKey} from '../../../client/components/ui/impl/material/icon'
 import Hook from '../../../util/hook.cjs'
+import {lazy} from '../../../client/components/Async'
+
+// own chunk: only loaded when the tab is opened in the editor
+const CmsSeoPanel = lazy(() => import(/* webpackChunkName: "cmsseopanel" */ './CmsSeoPanel'), {asyncKey: 'CmsSeoPanel'})
 
 // Keys that may be changed through a lunuc_component message.
 const PATCHABLE_KEYS = ['script', 'serverScript', 'style', 'dataResolver']
@@ -32,7 +36,8 @@ const TABS = [
     {name: 'console', label: () => 'Console'},
     {name: 'scope', label: () => 'Scope'},
     {name: 'serverConsole', label: () => 'Server Console', 'capa':CAPABILITY_RUN_COMMAND},
-    {name: 'aiAssistent', label: () => _t('CodeEditor.aiAssistent'), icon:'autoAwesome'}
+    {name: 'aiAssistent', label: () => _t('CodeEditor.aiAssistent'), icon:'autoAwesome'},
+    {name: 'seo', label: () => _t('CmsPageTools.seoGeo')}
 ]
 
 const MIN_BOX_HEIGHT = 50
@@ -446,6 +451,11 @@ export default function CmsPageTools(props) {
             'Server console'
         )}
         {renderIframeTab('aiAssistent', aiAssistenUrl, _t('CodeEditor.aiAssistent'))}
+
+        {tab === 'seo' &&
+            <StyledInfoBox height={boxHeight} style={EXTENSION_TAB_STYLE}>
+                <CmsSeoPanel slug={props.data?.slug}/>
+            </StyledInfoBox>}
 
         {extensionTab &&
             <StyledInfoBox height={boxHeight} style={EXTENSION_TAB_STYLE}>
