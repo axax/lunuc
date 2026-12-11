@@ -22,7 +22,7 @@ import Util from '../../../api/util/index.mjs'
 import Cache from '../../../util/cache.mjs'
 import {CAPABILITY_MANAGE_OTHER_USERS} from '../../../util/capabilities.mjs'
 import {createMatchForCurrentUser, userCanUpdateDoc, userCanCreate, filterReadableIds} from '../../../api/util/dbquery.mjs'
-import {CAPABILITY_CMS_PAGE_FILES, CAPABILITY_MANAGE_CMS_TEMPLATE} from '../constants/index.mjs'
+import {CAPABILITY_CMS_PAGE_FILES, CAPABILITY_MANAGE_CMS_SERVER_CODE} from '../constants/index.mjs'
 import {getCmsPageCacheClearKeys} from './cmsPage.mjs'
 import {toPlainJson, fromPlainJson, stableJson} from '../../../api/util/plainJson.mjs'
 import {buildAiGuideFiles} from './cmsPageAiGuide.mjs'
@@ -45,8 +45,8 @@ import {
 
 const KNOWN_FILES = [CMS_PAGE_META_FILE, CMS_PAGE_ATTRIBUTES_FILE, ...CMS_PAGE_CODE_FILES.map(f => f.file)]
 const CODE_FIELDS = CMS_PAGE_CODE_FILES.map(f => f.field)
-// fields that run on the server: only imported for users with manage_cms_template (same as the
-// "page development" tab in the editor). For other users they are left as they are in the db.
+// fields that run on the server: only imported for users with manage_cms_server_code (administrator,
+// developer - not editor). For other users they are left as they are in the db.
 const SERVER_CODE_FIELDS = ['serverScript', 'dataResolver']
 // never written by an import
 const NOT_IMPORTED_FIELDS = [...CMS_PAGE_INFO_FIELDS, ...CMS_PAGE_RUNTIME_FIELDS]
@@ -217,7 +217,7 @@ export const readCmsPagesZip = (buffer) =>
 export const importCmsPages = async ({db, context, pages, _version, createMissing = true, dryRun = false, baseline = null, force = false}) => {
     const collectionName = await resolveCollectionName(db, context, _version)
     const result = {created: 0, updated: 0, unchanged: 0, skipped: 0, conflicts: 0, slugs: [], errors: []}
-    const canImportServerCode = await Util.userHasCapability(db, context, CAPABILITY_MANAGE_CMS_TEMPLATE)
+    const canImportServerCode = await Util.userHasCapability(db, context, CAPABILITY_MANAGE_CMS_SERVER_CODE)
 
     // one query for all pages instead of one per page
     const existingBySlug = {}
@@ -264,7 +264,7 @@ export const importCmsPages = async ({db, context, pages, _version, createMissin
                     return differs
                 })
                 if (ignored.length) {
-                    result.errors.push(`${slug}: ${ignored.join(', ')} not imported (needs capability ${CAPABILITY_MANAGE_CMS_TEMPLATE})`)
+                    result.errors.push(`${slug}: ${ignored.join(', ')} not imported (needs capability ${CAPABILITY_MANAGE_CMS_SERVER_CODE})`)
                 }
             }
 

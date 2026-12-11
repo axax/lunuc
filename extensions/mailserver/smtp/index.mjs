@@ -403,6 +403,7 @@ const startListening = async (db, context) => {
                                     references: data.references,
                                     plainText: data.text,
                                     date: data.date,
+                                    rawMime: raw.subarray(0, 300000).toString('latin1'),
                                     recipients: [data.to, data.cc].flatMap(x => x?.value || []).map(v => v.address),
                                     // authenticated sends to a local recipient come back via direct transport from this server
                                     ownServer: isOwnServerConnection(session)

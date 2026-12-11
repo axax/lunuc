@@ -53,6 +53,7 @@ import {translateText} from '../../../client/util/translate.mjs'
 import {
     CAPABILITY_MANAGE_CMS_CONTENT,
     CAPABILITY_MANAGE_CMS_TEMPLATE,
+    CAPABILITY_MANAGE_CMS_SERVER_CODE,
     CAPABILITY_CMS_PAGE_FILES,
     CAPABILITY_VIEW_CMS_EDITOR
 } from '../constants/index.mjs'
@@ -79,6 +80,7 @@ import {pageAppKey} from '../util/pageApp.mjs'
 import InstallDesktopIcon from '@mui/icons-material/InstallDesktop'
 import CmsTranslationsDialog from '../components/CmsTranslationsDialog'
 import CmsStructureTree from '../components/CmsStructureTree'
+import CmsDevPanel from '../components/CmsDevPanel'
 import styled from '@emotion/styled'
 import PrettyErrorMessage from '../components/PrettyErrorMessage'
 import {setKeyValue} from '../../../client/util/keyvalue'
@@ -425,6 +427,7 @@ class CmsViewEditorContainer extends React.Component {
             window.addEventListener('beforeunload', this._handleSaveEvent)
             window.addEventListener('blur', this._handleSaveEvent)
             window.addEventListener('keydown', this.handleEditorKeyDown)
+            window.addEventListener('keydown', this.handleDevKeyDown, true)
             if (!this.isLocal) {
                 // changes saved outside of the page (GenericDataContent) can be undone with the page history
                 this._offExternalHistory = onExternalHistory(this.pushExternalHistoryEntry)
@@ -461,6 +464,7 @@ class CmsViewEditorContainer extends React.Component {
             window.removeEventListener('beforeunload', this._handleSaveEvent)
             window.removeEventListener('blur', this._handleSaveEvent)
             window.removeEventListener('keydown', this.handleEditorKeyDown)
+            window.removeEventListener('keydown', this.handleDevKeyDown, true)
             this._handleSaveEvent = null
         }
         if (this._handlePageHide) {
@@ -494,6 +498,46 @@ class CmsViewEditorContainer extends React.Component {
         document.removeEventListener('focusin', this.reportActivity)
         document.removeEventListener('focusout', this.reportActivity)
         this.saveCmsPage()
+    }
+
+    /**
+     * Shortcuts of the development tab (capture phase, before the code editor sees them):
+     * Alt+1…9 opens the n-th file, Ctrl/Cmd+Shift+F the search in all files, Esc (outside of a field) ends the wide mode
+     */
+    handleDevKeyDown = (e) => {
+        const {EditorOptions} = this.state
+        if (!EditorOptions || !Util.hasCapability(this.props.user, CAPABILITY_MANAGE_CMS_TEMPLATE)) {
+            return
+        }
+        const devTab = EditorOptions.bottomNavigation === 2
+        if ((e.metaKey || e.ctrlKey) && !e.altKey && e.shiftKey && e.key && e.key.toLowerCase() === 'f') {
+            e.preventDefault()
+            e.stopPropagation()
+            if (!devTab) {
+                this.handleSettingChange('bottomNavigation', false, 2)
+            }
+            if (!EditorOptions.drawerOpen) {
+                this.drawerOpenClose(true)
+            }
+            this.openDevQuickOpen()
+            return
+        }
+        if (!devTab || !EditorOptions.drawerOpen) {
+            return
+        }
+        if (e.altKey && !e.metaKey && !e.ctrlKey && /^Digit[1-9]$/.test(e.code || '')) {
+            const keys = this.getDevFileKeys(), key = keys[parseInt(e.code.substring(5)) - 1]
+            if (key) {
+                e.preventDefault()
+                e.stopPropagation()
+                this.selectDevFile(key)
+            }
+            return
+        }
+        if (e.key === 'Escape' && EditorOptions.devWide && !this.state.devQuickOpen &&
+            !isEditableTarget(e.target) && !document.querySelector('.MuiDialog-root')) {
+            this.toggleDevWide()
+        }
     }
 
     /**
@@ -1121,6 +1165,7 @@ class CmsViewEditorContainer extends React.Component {
             props._parentInlineEditor !== this.props._parentInlineEditor ||
             state.template !== this.state.template ||
             state.showPageSettings !== this.state.showPageSettings ||
+            state.devQuickOpen !== this.state.devQuickOpen ||
             state.script !== this.state.script ||
             state.dataResolver !== this.state.dataResolver ||
             state.style !== this.state.style ||
@@ -1203,7 +1248,9 @@ class CmsViewEditorContainer extends React.Component {
 
         const canViewCmsEditor = Util.hasCapability(props.user, CAPABILITY_VIEW_CMS_EDITOR),
             canMangeCmsContent = Util.hasCapability(props.user, CAPABILITY_MANAGE_CMS_CONTENT),
-            canMangeCmsTemplate = Util.hasCapability(props.user, CAPABILITY_MANAGE_CMS_TEMPLATE)
+            canMangeCmsTemplate = Util.hasCapability(props.user, CAPABILITY_MANAGE_CMS_TEMPLATE),
+            // serverScript / dataResolver (checked on the server as well, see util/serverCodeAccess.mjs)
+            canManageCmsServerCode = Util.hasCapability(props.user, CAPABILITY_MANAGE_CMS_SERVER_CODE)
 
 
         const inner = [
@@ -1222,7 +1269,7 @@ class CmsViewEditorContainer extends React.Component {
                               }}
                               {...props} />,
             EditorOptions.devTools && <CmsPageTools
-                style={{left:EditorOptions.drawerOpen?EditorOptions.drawerWidth:0}}
+                style={{left:EditorOptions.drawerOpen?this.getDrawerWidth():0}}
                 boxHeight={EditorOptions.devToolsBoxHeight}
                 tab={EditorOptions.devToolsTab}
                 editorOptions={EditorOptions}
@@ -1409,142 +1456,16 @@ class CmsViewEditorContainer extends React.Component {
                                       onEditJson={canMangeCmsTemplate ? this.handleStructureEditJson : null}
                                       template={template} onTemplateChange={this.handleInlineTemplateChange}/>
                 </StyledBox>}
-                {EditorOptions.bottomNavigation===2 && canMangeCmsTemplate && <StyledBox data-layout-expandable="true">
-                    <Expandable title="Data resolver"
-                                icon="storage" className="accordion-flat"
-                                id="dataResolverExpandable"
-                                disableGutters
-                                onChange={this.handleSettingChange.bind(this, 'dataResolverExpanded', false)}
-                                expanded={this.isSectionExpanded('dataResolverExpanded')}>
-                        <DataResolverEditor onScroll={this.handleSettingChange.bind(this, 'dataResolverScroll', true)}
-                                            scrollPosition={EditorPageOptions.dataResolverScroll}
-                            /*height={EditorPageOptions.dataResolverHeight}*/
-                                            identifier={`dataResolver${cmsPage._id}-${this.state.dataResolverChangeCount}`}
-                                            onCleanUpTranslations={this.handleCleanUpTranslations.bind(this)}
-                                            onFullSize={this.fullSizeMode.bind(this,'dataResolver')}
-                                            onChange={(str, reload)=>{
-                                                this.handleDataResolverChange(str,false,!reload)
-                                            }}>{dataResolver}</DataResolverEditor>
-                    </Expandable>
-                    <Expandable title="Server Script"
-                                icon="code" className="accordion-flat"
-                                disableGutters
-                                id="serverScriptExpandable"
-                                onChange={this.handleSettingChange.bind(this, 'serverScriptExpanded', false)}
-                                expanded={this.isSectionExpanded('serverScriptExpanded')}>
-                        <ScriptEditor
-                            key={'script' + slug}
-                            identifier={`serverScript-${cmsPage._id}-${this.state.serverScriptChangeCount}`}
-                            onScroll={this.handleSettingChange.bind(this, 'serverScriptScroll', true)}
-                            scrollPosition={EditorPageOptions.serverScriptScroll}
-                            onFullSize={this.fullSizeMode.bind(this,'serverScript')}
-                            onChange={this.setCmsPageValue.bind(this, {key:'serverScript', timeoutSetState: 0, timeoutUpdate: 5000})}>{serverScript}</ScriptEditor>
-                    </Expandable>
-
-                    <Expandable title="Template"
-                                icon="html" className="accordion-flat"
-                                disableGutters
-                                id="templateExpandable"
-                                onChange={this.handleSettingChange.bind(this, 'templateExpanded', false)}
-                                expanded={this.isSectionExpanded('templateExpanded')}>
-                        <TemplateEditor
-                            onScroll={this.handleSettingChange.bind(this, 'templateScroll', true)}
-                            scrollPosition={EditorPageOptions.templateScroll}
-                            tab={EditorPageOptions.templateTab}
-                            identifier={`template-${cmsPage._id}-${this.state.templateChangeCount}`}
-                            controlled="whenBlurred"
-                            onTabChange={(tab) => {
-                                this.saveCmsPage()
-                                this.handleSettingChange('templateTab', true, tab)
-                            }}
-                            onFullSize={this.fullSizeMode.bind(this,'template')}
-                            onChange={(str)=>{
-                                this.handleTemplateChange(str,false,false,true)
-                            }}>{template}</TemplateEditor>
-                    </Expandable>
-
-                    <Expandable title="Script"
-                                icon="js" className="accordion-flat"
-                                disableGutters
-                                id="scriptExpandable"
-                                onChange={this.handleSettingChange.bind(this, 'scriptExpanded', false)}
-                                expanded={this.isSectionExpanded('scriptExpanded')}>
-                        <ScriptEditor
-                            identifier={`script-${cmsPage._id}-${this.state.scriptChangeCount}`}
-                            onScroll={this.handleSettingChange.bind(this, 'scriptScroll', true)}
-                            fileIndex={EditorPageOptions.scriptFileIndex}
-                            onFileChange={this.handleSettingChange.bind(this, 'scriptFileIndex', true)}
-                            scrollPosition={EditorPageOptions.scriptScroll}
-                            onFullSize={this.fullSizeMode.bind(this,'script')}
-                            onChange={this.setCmsPageValue.bind(this, {key:'script', timeoutSetState: 500, timeoutUpdate: 5000})}>{script}</ScriptEditor>
-
-
-                    </Expandable>
-
-                    <Expandable title="Style"
-                                icon="css" className="accordion-flat"
-                                disableGutters
-                                id="styleExpandable"
-                                onChange={this.handleSettingChange.bind(this, 'styleExpanded', false)}
-                                expanded={this.isSectionExpanded('styleExpanded')}>
-                        <CodeEditor showFab
-                                    lineNumbers
-                                    fileSplit
-                                    identifier={`style-${slug}-${this.state.styleChangeCount}`}
-                                    fileIndex={EditorPageOptions.styleFileIndex}
-                                    onFileChange={this.handleSettingChange.bind(this, 'styleFileIndex', true)}
-                                    type="css"
-                                    actions={[
-                                        {
-                                            divider:true,
-                                            icon: 'assignment',
-                                            name: 'From template',
-                                            items:[
-                                                {
-                                                    name: 'Layout style',
-                                                    onClick: ()=>{
-                                                        this.setCmsPageValue({key:'style', timeoutSetState: 0, timeoutUpdate: 0, setStateCallback:()=>{
-                                                                this.setState({styleChangeCount:this.state.styleChangeCount+1})}},DEFAULT_STYLE)
-                                                    }
-                                                }
-                                            ]
-                                        }
-                                    ]}
-                                    onScroll={this.handleSettingChange.bind(this, 'styleScroll', true)}
-                                    scrollPosition={EditorPageOptions.styleScroll}
-                                    onFullSize={this.fullSizeMode.bind(this,'style')}
-                                    onChange={this.setCmsPageValue.bind(this, {key:'style', timeoutSetState: 1000, timeoutUpdate: 5000})}>{style}</CodeEditor>
-
-                        <SimpleSwitch
-                            label="Unique Style"
-                            checked={!!this.state.uniqueStyle}
-                            onChange={this.handleFlagChange.bind(this, 'uniqueStyle')}
-                        />
-                    </Expandable>
-                    <Expandable title={_t('CmsViewEditorContainer.staticAssets')}
-                                disableGutters
-                                icon="link" className="accordion-flat"
-                                onChange={this.handleSettingChange.bind(this, 'resourceExpanded', false)}
-                                expanded={this.isSectionExpanded('resourceExpanded')}>
-                        <ResourceEditor resources={resources}
-                                        onChange={this.setCmsPageValue.bind(this, {key:'resources', timeoutSetState: 0, timeoutUpdate: 50})}></ResourceEditor>
-                    </Expandable>
-
-                    <Expandable title="Manual Page"
-                                icon="support" className="accordion-flat"
-                                disableGutters
-                                onChange={this.handleSettingChange.bind(this, 'manualExpanded', false)}
-                                expanded={this.isSectionExpanded('manualExpanded')}>
-                        <CodeEditor showFab
-                                    lineNumbers
-                                    identifier={`manual-${slug}-${this.getManualType(cmsPage._id, manual)}`}
-                                    type={this.getManualType(cmsPage._id, manual)}
-                                    onScroll={this.handleSettingChange.bind(this, 'manualScroll', true)}
-                                    scrollPosition={EditorPageOptions.manualScroll}
-                                    onChange={this.setCmsPageValue.bind(this, {key:'manual', timeoutSetState: 500, timeoutUpdate: 5000})}>{manual}</CodeEditor>
-                    </Expandable>
-
-                </StyledBox>}
+                {EditorOptions.bottomNavigation===2 && canMangeCmsTemplate &&
+                    <CmsDevPanel files={this.getDevFiles({canManageCmsServerCode, slug, cmsPage, EditorPageOptions,
+                        dataResolver, serverScript, template, script, style, resources, manual})}
+                                 activeFile={EditorOptions.devFile}
+                                 onSelect={this.selectDevFile}
+                                 wide={!!EditorOptions.devWide}
+                                 onToggleWide={this.toggleDevWide}
+                                 quickOpen={!!this.state.devQuickOpen}
+                                 onQuickOpen={this.openDevQuickOpen}
+                                 onQuickOpenClose={this.closeDevQuickOpen}/>}
 
                 {canMangeCmsContent && <Box sx={{width: '100%'}}>
                     <Paper elevation={3}>
@@ -1869,7 +1790,7 @@ class CmsViewEditorContainer extends React.Component {
                 <DrawerLayout sidebar={!loadingState && sidebar}
                               open={EditorOptions.drawerOpen}
                               fixedLayout={EditorOptions.fixedLayout}
-                              drawerWidth={EditorOptions.drawerWidth}
+                              drawerWidth={this.getDrawerWidth()}
                               onDrawerOpenClose={this.drawerOpenClose}
                               onDrawerWidthChange={this.drawerWidthChange}
                               contentStyle={{marginBottom: EditorOptions.devTools ? (EditorOptions.devToolsTab ? (this.state.liveDevToolsBoxHeight || 0)+40 : 40): 0}}
@@ -2705,8 +2626,171 @@ class CmsViewEditorContainer extends React.Component {
         this.handleTemplateChange(json, instantSave, false, !editorFocused)
     }
 
+    /*
+     * Files of the development tab (CmsDevPanel), named like the files in dbscripts/cmspages/<slug>/.
+     * The ids (`<key>Expandable`) are still used by fullSizeMode and handleInlineTemplateChange.
+     */
+    getDevFiles({canManageCmsServerCode, slug, cmsPage, EditorPageOptions,
+                    dataResolver, serverScript, template, script, style, resources, manual}) {
+        const files = []
+        if (canManageCmsServerCode) {
+            files.push({
+                key: 'dataResolver', id: 'dataResolverExpandable', label: 'dataResolver.json', title: 'Data resolver', icon: 'storage',
+                getText: () => this.state.dataResolver,
+                render: () => <DataResolverEditor onScroll={this.handleSettingChange.bind(this, 'dataResolverScroll', true)}
+                                                  scrollPosition={EditorPageOptions.dataResolverScroll}
+                                                  identifier={`dataResolver${cmsPage._id}-${this.state.dataResolverChangeCount}`}
+                                                  onCleanUpTranslations={this.handleCleanUpTranslations.bind(this)}
+                                                  onFullSize={this.fullSizeMode.bind(this, 'dataResolver')}
+                                                  onChange={(str, reload) => {
+                                                      this.handleDataResolverChange(str, false, !reload)
+                                                  }}>{dataResolver}</DataResolverEditor>
+            }, {
+                key: 'serverScript', id: 'serverScriptExpandable', label: 'serverScript.js', title: 'Server Script', icon: 'code',
+                splits: true, getText: () => this.state.serverScript,
+                render: () => <ScriptEditor
+                    key={'script' + slug}
+                    identifier={`serverScript-${cmsPage._id}-${this.state.serverScriptChangeCount}`}
+                    onScroll={this.handleSettingChange.bind(this, 'serverScriptScroll', true)}
+                    scrollPosition={EditorPageOptions.serverScriptScroll}
+                    onFullSize={this.fullSizeMode.bind(this, 'serverScript')}
+                    onChange={this.setCmsPageValue.bind(this, {key: 'serverScript', timeoutSetState: 0, timeoutUpdate: 5000})}>{serverScript}</ScriptEditor>
+            })
+        }
+        files.push({
+            key: 'template', id: 'templateExpandable', label: 'template.json', title: 'Template', icon: 'html',
+            getText: () => this.state.template,
+            render: () => <TemplateEditor
+                onScroll={this.handleSettingChange.bind(this, 'templateScroll', true)}
+                scrollPosition={EditorPageOptions.templateScroll}
+                tab={EditorPageOptions.templateTab}
+                identifier={`template-${cmsPage._id}-${this.state.templateChangeCount}`}
+                controlled="whenBlurred"
+                onTabChange={(tab) => {
+                    this.saveCmsPage()
+                    this.handleSettingChange('templateTab', true, tab)
+                }}
+                onFullSize={this.fullSizeMode.bind(this, 'template')}
+                onChange={(str) => {
+                    this.handleTemplateChange(str, false, false, true)
+                }}>{template}</TemplateEditor>
+        }, {
+            key: 'script', id: 'scriptExpandable', label: 'script.js', title: 'Script', icon: 'js',
+            splits: true, getText: () => this.state.script,
+            render: () => <ScriptEditor
+                identifier={`script-${cmsPage._id}-${this.state.scriptChangeCount}`}
+                onScroll={this.handleSettingChange.bind(this, 'scriptScroll', true)}
+                fileIndex={EditorPageOptions.scriptFileIndex}
+                onFileChange={this.handleSettingChange.bind(this, 'scriptFileIndex', true)}
+                scrollPosition={EditorPageOptions.scriptScroll}
+                onFullSize={this.fullSizeMode.bind(this, 'script')}
+                onChange={this.setCmsPageValue.bind(this, {key: 'script', timeoutSetState: 500, timeoutUpdate: 5000})}>{script}</ScriptEditor>
+        }, {
+            key: 'style', id: 'styleExpandable', label: 'style.css', title: 'Style', icon: 'css',
+            splits: true, getText: () => this.state.style,
+            render: () => <>
+                <CodeEditor showFab
+                            lineNumbers
+                            fileSplit
+                            identifier={`style-${slug}-${this.state.styleChangeCount}`}
+                            fileIndex={EditorPageOptions.styleFileIndex}
+                            onFileChange={this.handleSettingChange.bind(this, 'styleFileIndex', true)}
+                            type="css"
+                            actions={[
+                                {
+                                    divider: true,
+                                    icon: 'assignment',
+                                    name: 'From template',
+                                    items: [
+                                        {
+                                            name: 'Layout style',
+                                            onClick: () => {
+                                                this.setCmsPageValue({
+                                                    key: 'style', timeoutSetState: 0, timeoutUpdate: 0, setStateCallback: () => {
+                                                        this.setState({styleChangeCount: this.state.styleChangeCount + 1})
+                                                    }
+                                                }, DEFAULT_STYLE)
+                                            }
+                                        }
+                                    ]
+                                }
+                            ]}
+                            onScroll={this.handleSettingChange.bind(this, 'styleScroll', true)}
+                            scrollPosition={EditorPageOptions.styleScroll}
+                            onFullSize={this.fullSizeMode.bind(this, 'style')}
+                            onChange={this.setCmsPageValue.bind(this, {key: 'style', timeoutSetState: 1000, timeoutUpdate: 5000})}>{style}</CodeEditor>
+                <div style={{padding: '0 12px'}}>
+                    <SimpleSwitch
+                        label="Unique Style"
+                        checked={!!this.state.uniqueStyle}
+                        onChange={this.handleFlagChange.bind(this, 'uniqueStyle')}
+                    />
+                </div>
+            </>
+        }, {
+            key: 'resources', id: 'resourcesExpandable', label: 'resources.json', title: _t('CmsViewEditorContainer.staticAssets'), icon: 'link',
+            getText: () => this.state.resources,
+            render: () => <div style={{padding: '12px'}}>
+                <ResourceEditor resources={resources}
+                                onChange={this.setCmsPageValue.bind(this, {key: 'resources', timeoutSetState: 0, timeoutUpdate: 50})}/>
+            </div>
+        }, {
+            key: 'manual', id: 'manualExpandable', label: 'manual.md', title: 'Manual Page', icon: 'support',
+            getText: () => this.state.manual,
+            render: () => <CodeEditor showFab
+                                      lineNumbers
+                                      identifier={`manual-${slug}-${this.getManualType(cmsPage._id, manual)}`}
+                                      type={this.getManualType(cmsPage._id, manual)}
+                                      onScroll={this.handleSettingChange.bind(this, 'manualScroll', true)}
+                                      scrollPosition={EditorPageOptions.manualScroll}
+                                      onChange={this.setCmsPageValue.bind(this, {key: 'manual', timeoutSetState: 500, timeoutUpdate: 5000})}>{manual}</CodeEditor>
+        })
+        return files
+    }
+
+    // same order as getDevFiles (Alt+1…9)
+    getDevFileKeys() {
+        const keys = ['template', 'script', 'style', 'resources', 'manual']
+        if (Util.hasCapability(this.props.user, CAPABILITY_MANAGE_CMS_SERVER_CODE)) {
+            keys.unshift('dataResolver', 'serverScript')
+        }
+        return keys
+    }
+
+    selectDevFile = (key) => {
+        this.handleSettingChange('devFile', false, key)
+    }
+
+    toggleDevWide = () => {
+        this.handleSettingChange('devWide', false, !this.state.EditorOptions.devWide)
+    }
+
+    openDevQuickOpen = () => {
+        this.setState({devQuickOpen: true})
+    }
+
+    closeDevQuickOpen = () => {
+        this.setState({devQuickOpen: false})
+    }
+
+    // the development tab in the wide mode has its own sidebar width (default: half of the window)
+    isDevWide() {
+        const {EditorOptions} = this.state
+        return !!(EditorOptions && EditorOptions.bottomNavigation === 2 && EditorOptions.devWide &&
+            Util.hasCapability(this.props.user, CAPABILITY_MANAGE_CMS_TEMPLATE))
+    }
+
+    getDrawerWidth() {
+        const {EditorOptions} = this.state
+        if (this.isDevWide()) {
+            const maxWidth = Math.max(300, window.innerWidth - 200)
+            return Math.min(maxWidth, EditorOptions.devDrawerWidth || Math.max(EditorOptions.drawerWidth || 0, Math.round(window.innerWidth / 2)))
+        }
+        return EditorOptions.drawerWidth
+    }
+
     drawerWidthChange = (newWidth) => {
-        this.handleSettingChange('drawerWidth', false, newWidth)
+        this.handleSettingChange(this.isDevWide() ? 'devDrawerWidth' : 'drawerWidth', false, newWidth)
     }
 
     drawerOpenClose = (open) => {

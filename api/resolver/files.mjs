@@ -46,6 +46,24 @@ const PROJECT_PATTERNS = [
 ].map(p => p && p.trim()).filter(p => p)
 const SPACES_CACHE_MS = 30000
 
+/*
+ * projects added in the admin (project switcher > "Add project"), stored as JSON array of absolute paths in the
+ * KeyValueGlobal FILE_PROJECTS_KEY. Loaded in checkFileAccess, changed only by fileProjectAdd / fileProjectRemove.
+ */
+const FILE_PROJECTS_KEY = 'FileProjects'
+let storedProjects = null
+const loadStoredProjects = async (db) => {
+    if (storedProjects === null) {
+        const value = await Util.getKeyValueGlobal(db, null, FILE_PROJECTS_KEY, true)
+        storedProjects = Array.isArray(value) ? value.filter(p => typeof p === 'string' && path.isAbsolute(p)) : []
+    }
+}
+const saveStoredProjects = async (db, context, list) => {
+    await Util.setKeyValueGlobal(db, context, FILE_PROJECTS_KEY, JSON.stringify(list), {skipCheck: true})
+    storedProjects = list
+    spacesCache = {time: 0, spaces: null, promise: null}
+}
+
 const isInside = (root, target) => target === root || target.startsWith(root + path.sep)
 
 const exists = (p) => fs.access(p).then(() => true, () => false)
@@ -68,7 +86,13 @@ const readProjectSpaces = async () => {
             roots.push(path.resolve(expandHome(pattern)))
         }
     }
-    return [...new Set(roots)].map(root => ({value: root, name: path.basename(root), root, project: true}))
+    const configured = new Set(roots)
+    ;(storedProjects || []).forEach(r => roots.push(r))
+    return [...new Set(roots)].map(root => ({
+        value: root, name: path.basename(root), root, project: true,
+        // only projects added in the admin can be removed there again
+        removable: !configured.has(root) && (storedProjects || []).includes(root)
+    }))
 }
 
 // spaces that exist on this host (e.g. no systemd on macOS); git: the root is a git repository
@@ -439,6 +463,7 @@ const writeAtomic = async (abs, content, backup) => {
 // admins only; loads the spaces first, so resolvePath knows the project folders
 export const checkFileAccess = async (db, context) => {
     await Util.checkIfUserHasCapability(db, context, CAPABILITY_RUN_COMMAND)
+    await loadStoredProjects(db)
     await getSpaces()
 }
 
@@ -447,6 +472,31 @@ export const filesResolver = (db) => ({
         fileSpaces: async ({}, {context}) => {
             await checkFileAccess(db, context)
             return getSpaces()
+        },
+        // folder browser of the "Add project" dialog: sub folders of any directory of this host (admins only)
+        fileDirs: async ({path: dirPath}, {context}) => {
+            await checkFileAccess(db, context)
+            const home = process.env.HOME || path.parse(process.cwd()).root
+            let abs = path.resolve(expandHome((dirPath || '').trim() || (await exists(path.join(home, 'projects')) ? '~/projects' : '~')))
+            // a path to a file or a typo: the nearest existing folder
+            while (!(await fs.stat(abs).then(st => st.isDirectory(), () => false)) && abs !== path.dirname(abs)) {
+                abs = path.dirname(abs)
+            }
+            const dirents = await fs.readdir(abs, {withFileTypes: true}).catch(() => [])
+            const dirs = await Promise.all(dirents.filter(d => d.name[0] !== '.' && (d.isDirectory() || d.isSymbolicLink()))
+                .map(async d => {
+                    const full = path.join(abs, d.name)
+                    if (!await fs.stat(full).then(st => st.isDirectory(), () => false)) return null
+                    return {name: d.name, path: full, vcs: await detectVcs(full)}
+                }))
+            const parent = path.dirname(abs)
+            return {
+                path: abs,
+                parent: parent !== abs ? parent : null,
+                home,
+                vcs: await detectVcs(abs),
+                dirs: dirs.filter(d => d).sort((a, b) => collator.compare(a.name, b.name))
+            }
         },
         listFiles: async ({space, dir}, {context}) => {
             await checkFileAccess(db, context)
@@ -531,6 +581,30 @@ export const filesResolver = (db) => ({
         }
     },
     Mutation: {
+        // adds a folder to the project list (project switcher); returns the space value to switch to
+        fileProjectAdd: async ({path: dirPath}, {context}) => {
+            await checkFileAccess(db, context)
+            const root = path.resolve(expandHome((dirPath || '').trim()))
+            if (!path.isAbsolute(root) || !await fs.stat(root).then(st => st.isDirectory(), () => false)) {
+                throw new Error('NOT_A_DIRECTORY')
+            }
+            const spaces = await getSpaces()
+            if (!spaces.some(s => s.root === root)) {
+                await saveStoredProjects(db, context, [...(storedProjects || []), root])
+                await getSpaces()
+            }
+            return {status: 'ok', path: root}
+        },
+        fileProjectRemove: async ({path: dirPath}, {context}) => {
+            await checkFileAccess(db, context)
+            const root = path.resolve(dirPath || '')
+            if (!(storedProjects || []).includes(root)) {
+                throw new Error('Project was not added in the admin')
+            }
+            // only the entry of the list, the folder itself is never touched
+            await saveStoredProjects(db, context, storedProjects.filter(p => p !== root))
+            return {status: 'ok', path: root}
+        },
         writeFile: async ({space, path: rel, content, expectedMtime, backup, force}, {context}) => {
             await checkFileAccess(db, context)
             const {abs} = resolvePath(space, rel)

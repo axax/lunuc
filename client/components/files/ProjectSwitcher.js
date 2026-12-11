@@ -2,6 +2,9 @@ import React, {useState, useMemo, useRef, useEffect} from 'react'
 import Popover from '@mui/material/Popover'
 import ArrowDropDownIcon from '@mui/icons-material/ArrowDropDown'
 import SearchIcon from '@mui/icons-material/Search'
+import AddIcon from '@mui/icons-material/Add'
+import CloseIcon from '@mui/icons-material/Close'
+import AddProjectDialog from './AddProjectDialog'
 import styled from '@emotion/styled'
 import {tr} from './util'
 
@@ -56,6 +59,17 @@ const StyledPopover = styled('div')(({theme}) => ({
         display: 'block', fontSize: '0.75rem', color: theme.palette.text.secondary,
         overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'
     },
+    '& [data-item] [data-remove]': {
+        marginLeft: 'auto', display: 'none', border: 0, background: 'none', cursor: 'pointer', padding: '0.125rem',
+        borderRadius: '4px', color: theme.palette.text.secondary
+    },
+    '& [data-item]:hover [data-remove]': {display: 'inline-flex'},
+    '& [data-item] [data-remove]:hover': {background: theme.palette.action.hover, color: theme.palette.error.main},
+    '& [data-add]': {
+        display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.625rem 0.75rem', cursor: 'pointer',
+        fontSize: '0.875rem', color: theme.palette.primary.main, borderTop: `1px solid ${theme.palette.divider}`
+    },
+    '& [data-add]:hover': {background: theme.palette.action.hover},
     '& [data-empty]': {padding: '1rem', fontSize: '0.875rem', color: theme.palette.text.secondary, textAlign: 'center'},
     '& [data-project-icon]': {
         display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '6px', color: '#fff',
@@ -63,8 +77,9 @@ const StyledPopover = styled('div')(({theme}) => ({
     }
 }))
 
-const ProjectSwitcher = ({spaces, current, recentSpaces, onSelect}) => {
+const ProjectSwitcher = ({spaces, current, recentSpaces, onSelect, onAdd, onRemove}) => {
     const [anchor, setAnchor] = useState(null)
+    const [adding, setAdding] = useState(false)
     const [filter, setFilter] = useState('')
     const [active, setActive] = useState(0)
     const listRef = useRef(null)
@@ -136,7 +151,7 @@ const ProjectSwitcher = ({spaces, current, recentSpaces, onSelect}) => {
                            }}/>
                 </div>
                 <div data-list ref={listRef} role="listbox">
-                    {!flat.length && <div data-empty>{tr('noMatch')}</div>}
+                    {!flat.length && <div data-empty>{tr('projects.noMatch')}</div>}
                     {sections.map(section => <React.Fragment key={section.key}>
                         <div data-section>{section.label}</div>
                         {section.items.map(space => {
@@ -150,12 +165,26 @@ const ProjectSwitcher = ({spaces, current, recentSpaces, onSelect}) => {
                                     <div data-name>{space.name}{space.value === current ? ' ✓' : ''}</div>
                                     <small>{shortPath(space.root)}</small>
                                 </div>
+                                {space.removable && onRemove && <button type="button" data-remove title={tr('projects.remove')}
+                                                                        onClick={(e) => {
+                                                                            e.stopPropagation()
+                                                                            onRemove(space)
+                                                                        }}><CloseIcon fontSize="small"/></button>}
                             </div>
                         })}
                     </React.Fragment>)}
                 </div>
+                {onAdd && <div data-add role="button" onClick={() => {
+                    close()
+                    setAdding(true)
+                }}><AddIcon fontSize="small"/>{tr('projects.add')}</div>}
             </StyledPopover>
         </Popover>
+        {onAdd && <AddProjectDialog open={adding} onClose={() => setAdding(false)}
+                                    onAdded={(root) => {
+                                        setAdding(false)
+                                        onAdd(root)
+                                    }}/>}
     </>
 }
 

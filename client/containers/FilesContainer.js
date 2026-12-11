@@ -28,7 +28,7 @@ import {client} from '../middleware/graphql'
 import FileDrop from '../components/FileDrop'
 import {_t} from 'util/i18n.mjs'
 import {
-    SPACES_QUERY, LIST_QUERY, SEARCH_QUERY, OPERATION_MUTATION, DELETE_MUTATION, GIT_STATUS_QUERY, MAX_DELETE_NAMES,
+    SPACES_QUERY, PROJECT_REMOVE_MUTATION, LIST_QUERY, SEARCH_QUERY, OPERATION_MUTATION, DELETE_MUTATION, GIT_STATUS_QUERY, MAX_DELETE_NAMES,
     tr, notify, showError, errorMessage, joinPath, splitPath, isValidName, isDir, readRecent, addRecent, updateUrl, download, gitCode,
     MAX_TABS, tabKey, readTabs, storeTabs, readExpanded, storeExpanded, readEdited, addEdited, createStatusStore,
     readListWidth, storeListWidth, DEFAULT_LIST_WIDTH, MIN_LIST_WIDTH, isMod, shortcut,
@@ -161,6 +161,19 @@ const FilesContainer = (props) => {
         return () => window.removeEventListener('keydown', listener, true)
     }, [editOnly])
     const gitRequestRef = useRef({id: 0, running: false, again: false, space: null})
+
+    const loadSpaces = () => client.query({query: SPACES_QUERY, fetchPolicy: 'network-only'}).then(response => {
+        const list = response.data.fileSpaces || []
+        setSpaces(list)
+        return list
+    })
+    // project switcher: "Add project" -> reload the list and open the new project
+    const addProject = (root) => loadSpaces().then(() => navigate(root, '', null)).catch(e => showError(errorMessage(e)))
+    const removeProject = (s) => client.mutate({mutation: PROJECT_REMOVE_MUTATION, variables: {path: s.root}}).then(() => {
+        notify(tr('projects.removed', {name: s.name}))
+        if (s.value === space) navigate('.', '', null)
+        return loadSpaces()
+    }).catch(e => showError(errorMessage(e)))
 
     useEffect(() => {
         client.query({query: SPACES_QUERY}).then(response => {
@@ -1006,6 +1019,7 @@ const FilesContainer = (props) => {
     const content = <>
         <StyledSpaces>
             <ProjectSwitcher spaces={spaces} current={space} onSelect={(value) => navigate(value, '', null)}
+                             onAdd={addProject} onRemove={removeProject}
                              recentSpaces={[...new Set([...edited, ...recent].map(r => r.space))]}/>
             {isGit && gitStatus && <BranchSwitcher space={space} status={gitStatus} icon={<CallSplitIcon/>}
                                                    onSwitched={() => {

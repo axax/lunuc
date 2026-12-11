@@ -44,7 +44,7 @@ Hook.on('schema', ({schemas}) => {
 // Hook to add or modify user roles
 Hook.on('createUserRoles', ({userRoles}) => {
     userRoles.forEach(userRole => {
-        if (['administrator', 'editor', 'author'].indexOf(userRole.name) >= 0) {
+        if (['administrator', 'editor', 'developer', 'author'].indexOf(userRole.name) >= 0) {
             console.log(`Add capabilities "${CAPABILITY_MEDIA_REFERENCES}" for user role "${userRole.name}"`)
             userRole.capabilities.push(CAPABILITY_MEDIA_REFERENCES)
         }

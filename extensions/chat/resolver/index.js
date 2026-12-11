@@ -20,7 +20,7 @@ const MAX_MESSAGE_LENGTH = 10000
 const MAX_MEDIA = 10
 const MAX_USERS = 500
 // roles a user with manage_other_users can always chat with (as before)
-const STAFF_ROLES = ['administrator', 'editor', 'author']
+const STAFF_ROLES = ['administrator', 'editor', 'developer', 'author']
 
 const oid = (id, name = 'id') => {
     if (!id || !ObjectId.isValid(String(id))) {

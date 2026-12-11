@@ -52,9 +52,25 @@ export const filesSchemaRaw = `
         root: String!
         system: Boolean
         project: Boolean
+        # project added in the admin (can be removed from the list again)
+        removable: Boolean
         # repository: git: true, vcs: 'git' or 'hg'
         git: Boolean
         vcs: String
+    }
+
+    type FileDir {
+        name: String!
+        path: String!
+        vcs: String
+    }
+
+    type FileDirList {
+        path: String!
+        parent: String
+        home: String
+        vcs: String
+        dirs: [FileDir]
     }
 
     type FileEntry {
@@ -250,6 +266,7 @@ export const filesSchemaRaw = `
         fileInfo(space: String!, path: String!, dirSize: Boolean): FileInfo
         fileTokenLink(space: String!, path: String!): FileTokenLink
         fileSpaces: [FileSpace]
+        fileDirs(path: String): FileDirList
         listFiles(space: String!, dir: String): FileList
         readFile(space: String!, path: String!, backup: Boolean): FileContent
         searchFiles(space: String!, dir: String, text: String!): FileSearchResult
@@ -264,6 +281,8 @@ export const filesSchemaRaw = `
         gitPush(space: String!): GitResult
         gitPull(space: String!): GitResult
         gitSetCredential(space: String!, username: String, token: String): GitCredential
+        fileProjectAdd(path: String!): FileOperationResult
+        fileProjectRemove(path: String!): FileOperationResult
         writeFile(space: String!, path: String!, content: String!, expectedMtime: Float, backup: Boolean, force: Boolean): FileWriteResult
         fileOperation(space: String!, path: String!, operation: String!, newName: String, target: String): FileOperationResult
         deleteFiles(space: String!, paths: [String]!): FileOperationResult

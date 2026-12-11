@@ -11,7 +11,10 @@ import {_t} from 'util/i18n.mjs'
  * and get a .bak on the first save; all other files are saved automatically.
  */
 
-export const SPACES_QUERY = 'query fileSpaces{fileSpaces{value name root system project git vcs}}'
+export const SPACES_QUERY = 'query fileSpaces{fileSpaces{value name root system project removable git vcs}}'
+export const DIRS_QUERY = 'query fileDirs($path:String){fileDirs(path:$path){path parent home vcs dirs{name path vcs}}}'
+export const PROJECT_ADD_MUTATION = 'mutation fileProjectAdd($path:String!){fileProjectAdd(path:$path){status path}}'
+export const PROJECT_REMOVE_MUTATION = 'mutation fileProjectRemove($path:String!){fileProjectRemove(path:$path){status path}}'
 export const GIT_STATUS_QUERY = 'query gitStatus($space:String!,$fetch:Boolean){gitStatus(space:$space,fetch:$fetch){vcs branch upstream ahead behind initial detached truncated fetchError files{path index worktree origPath}}}'
 export const GIT_BASE_QUERY = 'query gitFileBase($space:String!,$path:String!,$ref:String){gitFileBase(space:$space,path:$path,ref:$ref){path content exists binary tooLarge}}'
 export const GIT_LOG_QUERY = 'query gitLog($space:String!,$limit:Int,$skip:Int){gitLog(space:$space,limit:$limit,skip:$skip){headMessage commits{hash shortHash date author subject}}}'

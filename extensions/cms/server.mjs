@@ -8,7 +8,8 @@ import {
     CAPABILITY_VIEW_CMS_EDITOR,
     CAPABILITY_MANAGE_CMS_PAGES,
     CAPABILITY_MANAGE_CMS_CONTENT,
-    CAPABILITY_MANAGE_CMS_TEMPLATE, CAPABILITY_MANAGE_CMS_ELEMENTS, CAPABILITY_CMS_PAGE_FILES
+    CAPABILITY_MANAGE_CMS_TEMPLATE, CAPABILITY_MANAGE_CMS_ELEMENTS, CAPABILITY_CMS_PAGE_FILES,
+    CAPABILITY_MANAGE_CMS_SERVER_CODE
 } from './constants/index.mjs'
 import renderReact from './renderReact.mjs'
 import {getCmsPage} from './util/cmsPage.mjs'
@@ -104,9 +105,14 @@ Hook.on('schema', ({schemas}) => {
 // Hook to add or modify user roles
 Hook.on('createUserRoles', ({userRoles}) => {
     userRoles.forEach(userRole => {
-        if (['administrator', 'editor'].indexOf(userRole.name) >= 0) {
+        if (['administrator', 'editor', 'developer'].indexOf(userRole.name) >= 0) {
             console.log(`Add capabilities ${CAPABILITY_VIEW_CMS_EDITOR}, ${CAPABILITY_MANAGE_CMS_PAGES},${CAPABILITY_MANAGE_CMS_TEMPLATE} and ${CAPABILITY_MANAGE_CMS_CONTENT} for user role "${userRole.name}"`)
             userRole.capabilities.push(CAPABILITY_VIEW_CMS_EDITOR, CAPABILITY_MANAGE_CMS_PAGES, CAPABILITY_MANAGE_CMS_CONTENT, CAPABILITY_MANAGE_CMS_TEMPLATE, CAPABILITY_MANAGE_CMS_ELEMENTS, CAPABILITY_CMS_PAGE_FILES)
+            if (userRole.name !== 'editor') {
+                // serverScript / dataResolver: administrator and developer (only on the pages they may edit:
+                // without manage_other_users the developer only changes own pages and pages of his groups)
+                userRole.capabilities.push(CAPABILITY_MANAGE_CMS_SERVER_CODE)
+            }
         }else if( userRole.name === 'author'){
             console.log(`Add capability ${CAPABILITY_VIEW_CMS_EDITOR}, ${CAPABILITY_MANAGE_CMS_CONTENT} and ${CAPABILITY_MANAGE_CMS_PAGES} for user role "${userRole.name}"`)
             // export / import as files (ZIP), e.g. to edit pages with an AI assistant

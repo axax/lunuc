@@ -1,4 +1,4 @@
-import {CAPABILITY_MANAGE_CMS_TEMPLATE} from '../../constants/index.mjs'
+import {CAPABILITY_MANAGE_CMS_TEMPLATE, CAPABILITY_MANAGE_CMS_SERVER_CODE} from '../../constants/index.mjs'
 import {_t} from '../../../../util/i18n.mjs'
 import {
     DATA_TAB,
@@ -284,7 +284,7 @@ export const buildAdvancedElements = () => [
         },
         options: {
             $inlineEditor_dataResolver: {
-                role: CAPABILITY_MANAGE_CMS_TEMPLATE,
+                role: CAPABILITY_MANAGE_CMS_SERVER_CODE,
                 tab: DATA_TAB,
                 label: _t('elements.dataResolver'),
                 uitype: 'json',

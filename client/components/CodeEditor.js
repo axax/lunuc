@@ -7,7 +7,7 @@ import ResizableDivider from './ResizableDivider'
 import {applyPatch, PatchError, buildPatchFeedback} from '../../extensions/cms/util/patch-utils.mjs'
 import {generateContextMenu} from './codemirror6/contextMenu'
 import {replaceLineWithText, formatCode, applyUnifiedDiff, scrollToLine, runTransformScript} from './codemirror6/utils'
-import {StyledFile, seperateFiles, putFilesTogether, SPLIT_SIGN} from './codemirror6/fileSeperation'
+import {StyledFile, StyledFiles, seperateFiles, putFilesTogether, SPLIT_SIGN} from './codemirror6/fileSeperation'
 import styled from '@emotion/styled'
 import Util from '../util/index.mjs'
 import {_t} from '../../util/i18n.mjs'
@@ -515,7 +515,7 @@ function CodeEditor(props,ref){
     const comp = <StyledRoot error={hasError} inWindow={renderInWindow}
                              className={aiAssistentMounted ? undefined : className}
                              style={aiAssistentMounted ? undefined : style}>
-        {files && <div>{files.map((file, i) => {
+        {files && <StyledFiles>{files.map((file, i) => {
                 return (<StyledFile key={'file' + i}
                                 onClick={() => {
                                     // to keep value in state
@@ -542,7 +542,7 @@ function CodeEditor(props,ref){
                                             }
                                         ]})
                                 }}
-                                active={i === finalFileIndex}>{file.filename}</StyledFile>)})}</div>}
+                                active={i === finalFileIndex}>{file.filename}</StyledFile>)})}</StyledFiles>}
         <CodeMirrorWrapper mergeView={mergeView} mergeUnified={mergeUnified} mergeRevert={mergeRevert} mergeRevertLabel={mergeRevertLabel} lineWrapping={wrapLines} mergeValue={mergeValue} mergeLabels={mergeLabels} controlled={controlled}
             darkMode={darkMode}
             identifier={`${stateIdentifier}${showFileSplit?'-'+finalFileIndex:''}`}

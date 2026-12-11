@@ -33,7 +33,7 @@ Hook.on('userCapabilities', ({capabilities}) => {
 // same roles as the export / import of pages as files (cms extension)
 Hook.on('createUserRoles', ({userRoles}) => {
     userRoles.forEach(userRole => {
-        if (['administrator', 'editor', 'author'].indexOf(userRole.name) >= 0) {
+        if (['administrator', 'editor', 'developer', 'author'].indexOf(userRole.name) >= 0) {
             userRole.capabilities.push(CAPABILITY_ACCESS_TOKENS)
         }
     })

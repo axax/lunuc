@@ -1,22 +1,28 @@
 import styled from '@emotion/styled'
 
 export const SPLIT_SIGN = '//!#'
-export const StyledFile = styled('a')(({ active, theme }) => {
-    const dark = theme?.palette?.mode === 'dark'
-    const bg = dark ? theme.palette.background.paper : '#efefef',
-        bgActive = dark ? theme.palette.action.selected : '#aaa'
+// tabs of the file splits above the code editor: small and plain, the active one underlined
+export const StyledFiles = styled('div')(({theme}) => ({
+    display: 'flex',
+    flexWrap: 'wrap',
+    borderBottom: '1px solid ' + (theme?.palette?.divider || '#e0e0e0')
+}))
+
+export const StyledFile = styled('a')(({active, theme}) => {
+    const primary = theme?.palette?.primary?.main || '#1976d2'
     return {
         display: 'inline-block',
-        padding: '0.5rem',
-        background: bg,
-        borderRadius: '0.1rem',
+        padding: '3px 10px 2px',
+        fontSize: '12px',
+        lineHeight: '18px',
         cursor: 'pointer',
+        userSelect: 'none',
+        color: active ? (theme?.palette?.text?.primary || 'inherit') : (theme?.palette?.text?.secondary || 'inherit'),
+        borderBottom: '2px solid ' + (active ? primary : 'transparent'),
+        marginBottom: '-1px',
         '&:hover': {
-            background: bgActive
-        },
-        ...(active && {
-            background: bgActive
-        })
+            color: theme?.palette?.text?.primary || 'inherit'
+        }
     }
 })
 

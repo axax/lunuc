@@ -106,6 +106,14 @@ export const createUserRoles = async (db) => {
             capabilities: [CAPABILITY_BULK_EDIT, CAPABILITY_VIEW_APP, CAPABILITY_ACCESS_ADMIN_PAGE, CAPABILITY_MANAGE_COLLECTION, CAPABILITY_MANAGE_SAME_GROUP, CAPABILITY_SET_INITIAL_PASSWORD, CAPABILITY_EXTRA_OPTIONS, CAPABILITY_MANAGE_USER_GROUP, CAPABILITY_EXPORT_IMPORT_DATA]
         },
         {
+            // developer: everything an editor may do, plus the server code of cms pages (serverScript,
+            // dataResolver; capabilities in extensions/cms/server.mjs). Like the editor without
+            // manage_other_users: only own pages and pages of the own user groups
+            prettyName: {de: 'Entwickler', en: 'Developer'},
+            name: 'developer',
+            capabilities: [CAPABILITY_BULK_EDIT, CAPABILITY_VIEW_APP, CAPABILITY_ACCESS_ADMIN_PAGE, CAPABILITY_MANAGE_COLLECTION, CAPABILITY_MANAGE_SAME_GROUP, CAPABILITY_SET_INITIAL_PASSWORD, CAPABILITY_EXTRA_OPTIONS, CAPABILITY_MANAGE_USER_GROUP, CAPABILITY_EXPORT_IMPORT_DATA]
+        },
+        {
             prettyName: {de: 'Author', en: 'Author'},
             name: 'author',
             capabilities: [CAPABILITY_BULK_EDIT, CAPABILITY_VIEW_APP, CAPABILITY_ACCESS_ADMIN_PAGE, CAPABILITY_MANAGE_SAME_GROUP, CAPABILITY_SET_INITIAL_PASSWORD, CAPABILITY_MANAGE_USER_GROUP, CAPABILITY_EXPORT_IMPORT_DATA]

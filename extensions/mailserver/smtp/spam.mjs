@@ -88,6 +88,7 @@ export const DEFAULT_STRUCTURAL = {
     punycodeLink: 2,             // link host with punycode (xn--...), often lookalike domains
     idnTlds: ['ch', 'li', 'de', 'at', 'fr', 'it'],
     brFiller: 1,                 // >= 20 consecutive <br> (pushes opt-out/footer out of sight)
+    brokenMime: 3,               // multipart is closed (--boundary--) before its first part (hides content from simple parsers)
     charsetMismatch: 1,          // html declares cyrillic/asian charset but text contains none of it
     brandImages: 2,              // images hotlinked from a brand domain, sender doesn't belong to that brand
     urlShortener: 3,             // link via url shortener (bit.ly, shorten.as, ...)
@@ -287,7 +288,7 @@ const extractAddress = (sender) => {
  * Structure based checks (attachments, links, sender vs. content).
  * Complements the keyword list, scores are added to the keyword score.
  */
-export const structuralScore = ({text = '', sender, html, attachments, messageId, subject, inReplyTo, references, plainText, recipients, ownServer, date, now = Date.now()}, options = {}) => {
+export const structuralScore = ({text = '', sender, html, attachments, messageId, subject, inReplyTo, references, plainText, recipients, ownServer, date, rawMime, now = Date.now()}, options = {}) => {
     const w = {...DEFAULT_STRUCTURAL, ...options}
     // hard cap so huge mails can't stall the smtp process
     text = text.slice(0, w.maxBodyScan)
@@ -691,6 +692,20 @@ export const structuralScore = ({text = '', sender, html, attachments, messageId
         }
     }
 
+    if (rawMime && w.brokenMime) {
+        const head = rawMime.slice(0, rawMime.search(/\r?\n\r?\n/) + 1 || rawMime.length)
+        const bm = head.replace(/\r?\n[ \t]+/g, ' ').match(/content-type:\s*multipart\/[^\r\n]*?boundary\s*=\s*(?:"([^"]+)"|([^\s;]+))/i)
+        const boundary = bm && (bm[1] || bm[2])
+        if (boundary) {
+            const esc = boundary.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+            const close = rawMime.search(new RegExp('(^|\\n)--' + esc + '--'))
+            const open = rawMime.search(new RegExp('(^|\\n)--' + esc + '[ \\t]*\\r?\\n'))
+            if (close >= 0 && (open < 0 || close < open)) {
+                add(w.brokenMime, 'multipart closed before its first part')
+            }
+        }
+    }
+
     const categories = Object.keys(PRESSURE).filter(k => PRESSURE[k].test(foldedText))
     if (categories.length >= 2) {
         add(w.pressurePhrases * categories.length, `pressure language (${categories.join(', ')})`)
@@ -699,7 +714,7 @@ export const structuralScore = ({text = '', sender, html, attachments, messageId
     return {score, reasons}
 }
 
-export const detectSpam = async (db, context, {text, sender, threshold, html, attachments, messageId, subject, inReplyTo, references, plainText, recipients, ownServer, date}) => {
+export const detectSpam = async (db, context, {text, sender, threshold, html, attachments, messageId, subject, inReplyTo, references, plainText, recipients, ownServer, date, rawMime}) => {
 
     if(threshold===0 || threshold === null){
         return {isSpam:false, spamScore:-1, threshold, reason: 'spam filter disabled for this account'}
@@ -774,7 +789,7 @@ export const detectSpam = async (db, context, {text, sender, threshold, html, at
     }
     const parts = foundKeywords.length ? [`Found keywords: ${foundKeywords.join(', ')}`] : []
     if (!spamFilter.structural || spamFilter.structural.enabled !== false) {
-        const structural = structuralScore({text, sender, html, attachments, messageId, subject, inReplyTo, references, plainText, recipients, ownServer, date}, spamFilter.structural)
+        const structural = structuralScore({text, sender, html, attachments, messageId, subject, inReplyTo, references, plainText, recipients, ownServer, date, rawMime}, spamFilter.structural)
         totalScore += structural.score
         if (structural.reasons.length > 0) {
             parts.push(`Structural: ${structural.reasons.join(', ')}`)
