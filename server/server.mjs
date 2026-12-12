@@ -713,7 +713,9 @@ const sendIndexFile = async ({req, res, urlPathname, remoteAddress, hostrule, ho
 // Placeholder replacement still runs per request (it depends on the request).
 const templateContentCache = new Map()
 
-const sendFileFromTemplateDir = (req, res, urlPathname, headers, parsedUrl, host) => {
+// hostrule: only hostrule.llms reaches the template (${llms.name} in llms.txt), the rest of the
+// hostrule (paths, certs, ...) stays out of the public templates
+const sendFileFromTemplateDir = (req, res, urlPathname, headers, parsedUrl, host, hostrule) => {
     //console.log(`load ${urlPathname} from template dir`)
 
     const templateFile = safeJoin(STATIC_TEMPLATE_DIR, urlPathname)
@@ -741,7 +743,8 @@ const sendFileFromTemplateDir = (req, res, urlPathname, headers, parsedUrl, host
                 parsedUrl,
                 host,
                 config,
-                pathname: urlPathname
+                pathname: urlPathname,
+                llms: (hostrule && hostrule.llms) || {}
             })
             const etag = createSimpleEtag({content})
             // the etag is SENT quoted below and browsers echo it back exactly
@@ -1227,7 +1230,7 @@ const app = (USE_HTTPX ? httpx : http).createServer(options, async function (req
                     }
                 } else if (urlPathname.length > 1 && templateFiles.has(urlPathname)) {
                     // in-memory lookup instead of fs.existsSync on every request
-                    sendFileFromTemplateDir(req, res, urlPathname, headers, parsedUrl, host)
+                    sendFileFromTemplateDir(req, res, urlPathname, headers, parsedUrl, host, hostrule)
                     return
                 }
 
