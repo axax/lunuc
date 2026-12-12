@@ -75,6 +75,130 @@ Cache.onClear((prefixes) => {
     }
 })
 
+// Cache keys of a KeyValueGlobal: 'KeyValueGlobal_' + key + '|' + parse + '|' + public + '|' + includeMetaData
+// (keyValueGlobalCacheKey), e.g. "KeyValueGlobal_LixsPimCompact|true|false|undefined"
+const KV_GLOBAL_CACHE_PREFIX = 'KeyValueGlobal_'
+const KV_GLOBAL_VARIANT_RE = /^\|(true|false|undefined)\|(true|false|undefined)\|(true|false|undefined)$/
+// Cache key of a user KeyValue: 'KeyValue_' + userId + '_' + key + '|' + parse
+const keyValueCacheKey = (userId, key, parse) => 'KeyValue_' + userId + '_' + key + '|' + parse
+const keyValueGlobalCacheKey = (key, options) =>
+    KV_GLOBAL_CACHE_PREFIX + key + '|' + options.parse + '|' + options.public + '|' + options.includeMetaData
+const kvOption = s => s === 'true' ? true : s === 'false' ? false : undefined
+
+/**
+ * Cache keys (cached and currently loading) of exactly this KeyValueGlobal.
+ * A plain prefix match would also hit other keys that start with the same name
+ * ("Lixs" -> "LixsPimCompact").
+ */
+const keyValueGlobalCacheKeys = (key) => {
+    const prefix = KV_GLOBAL_CACHE_PREFIX + key
+    const isOwn = k => k.startsWith(prefix) && KV_GLOBAL_VARIANT_RE.test(k.substring(prefix.length))
+    const keys = new Set(Cache.keys().filter(isOwn))
+    for (const k of keyValueGlobalInFlight.keys()) {
+        if (isOwn(k)) keys.add(k)
+    }
+    return [...keys]
+}
+
+// Keys whose file could not be read (missing, no permission, ...): loadKeyValueGlobals returns null
+// for them like before, but the null is cached only briefly - a temporary problem must not hide the
+// value until the next save (e.g. all products gone), a permanent one must not cost a db query and
+// a file access on every request.
+const KV_READ_ERRORS = Symbol('keyValueGlobalReadErrors')
+const KV_READ_ERROR_RETRY_MS = 10000
+const cacheLoadedKeyValueGlobal = (cacheKey, loaded, key) => {
+    const readError = loaded[KV_READ_ERRORS] && loaded[KV_READ_ERRORS].has(key)
+    Cache.set(cacheKey, loaded[key], readError ? KV_READ_ERROR_RETRY_MS : undefined)
+}
+
+// key -> number of the latest refresh, an older refresh still running must not overwrite a newer value
+const keyValueGlobalRefreshGeneration = new Map()
+
+/**
+ * Cache value of a variant computed from what was just saved, exactly like loadKeyValueGlobals
+ * would return it (null for a non-public value in the public variant, JSON.parse with the
+ * string as fallback). undefined -> can't be computed here (meta data), reload.
+ */
+const keyValueGlobalVariantValue = (saved, parse, onlyPublic, includeMetaData) => {
+    if (includeMetaData) {
+        return undefined
+    }
+    if (onlyPublic && !saved.ispublic) {
+        return null
+    }
+    if (!parse) {
+        return saved.text
+    }
+    if (saved.parsed !== undefined) {
+        return saved.parsed
+    }
+    try {
+        return JSON.parse(saved.text)
+    } catch (e) {
+        return saved.text
+    }
+}
+
+/**
+ * After a KeyValueGlobal was written, the cached variants of it are replaced:
+ * - saved {text, ispublic, parsed?}: computed from the saved value at once (no db query, no file
+ *   read, no window with the old value). parsed (options.cacheValue) skips the JSON.parse too.
+ * - otherwise (partial update, object stored in the db, meta data variant): stale-while-revalidate,
+ *   the previous value is served until the new one is loaded in the background.
+ * immediate -> remove at once (next reader loads the new value).
+ * Loads of the old value still running are marked stale (they don't write the cache).
+ */
+const refreshKeyValueGlobalCache = (db, key, {immediate, saved} = {}) => {
+    const prefix = KV_GLOBAL_CACHE_PREFIX + key
+    // Always, also when this thread has nothing cached: loads of the old value still running are
+    // marked stale, and the listeners get it - the dataResolver worker threads (own cache, see
+    // dataResolverWorkerPool) drop their copy. The cached values of this thread stay.
+    Cache.notifyClear([prefix + '|'])
+
+    const cacheKeys = keyValueGlobalCacheKeys(key)
+    const cached = immediate ? [] : cacheKeys.filter(ck => Cache.peek(ck) !== undefined)
+    if (!cached.length) {
+        cacheKeys.forEach(ck => Cache.remove(ck))
+        return
+    }
+
+    const generation = (keyValueGlobalRefreshGeneration.get(key) || 0) + 1
+    keyValueGlobalRefreshGeneration.set(key, generation)
+    const isLatest = () => keyValueGlobalRefreshGeneration.get(key) === generation
+
+    const toReload = []
+    for (const ck of cached) {
+        const m = KV_GLOBAL_VARIANT_RE.exec(ck.substring(prefix.length))
+        const options = {parse: kvOption(m[1]), public: kvOption(m[2]), includeMetaData: kvOption(m[3])}
+        const value = saved ? keyValueGlobalVariantValue(saved, options.parse, options.public, options.includeMetaData) : undefined
+        if (value !== undefined) {
+            Cache.set(ck, value)
+        } else {
+            toReload.push({ck, options})
+        }
+    }
+    if (!toReload.length) {
+        keyValueGlobalRefreshGeneration.delete(key)
+        return
+    }
+
+    Promise.all(toReload.map(async ({ck, options}) => {
+        const loaded = await loadKeyValueGlobals(db, [key], options)
+        if (isLatest()) {
+            cacheLoadedKeyValueGlobal(ck, loaded, key)
+        }
+    })).catch(e => {
+        console.error(`refresh KeyValueGlobal "${key}" failed, cache removed: ${e.message}`)
+        if (isLatest()) {
+            toReload.forEach(({ck}) => Cache.remove(ck))
+        }
+    }).finally(() => {
+        if (isLatest()) {
+            keyValueGlobalRefreshGeneration.delete(key)
+        }
+    })
+}
+
 const formatBytes = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + 'MB' : (n / 1024).toFixed(1) + 'KB'
 
 /**
@@ -104,6 +228,9 @@ const loadKeyValueGlobals = async (db, keys, allOptions, cachedMap) => {
         (cachedMap && Object.keys(cachedMap).length ? ` (from cache: ${Object.keys(cachedMap).join(',')})` : ''))
 
     const result = {}
+    const readErrors = new Set()
+    // not enumerable: callers only read result[key]
+    Object.defineProperty(result, KV_READ_ERRORS, {value: readErrors})
     for (const obj of keyvalues) {
         let finalValue
 
@@ -126,6 +253,7 @@ const loadKeyValueGlobals = async (db, keys, allOptions, cachedMap) => {
                 } catch (e) {
                     console.error(`load KeyValueGlobal - refusing to read file for key "${obj.key}": ${e.message}`)
                     finalValue = null
+                    readErrors.add(obj.key)
                 }
             }
             if (allOptions.parse && finalValue !== null) {
@@ -239,12 +367,36 @@ const Util = {
         }
 
     },
+    /**
+     * Cache of a user KeyValue after it was changed or deleted outside of setKeyValue
+     * (generic resolver, delete). Exactly this key - a plain prefix match would also
+     * clear keys that start with the same name.
+     */
+    invalidateKeyValueCache: (userId, key) => {
+        const ownPrefix = keyValueCacheKey(userId, key, '')
+        Cache.notifyClear([ownPrefix])
+        Cache.keys().forEach(ck => {
+            if (ck.startsWith(ownPrefix) && !ck.includes('|', ownPrefix.length)) Cache.remove(ck)
+        })
+    },
+
+    /**
+     * Cache of a KeyValueGlobal after it was changed, created or deleted outside of
+     * setKeyValueGlobal (generic resolver, admin). Without options.immediate the previous
+     * value is served until the new one is loaded (see refreshKeyValueGlobalCache).
+     */
+    invalidateKeyValueGlobalCache: (db, key, options = {}) => {
+        if (key) {
+            refreshKeyValueGlobalCache(db, key, {immediate: options.immediate})
+        }
+    },
+
     setKeyValue: async (db, context, key, value, options) => {
         if (Util.isUserLoggedIn(context) || (options && options.allowAnonymousUser)) {
 
             const finalContext = await Util.userOrAnonymousContext(db, context)
 
-            Cache.clearStartWith('KeyValue_' + finalContext.id + '_' + key)
+            Util.invalidateKeyValueCache(finalContext.id, key)
 
             const createdBy = new ObjectId(finalContext.id)
             let aggregation = {$set: {createdBy, key, value}}
@@ -279,6 +431,15 @@ const Util = {
         }
 
         if ((newOption.skipCheck) || await Util.userHasCapability(db, context, CAPABILITY_MANAGE_KEYVALUES)) {
+            // options.cacheValue: the parsed value for the cache, skips JSON.parse of the saved text
+            // (see refreshKeyValueGlobalCache). true -> the saved object itself, or an object when
+            // value is its JSON string. Must be plain json data and must not be changed afterwards
+            const parsed = newOption.cacheValue === true
+                ? (value !== null && typeof value === 'object' ? value : undefined)
+                : (newOption.cacheValue && typeof newOption.cacheValue === 'object' ? newOption.cacheValue : undefined)
+            // the saved value as text, as loadKeyValueGlobals reads it again: from the file or the
+            // string stored in the db. Objects stored in the db as such: undefined -> reload
+            let savedText
 
             // Partial update of an existing entry, like setKeyValue: options.aggregation is an update document
             // or pipeline (e.g. [{$set: {'value.files': {$setField: ...}}}]), options.query adds conditions
@@ -290,7 +451,8 @@ const Util = {
                     Object.assign({}, newOption.query, {key}),
                     newOption.aggregation
                 )
-                Cache.clearStartWith('KeyValueGlobal_' + key)
+                // partial update: the cache needs the whole value, reload it
+                refreshKeyValueGlobalCache(db, key, {immediate: newOption.immediate})
                 return result
             }
 
@@ -303,13 +465,15 @@ const Util = {
                 // awaited (tmp file + rename) BEFORE the db update and the cache
                 // invalidation below - otherwise a reader could load the new
                 // "@FILE:" reference while the file is still being written
-                try {
-                    await writeKeyValueFileAtomic(fileAbs, value.constructor!==String?JSON.stringify(value):value)
-                } catch (err) {
-                    console.log(err)
-                }
+                // a failed write (disk full, permissions) is an error: the db would keep
+                // pointing to the previous file and the save would look successful
+                const text = value.constructor!==String?JSON.stringify(value):value
+                await writeKeyValueFileAtomic(fileAbs, text)
+                savedText = text
 
                 value = `@FILE:${fileName}`
+            } else if (typeof value === 'string' && !value.startsWith('@FILE:')) {
+                savedText = value
             }
 
             const updateData = {
@@ -330,9 +494,12 @@ const Util = {
                 }, {$set: updateData}, {upsert: true})
             }
 
-            // clear cache
-            Cache.clearStartWith('KeyValueGlobal_' + key)
-            //Cache.clearStartWith('dataresolver_keyValueGlobals')
+            // cache: replace the cached variants with the saved value (see refreshKeyValueGlobalCache)
+            // (options.immediate: remove at once, the next reader loads the new value)
+            refreshKeyValueGlobalCache(db, key, {
+                immediate: newOption.immediate,
+                saved: savedText !== undefined ? {text: savedText, ispublic: !!newOption.ispublic, parsed} : undefined
+            })
 
             // another version was set live: cached pages, data resolver results etc. of the previous one are
             // stored under keys without the version (cmsPage-live-..., custom cache keys) - drop everything once.
@@ -371,13 +538,12 @@ const Util = {
         }
         const finalContext = await Util.userOrAnonymousContext(db, context)
 
-        const cacheKeyPrefix = 'KeyValue_' + finalContext.id + '_'
 
         // check if all keys are in the cache
         if (allOptions.cache && !allOptions.projection) {
             let map = {}
             for (const k of keys) {
-                const fromCache = Cache.get(cacheKeyPrefix + k + allOptions.parse)
+                const fromCache = Cache.get(keyValueCacheKey(finalContext.id, k, allOptions.parse))
                 if (fromCache) {
                     map[k] = fromCache
                 } else {
@@ -411,7 +577,7 @@ const Util = {
             }
             map[obj.key] = v
             if (allOptions.cache && !allOptions.projection) {
-                Cache.set(cacheKeyPrefix + obj.key + allOptions.parse, v)
+                Cache.set(keyValueCacheKey(finalContext.id, obj.key, allOptions.parse), v)
             }
             return map
         }, {})
@@ -438,8 +604,7 @@ const Util = {
             allOptions.ownerOr = or
         }
 
-        const cacheKeyPrefix = 'KeyValueGlobal_'
-        const cacheKeyFor = (k) => cacheKeyPrefix + k + allOptions.parse + allOptions.public + allOptions.includeMetaData
+        const cacheKeyFor = (k) => keyValueGlobalCacheKey(k, allOptions)
 
         // Keys are served from the cache individually: only the keys that are
         // missing get loaded. Previously a single missing key caused ALL keys
@@ -499,7 +664,7 @@ const Util = {
                     const entry = entries[k]
                     // do not cache a value that was invalidated while loading
                     if (allOptions.cache && !entry.stale) {
-                        Cache.set(cacheKeyFor(k), loaded[k])
+                        cacheLoadedKeyValueGlobal(cacheKeyFor(k), loaded, k)
                     }
                     if (entry) entry.resolve(loaded[k])
                 }

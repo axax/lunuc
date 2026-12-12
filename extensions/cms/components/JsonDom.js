@@ -20,6 +20,7 @@ import ElementWatch from './ElementWatch'
 import {CAPABILITY_MANAGE_CMS_PAGES} from '../constants/index.mjs'
 import {getKeyValuesFromLS} from '../../../client/util/keyvalue'
 import {redirectTo404} from '../util/redirect404.mjs'
+import {toTypedValues, TYPED_JSON_FN_CODE} from '../util/typedTemplate.mjs'
 import SmartVideo from './SmartVideo'
 import {AppContext} from '../../../client/components/AppContext'
 
@@ -136,7 +137,8 @@ const RemotionPlayer = lazy(() => import(/* webpackChunkName: "remotionplayer" *
 
 const hasNativeLazyLoadSupport = !_app_.ssr && window.HTMLImageElement && 'loading' in HTMLImageElement.prototype
 
-const SCRIPT_UTIL_PART = ',Util=this.Util,_e=Util.escapeForJson,_i=Util.tryCatch.bind(this),_t=this._t.bind('
+// _j: value as json text for typed template values "${= expr}" (see util/typedTemplate.mjs)
+const SCRIPT_UTIL_PART = ',Util=this.Util,_e=Util.escapeForJson,_i=Util.tryCatch.bind(this),_j=' + TYPED_JSON_FN_CODE + ',_t=this._t.bind('
 
 const PRE_TEMPLATE_REPLACEMENTS = {
     '\\\\`': '\\`',
@@ -182,7 +184,7 @@ const buildTemplateCode = (template, keyList) => {
     } else if (str.indexOf('{') == 0 || str.indexOf('[') == 0) {
         //It is json
         // replace control character
-        str = str.replace(PRE_TEMPLATE_REPLACE_REGEX, m => PRE_TEMPLATE_REPLACEMENTS[m])
+        str = toTypedValues(str).replace(PRE_TEMPLATE_REPLACE_REGEX, m => PRE_TEMPLATE_REPLACEMENTS[m])
     } else {
         //Is other
         str = JSON.stringify({
@@ -194,6 +196,12 @@ const buildTemplateCode = (template, keyList) => {
 }
 
 // text of $c that is the same as text node and as innerHTML: no tag, no entity
+// Empty values are dropped (an empty disabled, checked, href or src would change the meaning).
+// Exceptions where an empty string is the value: <option value=""> (e.g. "no selection" in a select),
+// alt="" (decorative image) and <meta content="">. Or prefix the key with $ ("$value": "") to keep it.
+const keepEmptyProp = (tagName, key) =>
+    key === 'alt' || (key === 'value' && tagName === 'option') || (key === 'content' && tagName === 'meta')
+
 const isPlainTextContent = $c => typeof $c === 'string' && $c !== '' && $c.indexOf('<') < 0 && $c.indexOf('&') < 0
 
 /**
@@ -1286,9 +1294,9 @@ class JsonDom extends React.Component {
                         const re = new RegExp('\\$\\.' + s + '{', 'g'),
                             re2 = new RegExp('"' + s + '###|###' + s + '"', 'g')
 
-                        cStr = JSON.stringify(c).replace(re, '${')
+                        cStr = toTypedValues(JSON.stringify(c).replace(re, '${')
                                 .replace('"$.' + s + '"', '${JSON.stringify(this.' + s + ')}')
-                                .replace(re2, '')
+                                .replace(re2, ''))
 
                         const loopLoc = 'loop-' + (this.props.slug || '')
                         let tpl
@@ -1383,7 +1391,7 @@ class JsonDom extends React.Component {
 
 
                     if (p) {
-                        // remove properties with empty values unless they start with $
+                        // remove properties with empty values unless they start with $ (or keepEmptyProp)
                         // translate localized properties
                         Object.keys(p).forEach(elKey => {
                             let pValue = p[elKey]
@@ -1396,7 +1404,7 @@ class JsonDom extends React.Component {
                                 // ignore
                             } else if (elKey.startsWith('$')) {
                                 eleProps[elKey.substring(1)] = pValue
-                            } else if (pValue != null && pValue !== '') {
+                            } else if (pValue != null && (pValue !== '' || keepEmptyProp(tagName, elKey))) {
                                 if (isEventProp(elKey) && pValue.constructor === Object) {
                                     const payload = pValue
 

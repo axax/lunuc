@@ -17,6 +17,7 @@ import {CAPABILITY_MANAGE_KEYVALUES} from '../../../util/capabilities.mjs'
 import config from '../../../gensrc/config.mjs'
 import {resolveReduce} from './resolver/resolveReduce.mjs'
 import {fixAndParseJSON} from '../../../client/util/fixJson.mjs'
+import {toTypedValues, TYPED_JSON_FN_CODE} from './typedTemplate.mjs'
 
 /*
  Compiled functions of the data resolver (templates, $if, d, eval) by their code. The code only
@@ -68,7 +69,7 @@ const isDynamicValue = (value) => typeof value === 'string' && (value.includes('
  * typeResolver evaluates as code. So:
  * - every object must have exactly the keys of the raw segment
  * - values without a template expression must be unchanged
- * Values with ${...} may change (also into objects / arrays with "###").
+ * Values with ${...} may change (also into objects / arrays with "${= ...}" or "###").
  * Returns the path of the first difference or null.
  */
 const normalizeStatic = str => str.replace(/[\s\\]/g, '')
@@ -178,9 +179,10 @@ export const templateSegment = (rawSegment, {scope, resolvedData, context, editm
             const {data} = this
             const Util = this.ClientUtil
             const _e = Util.escapeForJson
+            const _j = ${TYPED_JSON_FN_CODE}
             const ApiUtil = this.ApiUtil
             const ObjectId = this.ObjectId
-            return \`${unescapeControlChars(segmentStr)}\`
+            return \`${unescapeControlChars(toTypedValues(segmentStr))}\`
         `)
 
         const replacedSegmentStr = tpl.call({

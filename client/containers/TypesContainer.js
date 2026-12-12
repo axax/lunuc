@@ -346,10 +346,9 @@ class TypesContainer extends React.Component {
     }
 
     urlChanged() {
-        const params = Util.extractQueryParams(window.location.search.substring(1))
-        if (params.f && params.f !== this.state.filter) {
-            this.setState({filter: params.f})
-        }
+        // back / forward: shouldComponentUpdate reads the params from the url again
+        // and syncs the filter input and the data (also when the filter got removed)
+        this.setState({})
     }
 
 
@@ -357,7 +356,8 @@ class TypesContainer extends React.Component {
         const settingsChanged = this.props.keyValueMap.TypesContainerSettings !== props.keyValueMap.TypesContainerSettings
         const pageParams = this.determinePageParams(props),
             typeChanged = this.pageParams.type !== pageParams.type,
-            metaChanged = this.pageParams.meta !== pageParams.meta
+            metaChanged = this.pageParams.meta !== pageParams.meta,
+            filterChanged = this.pageParams.filter !== pageParams.filter
 
         if (settingsChanged) {
             this.parseSettings(props)
@@ -374,11 +374,16 @@ class TypesContainer extends React.Component {
             this.pageParams.view !== pageParams.view ||
             this.pageParams.baseFilter !== pageParams.baseFilter ||
             this.pageParams.prettyFilter !== pageParams.prettyFilter ||
-            this.pageParams.filter !== pageParams.filter) {
+            filterChanged) {
 
             this.pageParams = pageParams
             if (typeChanged) {
                 this.trackRecentType(pageParams.type, true)
+            }
+            if ((filterChanged || typeChanged || metaChanged) && state.filter !== pageParams.filter) {
+                // keep the filter input in sync with the applied filter (url / type settings), otherwise a filter
+                // can be active without being visible in the input. Set directly on the next state (see below).
+                state.filter = pageParams.filter
             }
             if ((typeChanged || metaChanged) && (state.selectAllRows || Object.keys(state.selectedRows).length > 0)) {
                 // the selection belongs to the previous type: drop it. Set directly on the next state
@@ -1773,11 +1778,7 @@ class TypesContainer extends React.Component {
                         if (storeData && storeData[storeKey]) {
                             // oh data are available in cache. show them first
                             setTimeout(()=>{
-                                const newState = {data: Object.assign({}, storeData[storeKey])}
-                                if (typeChanged) {
-                                    newState.filter = filter
-                                }
-                                this.setState(newState)
+                                this.setState({data: Object.assign({}, storeData[storeKey])})
                             },0)
                         }
                     } catch (e) {
@@ -1793,9 +1794,6 @@ class TypesContainer extends React.Component {
                     const o = response.data[storeKey]
                     const newState = {data: o}
 
-                    if (typeChanged) {
-                        newState.filter = filter
-                    }
                     if (this.pageParams.action === 'new') {
                         newState.createEditDialog = true
                     }

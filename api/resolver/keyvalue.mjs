@@ -7,10 +7,29 @@ import {withFilter} from "graphql-subscriptions";
 import {pubsub, pubsubHooked} from "../subscription.mjs";
 import Hook from "../../util/hook.cjs";
 
+// documents {_id, key, createdBy} of the given ids (one id or a list) - read before a change or
+// delete, so the cache of exactly these keys can be updated afterwards
+const keysOfIds = async (db, collection, _id) => {
+    const ids = [].concat(_id || []).filter(id => ObjectId.isValid(id)).map(id => new ObjectId(id))
+    if (!ids.length) return []
+    return db.collection(collection).find({_id: {$in: ids}}, {projection: {key: 1, createdBy: 1}}).toArray()
+}
+const invalidateKeyValues = (docs) => docs.forEach(doc => {
+    if (doc && doc.createdBy && doc.key) Util.invalidateKeyValueCache(doc.createdBy.toString(), doc.key)
+})
+const invalidateKeyValueGlobals = (db, keys, options) => {
+    [...new Set(keys)].forEach(key => Util.invalidateKeyValueGlobalCache(db, key, options))
+    // clear caches from dataResolver --> see method createCacheKey
+    Cache.clearStartWith('dataresolver_keyValueGlobals')
+}
+
 const updateKeyValueGlobal = async ({_id, key, value, ispublic, createdBy, ownerGroup}, {context}, db) => {
 
     let res
     try {
+        // key before the update: renaming a key must update the cache of the old name too
+        const before = _id ? await keysOfIds(db, 'KeyValueGlobal', _id) : []
+
         const dataToUpdate = {
             _id,
             key,
@@ -39,11 +58,10 @@ const updateKeyValueGlobal = async ({_id, key, value, ispublic, createdBy, owner
             upsert: await Util.userHasCapability(db, context, CAPABILITY_MANAGE_TYPES)
         })
 
-        // clear cache
-        Cache.clearStartWith('KeyValueGlobal_'+res.key)
-
-        // clear caches from dataResolver --> see method createCacheKey
-        Cache.clearStartWith('dataresolver_keyValueGlobals')
+        // cache: exactly this key (and the old name after a rename). The previous value is
+        // served until the new one is loaded, the old name is removed at once
+        invalidateKeyValueGlobals(db, [res && res.key, key].filter(Boolean))
+        invalidateKeyValueGlobals(db, before.map(doc => doc.key).filter(k => k && k !== (res && res.key)), {immediate: true})
 
             // another version was set live: cached pages, data resolver results etc. of the previous one are
             // stored under keys without the version (cmsPage-live-..., custom cache keys) - drop everything once.
@@ -184,48 +202,69 @@ export const keyvalueResolver = (db) => ({
         createKeyValue: async ({key, value, createdBy}, req) => {
             await Util.checkIfUserHasCapability(db, req.context, CAPABILITY_MANAGE_TYPES)
 
-            return await GenericResolver.createEntity(db, req, 'KeyValue', {key, value, createdBy})
+            const res = await GenericResolver.createEntity(db, req, 'KeyValue', {key, value, createdBy})
+            // a missing key is cached as null
+            invalidateKeyValues([{key, createdBy: createdBy || req.context.id}])
+            return res
         },
         updateKeyValue: async ({_id, key, value, createdBy}, {context}) => {
             await Util.checkIfUserHasCapability(db, context, CAPABILITY_MANAGE_TYPES)
 
-            return await GenericResolver.updateEnity(db, context, 'KeyValue', {
+            const before = await keysOfIds(db, 'KeyValue', _id)
+            const res = await GenericResolver.updateEnity(db, context, 'KeyValue', {
                 _id,
                 key,
                 value,
                 createdBy: (createdBy ? new ObjectId(createdBy) : createdBy)
             })
+            invalidateKeyValues(before.concat(await keysOfIds(db, 'KeyValue', _id)))
+            return res
         },
         deleteKeyValue: async ({_id}, {context}) => {
             await Util.checkIfUserHasCapability(db, context, CAPABILITY_MANAGE_TYPES)
-            return GenericResolver.deleteEnity(db, context, 'KeyValue', {_id})
+            const before = await keysOfIds(db, 'KeyValue', _id)
+            const res = await GenericResolver.deleteEnity(db, context, 'KeyValue', {_id})
+            invalidateKeyValues(before)
+            return res
         },
         deleteKeyValues: async ({_id}, {context}) => {
             await Util.checkIfUserHasCapability(db, context, CAPABILITY_MANAGE_TYPES)
-            return GenericResolver.deleteEnities(db, context, 'KeyValue', {_id})
+            const before = await keysOfIds(db, 'KeyValue', _id)
+            const res = await GenericResolver.deleteEnities(db, context, 'KeyValue', {_id})
+            invalidateKeyValues(before)
+            return res
         },
         cloneKeyValue: async (data, {context}) => {
             return GenericResolver.cloneEntity(db, context, 'KeyValue', data)
         },
         createKeyValueGlobal: async ({key, value, ispublic, ownerGroup}, req) => {
             await Util.checkIfUserHasCapability(db, req.context, CAPABILITY_MANAGE_TYPES)
-            return await GenericResolver.createEntity(db, req, 'KeyValueGlobal', {
+            const res = await GenericResolver.createEntity(db, req, 'KeyValueGlobal', {
                 key,
                 value,
                 ispublic,
                 ownerGroup:(ownerGroup?ownerGroup.reduce((o,id)=>{o.push(new ObjectId(id));return o},[]):ownerGroup),
             })
+            // a missing key is cached as null
+            invalidateKeyValueGlobals(db, [key], {immediate: true})
+            return res
         },
         updateKeyValueGlobal: async (data, req) => {
             return await updateKeyValueGlobal(data, req, db)
         },
         deleteKeyValueGlobal: async ({_id}, {context}) => {
             await Util.checkIfUserHasCapability(db, context, CAPABILITY_MANAGE_TYPES)
-            return await GenericResolver.deleteEnity(db, context, 'KeyValueGlobal', {_id})
+            const before = await keysOfIds(db, 'KeyValueGlobal', _id)
+            const res = await GenericResolver.deleteEnity(db, context, 'KeyValueGlobal', {_id})
+            invalidateKeyValueGlobals(db, before.map(doc => doc.key), {immediate: true})
+            return res
         },
         deleteKeyValueGlobals: async ({_id}, {context}) => {
             await Util.checkIfUserHasCapability(db, context, CAPABILITY_MANAGE_TYPES)
-            return await GenericResolver.deleteEnities(db, context, 'KeyValueGlobal', {_id})
+            const before = await keysOfIds(db, 'KeyValueGlobal', _id)
+            const res = await GenericResolver.deleteEnities(db, context, 'KeyValueGlobal', {_id})
+            invalidateKeyValueGlobals(db, before.map(doc => doc.key), {immediate: true})
+            return res
         },
         setKeyValue: async ({key, value}, {context}) => {
             Util.checkIfUserIsLoggedIn(context)
@@ -277,6 +316,9 @@ export const keyvalueResolver = (db) => ({
             const collection = db.collection('KeyValue')
 
             const deletedResult = await collection.deleteOne({createdBy: new ObjectId(context.id), key})
+            if (deletedResult.deletedCount) {
+                Util.invalidateKeyValueCache(context.id, key)
+            }
 
             if (deletedResult.deletedCount) {
                 return {
@@ -299,7 +341,10 @@ export const keyvalueResolver = (db) => ({
             }
         },
         cloneKeyValueGlobal: async (data, {context}) => {
-            return GenericResolver.cloneEntity(db, context, 'KeyValueGlobal', data)
+            const res = await GenericResolver.cloneEntity(db, context, 'KeyValueGlobal', data)
+            // a missing key is cached as null
+            if (res && res.key) invalidateKeyValueGlobals(db, [res.key], {immediate: true})
+            return res
         }
     },
     Subscription:{

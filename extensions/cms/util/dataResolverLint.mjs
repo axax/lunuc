@@ -247,7 +247,8 @@ export const lintDataResolver = (text) => {
             break
         }
         const expr = text.substring(start, end)
-        if (expr.indexOf('params') >= 0 || expr.indexOf('props') >= 0) {
+        // "${= ...}" (typed value, see typedTemplate.mjs) is inserted with JSON.stringify: always safe
+        if (expr[0] !== '=' && (expr.indexOf('params') >= 0 || expr.indexOf('props') >= 0)) {
             lintExpression(expr, start, results)
         }
         pos = text.indexOf('${', end + 1)
