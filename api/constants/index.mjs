@@ -10,6 +10,9 @@ export const TRACK_USER_AGENT_HEADER = 'x-track-user-agent'
 export const WEB_PARSER_HEADER = 'x-web-parser'
 
 export const FORWARDED_FOF_HEADER = 'x-forwarded-for'
+// set by the proxy of the web server (server/util/apiProxy.mjs) to "1" when the request and every
+// forwarding address in it are loopback addresses - a client supplied value is always removed
+export const LOCAL_REQUEST_HEADER = 'x-lunuc-local-request'
 
 export const USE_COOKIES = true
 export const CONTENT_LANGUAGE_HEADER = 'content-language'

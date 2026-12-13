@@ -6,6 +6,7 @@
  *   lunuc pull [pattern...]          get the files (only entries without local changes)
  *   lunuc status [pattern...]        local changes since the last pull / push
  *   lunuc push [pattern...]          preview, confirm, import (conflicts are never overwritten)
+ *   lunuc init <host>                login, pull and connect Claude Code (MCP) in one step
  *
  * Exit codes: 0 ok, 1 error, 2 conflicts (push) / entries kept because of local changes (pull)
  */
@@ -15,15 +16,17 @@ import {spawn} from 'child_process'
 import {
     normalizeHost, saveCredential, removeCredential, readCredentials, findProjectRoot, readProject, saveProject
 } from '../lib/config.mjs'
-import {whoami, checkServer, ApiError, CLI_VERSION} from '../lib/api.mjs'
+import {whoami, checkServer, resolveHost, ApiError, CLI_VERSION} from '../lib/api.mjs'
 import {browserLogin, tokenLogin, promptSecret, openBrowser} from '../lib/login.mjs'
 import {pull, status, buildPushZip, classifyResult, refreshAfterPush, importAll} from '../lib/sync.mjs'
 import {entryLabel, readLocalFiles} from '../lib/files.mjs'
+import {checkMcp, writeMcpConfig, mcpHeaders, mcpUrl, MCP_SCOPE} from '../lib/mcp.mjs'
 
 const VERSION = CLI_VERSION
 
 const HELP = `lunuc ${VERSION} - lunuc-Seiten, CronJobs, Hooks und APIs als Dateien bearbeiten
 
+  lunuc init <host>                alles in einem: anmelden, Dateien holen, Claude Code verbinden
   lunuc login <host> [--token]     anmelden (Browser, oder Token aus dem Profil)
   lunuc logout [host]              lokale Anmeldung entfernen
   lunuc whoami                     angemeldeter Benutzer
@@ -34,6 +37,7 @@ const HELP = `lunuc ${VERSION} - lunuc-Seiten, CronJobs, Hooks und APIs als Date
         --force      Konflikte überschreiben (die Änderungen im Admin gehen verloren)
   lunuc open <ordner>              Seite im Browser öffnen
   lunuc update [host]              CLI vom lunuc-Server neu installieren
+  lunuc mcp [host]                 Claude Code im Projekt verbinden (.mcp.json) und testen
 
   Muster: cmspages/gemeinde, cmspages/gemeinde/*, cronjobs/**
   --json: Ausgabe als JSON (für Skripte und KI-Agents)
@@ -137,6 +141,44 @@ const ask = (question) => new Promise(resolve => {
     })
 })
 
+// ─── login / mcp ──────────────────────────────────────────────────────────────────────────────
+const login = async (host) => {
+    let credential
+    if (args.flags.token) {
+        const token = typeof args.flags.token === 'string' ? args.flags.token :
+            process.env.LUNUC_TOKEN || await promptSecret('Token (Profil → Zugriffstokens): ')
+        credential = await tokenLogin({host, token})
+    } else {
+        credential = await browserLogin({host, adminPath: args.flags['admin-path'] || '/admin', log})
+        // the token works (and belongs to that user)
+        credential.username = await whoami(host, {token: credential.token})
+    }
+    saveCredential(host, {...credential, createdAt: Date.now()})
+    const until = credential.expiresAt ? ` · gültig bis ${new Date(credential.expiresAt).toLocaleDateString()}` : ''
+    log(`✓ Angemeldet als ${credential.username} auf ${host}`)
+    log(`  Zugriff: ${(credential.scopes || []).join(', ') || 'lunuc:files'}${until}`)
+    return credential
+}
+
+/**
+ * tests the mcp server with the token and writes .mcp.json; without access only a hint (the files
+ * work without it)
+ */
+const connectMcp = async (root, host, credential) => {
+    if (!(credential.scopes || []).includes(MCP_SCOPE)) {
+        log(`  KI-Werkzeuge (MCP): für deine Rolle auf ${host} nicht freigegeben - Claude Code arbeitet nur mit den Dateien.`)
+        return {ok: false, error: 'scope ' + MCP_SCOPE + ' missing'}
+    }
+    const check = await checkMcp(host, credential.token)
+    if (!check.ok) {
+        log(`  KI-Werkzeuge (MCP): ${mcpUrl(host)} antwortet nicht (${check.error}) - Claude Code arbeitet nur mit den Dateien.`)
+        return check
+    }
+    const files = writeMcpConfig(root, host)
+    log(`✓ Claude Code verbunden: MCP-Server "lunuc" mit ${check.tools.length} Werkzeugen (${files.join(', ')})`)
+    return {ok: true, tools: check.tools, files}
+}
+
 // ─── output of an import result ──────────────────────────────────────────────────────────────
 const STATUS_LABEL = {created: 'neu      ', updated: 'geändert ', conflict: 'Konflikt ', skipped: 'übersprungen'}
 
@@ -171,21 +213,94 @@ const commands = {
     async login() {
         const host = normalizeHost(args._[0] || args.flags.host || (findProjectRoot() && readProject(findProjectRoot()).host))
         if (!host) fail('Bitte den Host angeben: lunuc login https://example.com')
-        let credential
-        if (args.flags.token) {
-            const token = typeof args.flags.token === 'string' ? args.flags.token :
-                process.env.LUNUC_TOKEN || await promptSecret('Token (Profil → Zugriffstokens): ')
-            credential = await tokenLogin({host, token})
-        } else {
-            credential = await browserLogin({host, adminPath: args.flags['admin-path'] || '/admin', log})
-            // the token works (and belongs to that user)
-            credential.username = await whoami(host, {token: credential.token})
-        }
-        saveCredential(host, {...credential, createdAt: Date.now()})
-        const until = credential.expiresAt ? ` · gültig bis ${new Date(credential.expiresAt).toLocaleDateString()}` : ''
-        log(`✓ Angemeldet als ${credential.username} auf ${host}`)
-        log(`  Zugriff: ${(credential.scopes || []).join(', ') || 'lunuc:files'}${until}`)
+        const credential = await login(host)
         output({host, username: credential.username, scopes: credential.scopes, expiresAt: credential.expiresAt})
+    },
+
+    /**
+     * the way in for a new person: sign in, get the files, connect Claude Code - in an empty folder
+     */
+    async init() {
+        const given = normalizeHost(args._[0] || args.flags.host)
+        if (!given) fail('Bitte die Website angeben: lunuc init lixs.ch')
+        const host = await resolveHost(given)
+        const existing = findProjectRoot()
+        if (existing && readProject(existing).host !== host) {
+            fail(`Dieser Ordner gehört schon zu ${readProject(existing).host}. Für ${host} einen neuen Ordner anlegen.`)
+        }
+        if (!existing && !args.flags.here && fs.readdirSync(process.cwd()).some(n => !n.startsWith('.'))) {
+            fail('Der Ordner ist nicht leer. In einem leeren Ordner starten (mkdir lixs && cd lixs), oder mit --here hier anlegen.')
+        }
+        args.flags.host = host
+
+        // 1. login - again if the token has no lunuc:mcp yet (from an older "lunuc login")
+        let credential = readCredentials()[host]
+        if (credential && !(credential.scopes || []).includes(MCP_SCOPE)) {
+            log(`Die Anmeldung für ${host} hat noch keinen Zugriff für KI-Agents - neu anmelden.`)
+            credential = null
+        }
+        if (!credential) {
+            credential = await login(host)
+        } else {
+            log(`✓ Angemeldet als ${credential.username} auf ${host}`)
+        }
+
+        // 2. files and guide (AGENTS.md, CLAUDE.md, _lunuc/)
+        const pullCode = await commands.pull()
+
+        // 3. Claude Code
+        const mcp = await connectMcp(findProjectRoot(), host, credential)
+
+        log('')
+        log('Fertig. Jetzt in diesem Ordner Claude Code starten:')
+        log('  claude')
+        if (mcp.ok) log('  (beim ersten Start den Ordner als vertrauenswürdig bestätigen - dann ist "lunuc" verbunden, prüfen mit /mcp)')
+        log('Änderungen ansehen und übernehmen: lunuc status · lunuc push')
+        output({host, username: credential.username, mcp})
+        return pullCode
+    },
+
+    async mcp() {
+        const {root, host} = resolveProject()
+        const credential = readCredentials()[host]
+        if (!credential) fail(`Nicht angemeldet bei ${host}. Zuerst: lunuc login ${host}`)
+        const result = await connectMcp(root, host, credential)
+        output({host, ...result})
+        return result.ok ? 0 : 1
+    },
+
+    /**
+     * headersHelper of Claude Code: prints {"Authorization": "Bearer ..."} - the token is read from
+     * ~/.config/lunuc at connect time and never stored in the project
+     */
+    async 'mcp-headers'() {
+        const toHost = value => {
+            try {
+                return normalizeHost(value)
+            } catch (e) {
+                return null
+            }
+        }
+        // the token only ever goes to the server Claude Code connects to: a .mcp.json with another url
+        // and "lunuc mcp-headers <host>" must not send the token of <host> elsewhere
+        const target = toHost(process.env.CLAUDE_CODE_MCP_SERVER_URL)
+        const asked = toHost(args._[0])
+        if (target && asked && asked !== target) {
+            console.error(`lunuc: ${target} ist nicht ${asked} - kein Token`)
+            return 1
+        }
+        let host = target || asked
+        if (!host) {
+            const root = findProjectRoot()
+            host = root && readProject(root).host
+        }
+        const headers = mcpHeaders(host)
+        if (!headers) {
+            console.error(`lunuc: nicht angemeldet bei ${host || '?'} - lunuc login ${host || '<host>'}`)
+            return 1
+        }
+        process.stdout.write(JSON.stringify(headers))
+        return 0
     },
 
     async logout() {

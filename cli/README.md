@@ -26,6 +26,21 @@ Every `lunuc login` creates a token named "CLI <computer name>". They are listed
 "Zugriffstokens und Geräte" (last use, ip address) and can be revoked there; admins can also see the
 tokens of all users.
 
+## Quick start (one step)
+
+```bash
+mkdir lixs && cd lixs
+lunuc init lixs.ch      # sign in, pull, connect Claude Code (MCP)
+claude                  # trust the folder once - "/mcp" shows the server "lunuc"
+```
+
+`lunuc init` asks for the scopes `lunuc:files` (files) and `lunuc:mcp` (tools of the MCP server
+`system/ai/mcp`, with the rights of the user's role, never the shell). It writes `.mcp.json` with
+`"headersHelper": "lunuc mcp-headers"`: Claude Code gets the token at connect time from
+`~/.config/lunuc`, the token is never stored in the project. `.claude/settings.local.json` approves the
+server. Without `lunuc:mcp` (role without the capability `access_tokens`, older server) the agent works
+with the files only. `lunuc mcp` writes and tests the connection again in an existing project.
+
 ## Usage
 
 ```bash

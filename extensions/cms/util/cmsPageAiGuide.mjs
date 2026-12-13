@@ -64,10 +64,18 @@ talk about output, they do not apply here:**
   \`dataResolver\` = \`dataResolver.json\`, \`script\` = \`script.js\`,
   \`serverScript\` = \`serverScript.js\`, \`style\` = \`style.css\`.
 - Tools mentioned there (\`getDocumentation\`, \`describeCollection\`,
-  \`validateComponent\`, \`queryData\`) are not available. "Load the documentation"
-  means: read the file in \`${AI_GUIDE_DOCS_FOLDER}/\`. Collections and generic types that a
-  dataResolver uses must already exist on the website - keep the ones that are
-  used, do not invent new ones; ask the user when a new data source is needed.
+  \`validateComponent\`, \`queryData\`, \`renderComponent\`): if the MCP server
+  \`lunuc\` is connected (\`lunuc init\` sets it up in \`.mcp.json\`), use them - they
+  run on the website with the rights of the user: check a changed \`template.json\` /
+  \`dataResolver.json\` with \`validateComponent\` (pass the file contents) before
+  \`lunuc push\`, look at the result with \`renderComponent\` after the push, look up real
+  data and field names with \`describeCollection\` / \`queryData\`. Do not change pages
+  with \`updateEntity\` while working in this folder - edit the files and push them,
+  otherwise the files and the website drift apart. Without the MCP server "load the
+  documentation" means: read the file in \`${AI_GUIDE_DOCS_FOLDER}/\`.
+- Collections and generic types that a dataResolver uses must already exist on the
+  website - keep the ones that are used, do not invent new ones; ask the user when a
+  new data source is needed.
 - Everything about the parts themselves (syntax, expressions, \`$for\`, escaping,
   data shapes, Util helpers) applies 1:1.
 

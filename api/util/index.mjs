@@ -17,7 +17,7 @@ import path from 'path'
 import fs from "fs";
 import {pubsubHooked} from '../subscription.mjs'
 import crypto from 'crypto'
-import {ONE_DAY_IN_MS, SECRET_KEY, TRACK_IP_HEADER} from '../constants/index.mjs'
+import {ONE_DAY_IN_MS, SECRET_KEY, TRACK_IP_HEADER, LOCAL_REQUEST_HEADER} from '../constants/index.mjs'
 const PASSWORD_MIN_LENGTH = 8
 
 const ROOT_DIR = path.resolve()
@@ -374,18 +374,30 @@ const Util = {
      */
     /**
      * True only for a request from this machine itself: the connection comes from a loopback address and,
-     * when it came through the web server's proxy (which always sets x-track-ip to the client address and
-     * strips a client supplied value), that client address is a loopback address too. A request from the
-     * LAN, VPN or internet is never local, also not on the developer machine. Internal calls (callApi,
+     * when it came through the web server's proxy (it always sets x-track-ip), the proxy has marked it
+     * with x-lunuc-local-request (the proxy's connection and all forwarding addresses are loopback, a
+     * client supplied marker is removed). A direct request may not name another origin address either.
+     * A request from the LAN, VPN or internet is never local, also not on the developer machine. Internal calls (callApi,
      * protocol 'internal') are not local: they run on behalf of a user whose own request decides.
+     * Requests of a browser (Origin / Sec-Fetch-Site header) are never local either: a page in a
+     * browser on this machine - the headless Chrome of renderComponent / browserControl, or any site
+     * opened on the developer machine - could otherwise reach the local-only functions.
      */
     isLocalRequest: (req) => {
         const loopback = ip => ['127.0.0.1', '::1'].indexOf(String(ip || '').trim().replace(/^::ffff:/, '')) >= 0
         if (!req || req.protocol === 'internal' || !loopback(req.socket && req.socket.remoteAddress)) {
             return false
         }
-        const client = req.headers && (req.headers[TRACK_IP_HEADER] || req.headers['x-forwarded-for'])
-        return !client || loopback(String(client).split(',')[0])
+        const headers = req.headers || {}
+        if (headers.origin || headers['sec-fetch-site']) {
+            return false
+        }
+        if (headers[TRACK_IP_HEADER]) {
+            // through the proxy of the web server
+            return headers[LOCAL_REQUEST_HEADER] === '1'
+        }
+        return !headers.forwarded && ['x-forwarded-for', 'x-real-ip'].every(name =>
+            !headers[name] || String(headers[name]).split(',').every(loopback))
     },
 
     invalidateKeyValueCache: (userId, key) => {

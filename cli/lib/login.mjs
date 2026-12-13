@@ -7,6 +7,10 @@ import os from 'os'
 import crypto from 'crypto'
 import {spawn} from 'child_process'
 import {whoami} from './api.mjs'
+import {checkMcp, MCP_SCOPE} from './mcp.mjs'
+
+// what the browser login asks for; the server grants the ones the user may have
+export const LOGIN_SCOPES = ['lunuc:files', MCP_SCOPE]
 
 const TIMEOUT_MS = 5 * 60 * 1000
 
@@ -42,7 +46,7 @@ const readBody = (req) => new Promise((resolve, reject) => {
 /**
  * @returns {token, username, scopes, expiresAt}
  */
-export const browserLogin = ({host, adminPath = '/admin', log = console.log}) => new Promise((resolve, reject) => {
+export const browserLogin = ({host, adminPath = '/admin', log = console.log, scopes = LOGIN_SCOPES}) => new Promise((resolve, reject) => {
     const state = crypto.randomBytes(24).toString('base64url')
     let timer
     const server = http.createServer(async (req, res) => {
@@ -80,7 +84,7 @@ export const browserLogin = ({host, adminPath = '/admin', log = console.log}) =>
     // port 0: the system picks a free one; only the loopback interface
     server.listen(0, '127.0.0.1', () => {
         const {port} = server.address()
-        const url = `${host}${adminPath}/profile/cli-login?` + new URLSearchParams({port: String(port), state, device: os.hostname()})
+        const url = `${host}${adminPath}/profile/cli-login?` + new URLSearchParams({port: String(port), state, device: os.hostname(), scopes: scopes.join(' ')})
         log(`Browser wird geöffnet … bitte anmelden und Zugriff erlauben.`)
         if (process.env.LUNUC_NO_BROWSER || !openBrowser(url)) {
             log(`Falls sich kein Browser öffnet, diese Adresse aufrufen:\n  ${url}`)
@@ -136,5 +140,7 @@ export const tokenLogin = async ({host, token}) => {
         throw new Error('Das ist kein lunuc-Zugriffstoken (beginnt mit lunuc_pat_)')
     }
     const username = await whoami(host, {token})
-    return {token, username, scopes: ['lunuc:files'], expiresAt: null}
+    // the scopes of a token can't be read with the token itself - the mcp server tells whether it has lunuc:mcp
+    const mcp = await checkMcp(host, token)
+    return {token, username, scopes: mcp.ok ? ['lunuc:files', MCP_SCOPE] : ['lunuc:files'], expiresAt: null}
 }

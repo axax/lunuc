@@ -1,0 +1,113 @@
+/**
+ * MCP server of a lunuc site for AI agents (Claude Code, ...): the api system/ai/mcp, signed in with
+ * the token of "lunuc login" (scope lunuc:mcp). The token is never written into the project: Claude Code
+ * gets it at connect time from "lunuc mcp-headers" (headersHelper in .mcp.json).
+ */
+import fs from 'fs'
+import path from 'path'
+import {getCredential} from './config.mjs'
+import {CLI_VERSION} from './api.mjs'
+
+export const MCP_SCOPE = 'lunuc:mcp'
+export const MCP_SERVER_NAME = 'lunuc'
+const MCP_PATH = '/lunucapi/system/ai/mcp'
+
+export const mcpUrl = (host) => host + MCP_PATH
+
+const readJson = (file) => {
+    try {
+        return JSON.parse(fs.readFileSync(file, 'utf8'))
+    } catch (e) {
+        return null
+    }
+}
+
+const writeJson = (file, data) => {
+    fs.mkdirSync(path.dirname(file), {recursive: true})
+    fs.writeFileSync(file, JSON.stringify(data, null, 2) + '\n')
+}
+
+const rpc = async (host, token, method, params, id) => {
+    let response
+    try {
+        response = await fetch(mcpUrl(host), {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json, text/event-stream',
+                'Authorization': 'Bearer ' + token,
+                'User-Agent': 'lunuc-cli/' + CLI_VERSION
+            },
+            body: JSON.stringify({jsonrpc: '2.0', id, method, params})
+        })
+    } catch (e) {
+        return {status: 0, error: `${host} ist nicht erreichbar (${e.cause && e.cause.code || e.message})`}
+    }
+    let body = null
+    try {
+        body = await response.json()
+    } catch (e) {
+    }
+    if (!response.ok || !body || body.error) {
+        return {status: response.status, error: body && body.error ? body.error.message : `HTTP ${response.status}`}
+    }
+    return {status: response.status, result: body.result}
+}
+
+/**
+ * does the MCP server answer with this token?
+ * @returns {ok, tools: [name], serverInfo} or {ok: false, status, error}
+ */
+export const checkMcp = async (host, token) => {
+    const init = await rpc(host, token, 'initialize', {
+        protocolVersion: '2025-06-18', capabilities: {}, clientInfo: {name: 'lunuc-cli', version: CLI_VERSION}
+    }, 1)
+    if (init.error) {
+        return {ok: false, status: init.status, error: init.error}
+    }
+    const list = await rpc(host, token, 'tools/list', {}, 2)
+    return {
+        ok: true,
+        serverInfo: init.result.serverInfo,
+        tools: list.result && Array.isArray(list.result.tools) ? list.result.tools.map(t => t.name) : []
+    }
+}
+
+/**
+ * .mcp.json (server "lunuc", merged into an existing file) and .claude/settings.local.json (the server
+ * is approved, so Claude Code does not ask on every new project)
+ * @returns [path] the written files
+ */
+export const writeMcpConfig = (root, host) => {
+    const mcpFile = path.join(root, '.mcp.json')
+    const mcp = readJson(mcpFile) || {}
+    mcp.mcpServers = mcp.mcpServers || {}
+    mcp.mcpServers[MCP_SERVER_NAME] = {
+        type: 'http',
+        url: mcpUrl(host),
+        // prints {"Authorization": "Bearer <token>"} - the token stays in ~/.config/lunuc
+        headersHelper: 'lunuc mcp-headers'
+    }
+    writeJson(mcpFile, mcp)
+
+    const settingsFile = path.join(root, '.claude', 'settings.local.json')
+    const settings = readJson(settingsFile) || {}
+    const enabled = new Set(settings.enabledMcpjsonServers || [])
+    enabled.add(MCP_SERVER_NAME)
+    settings.enabledMcpjsonServers = [...enabled]
+    writeJson(settingsFile, settings)
+    return ['.mcp.json', '.claude/settings.local.json']
+}
+
+/**
+ * headers for Claude Code (headersHelper): the host comes from CLAUDE_CODE_MCP_SERVER_URL, the
+ * argument or the project
+ * @returns {Authorization} or null if not logged in
+ */
+export const mcpHeaders = (host) => {
+    const credential = host && getCredential(host)
+    if (!credential || !credential.token) {
+        return null
+    }
+    return {Authorization: 'Bearer ' + credential.token}
+}

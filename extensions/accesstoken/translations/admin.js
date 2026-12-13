@@ -33,7 +33,8 @@ export const translations = {
         'AccessToken.cliNoScope': 'Dein Benutzer darf keine Tokens für das CLI erstellen. Bitte wende dich an einen Administrator.',
         'AccessToken.cliSending': 'Token wird an das CLI übergeben …',
         'AccessToken.unknownDevice': 'unbekanntes Gerät',
-        'AccessToken.scopeFilesDescription': 'Seiten, CronJobs, Hooks, APIs … als Dateien exportieren und importieren, mit deinen Rechten'
+        'AccessToken.scopeFilesDescription': 'Seiten, CronJobs, Hooks, APIs … als Dateien exportieren und importieren, mit deinen Rechten',
+        'AccessToken.scopeMcpDescription': 'KI-Agents (z. B. Claude Code) dürfen die Werkzeuge des MCP-Servers nutzen, mit deinen Rechten - nie die Shell des Servers'
     },
     en: {
         'AccessToken.title': 'Access tokens and devices',
@@ -69,6 +70,7 @@ export const translations = {
         'AccessToken.cliNoScope': 'Your user may not create tokens for the cli. Please contact an administrator.',
         'AccessToken.cliSending': 'Handing the token over to the cli …',
         'AccessToken.unknownDevice': 'unknown device',
-        'AccessToken.scopeFilesDescription': 'export and import pages, cronjobs, hooks, apis … as files, with your rights'
+        'AccessToken.scopeFilesDescription': 'export and import pages, cronjobs, hooks, apis … as files, with your rights',
+        'AccessToken.scopeMcpDescription': 'AI agents (e.g. Claude Code) may use the tools of the MCP server, with your rights - never the shell of the server'
     }
 }

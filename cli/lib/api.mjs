@@ -93,6 +93,19 @@ export const checkServer = async (host) => {
     return (checked[host] = {version: info.version, newer: isNewerVersion(info.version, CLI_VERSION)})
 }
 
+/**
+ * the address the site really answers on: "lixs.ch" often redirects to "www.lixs.ch", and a POST does
+ * not survive a redirect
+ */
+export const resolveHost = async (host) => {
+    try {
+        const response = await fetch(host + '/robots.txt', {redirect: 'follow', headers: {'User-Agent': 'lunuc-cli/' + CLI_VERSION}})
+        return new URL(response.url).origin
+    } catch (e) {
+        return host
+    }
+}
+
 export const whoami = async (host, options) => {
     const data = await graphql(host, '{me{username}}', null, options)
     return data.me && data.me.username

@@ -4,7 +4,7 @@ import {sendError} from './file.mjs'
 import {Socket} from 'net'
 import {clientAddress} from '../../util/host.mjs'
 import {getGatewayIp} from '../../util/gatewayIp.mjs'
-import {FORWARDED_FOF_HEADER, HOSTRULE_HEADER, TRACK_IP_HEADER} from '../../api/constants/index.mjs'
+import {FORWARDED_FOF_HEADER, HOSTRULE_HEADER, TRACK_IP_HEADER, LOCAL_REQUEST_HEADER} from '../../api/constants/index.mjs'
 import {API_CONNECT_HOST} from '../../util/apiHost.mjs'
 import {SERVER_TIMING_ENABLED, timingEntry, eventLoopEntry} from '../../util/serverTiming.mjs'
 
@@ -67,8 +67,29 @@ const INTERNAL_ONLY_HEADERS = [
     HOSTRULE_HEADER.toLowerCase(),
     'x-forwarded-server',
     'x-forwarded-proto',
-    'x-forwarded-host'
+    'x-forwarded-host',
+    LOCAL_REQUEST_HEADER
 ]
+
+/*
+ Request from this machine itself: the connection and every address the request names as its
+ origin are loopback addresses. Stricter than clientAddress, which trusts the forwarding headers
+ of every private network address (a device in the same LAN could claim to be 127.0.0.1).
+ */
+const isLoopback = ip => ['127.0.0.1', '::1'].includes(String(ip || '').trim().replace(/^::ffff:/, ''))
+const isLocalChain = (req) => {
+    const headers = req.headers || {}
+    if (headers.forwarded || !isLoopback(req.socket?.remoteAddress)) {
+        return false
+    }
+    return [FORWARDED_FOF_HEADER, TRACK_IP_HEADER, 'x-real-ip'].every(name =>
+        !headers[name] || String(headers[name]).split(',').every(isLoopback))
+}
+const setLocalRequestHeader = (headers, req) => {
+    if (isLocalChain(req)) {
+        headers[LOCAL_REQUEST_HEADER] = '1'
+    }
+}
 
 const stripInternalHeaders = (headers) => {
     for (const key of Object.keys(headers)) {
@@ -217,6 +238,7 @@ export const proxyWsToApiServer = (req, socket, head) => {
         forwardHeaders[FORWARDED_FOF_HEADER] = clientAddress(req)
         // the api prefers x-track-ip - never pass a client supplied value through
         forwardHeaders[TRACK_IP_HEADER] = forwardHeaders[FORWARDED_FOF_HEADER]
+        setLocalRequestHeader(forwardHeaders, req)
 
         // Defense in depth: header values could in principle contain CRLF
         // depending on the incoming protocol (see containsCrlf comment
@@ -272,6 +294,7 @@ const executeProxyRequest = (originalReq, originalRes, options, state) => {
     newHeaders[FORWARDED_FOF_HEADER] = clientAddress(originalReq)
     // the api prefers x-track-ip - never pass a client supplied value through
     newHeaders[TRACK_IP_HEADER] = newHeaders[FORWARDED_FOF_HEADER]
+    setLocalRequestHeader(newHeaders, originalReq)
     newHeaders['x-forwarded-proto'] = originalReq.isHttps ? 'https' : 'http'
     newHeaders['x-forwarded-host'] = host
     if (tries > 0) {

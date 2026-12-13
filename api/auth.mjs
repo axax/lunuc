@@ -162,7 +162,8 @@ export const auth = {
                     await HookAsync.call('requestContext', {req, res, db})
                 }
 
-                // a login limited to lunuc: scopes only works for POST /graphql (see api/util/accessScope.mjs)
+                // a login limited to lunuc: scopes only works for POST /graphql and the apis of its scopes
+                // (see api/util/accessScope.mjs)
                 if (isScopedContext(req.context) && !isScopedRequestAllowed(req)) {
                     removeLogin(req.context)
                 }

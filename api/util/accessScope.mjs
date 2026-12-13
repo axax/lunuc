@@ -7,13 +7,15 @@
  * keep their unlimited login exactly as before (accessScope had no function for them).
  *
  * A limited login
- * - only works for POST /graphql (api/auth.mjs removes the login on every other route and on
- *   websockets, api/subscription.mjs)
+ * - only works for POST /graphql and POST to the apis of its scopes ("apis", under every
+ *   API_PREFIX) - api/auth.mjs removes the login on every other route and on websockets
+ *   (api/subscription.mjs)
  * - may only call the root fields of its scopes (checkScopedOperation in graphqlExecute.mjs)
  * - never gets the capabilities in SCOPED_DENIED_CAPABILITIES (Util.userHasCapability) - the
  *   operations of a scope don't need them, so this is a second line of defense
  * Everything else is unchanged: the rights of the user (role, ownerGroup, ...) apply as usual.
  */
+import config from '../../gensrc/config.mjs'
 import {
     CAPABILITY_RUN_COMMAND, CAPABILITY_MANAGE_BACKUPS, CAPABILITY_MANAGE_USER_ROLE, CAPABILITY_MANAGE_USER_GROUP,
     CAPABILITY_SET_INITIAL_PASSWORD, CAPABILITY_BULK_EDIT, CAPABILITY_BULK_EDIT_SCRIPT, CAPABILITY_MANAGE_COLLECTION
@@ -22,8 +24,8 @@ import {
 export const LUNUC_SCOPE_PREFIX = 'lunuc:'
 
 /**
- * name -> {description, operations: root fields of Query / Mutation, requires: the user needs one of
- * these capabilities to get a token with this scope}. Extensions can add scopes with registerAccessScope.
+ * name -> {description, operations: root fields of Query / Mutation, apis: api slugs the login may
+ * POST to, requires: the user needs one of these capabilities to get a token with this scope}. Extensions can add scopes with registerAccessScope.
  */
 const scopes = {
     'lunuc:files': {
@@ -39,6 +41,12 @@ const scopes = {
             // pages with collection version (extensions/cms)
             'exportCmsPages', 'importCmsPages'
         ]
+    },
+    'lunuc:mcp': {
+        description: 'AI agents (Claude Code, ...) via the MCP server: tools by the role of the user, never the shell',
+        requires: ['access_tokens'],
+        operations: ['me'],
+        apis: ['system/ai/mcp']
     }
 }
 
@@ -69,10 +77,25 @@ export const isScopedContext = (context) => getLunucScopes(context).length > 0
 export const scopeAllowsCapability = (context, capability) =>
     !isScopedContext(context) || SCOPED_DENIED_CAPABILITIES.indexOf(capability) < 0
 
+const API_PREFIXES = (Array.isArray(config.API_PREFIX) ? config.API_PREFIX : [config.API_PREFIX]).filter(Boolean)
+
 /**
- * true if the routes of a request may use a limited login (only POST /graphql)
+ * true if the route of a request may use a limited login: POST /graphql, or POST to an api of
+ * one of its scopes (/<API_PREFIX>/<slug>)
  */
-export const isScopedRequestAllowed = (req) => req.method === 'POST' && req.path === '/graphql'
+export const isScopedRequestAllowed = (req, context = req.context) => {
+    if (req.method !== 'POST') {
+        return false
+    }
+    if (req.path === '/graphql') {
+        return true
+    }
+    const match = /^\/([^/]+)\/(.+?)\/?$/.exec(req.path || '')
+    if (!match || API_PREFIXES.indexOf(match[1]) < 0) {
+        return false
+    }
+    return getLunucScopes(context).some(scope => scopes[scope] && (scopes[scope].apis || []).indexOf(match[2]) >= 0)
+}
 
 const allowedOperations = (context) => {
     const allowed = new Set(['__typename'])
