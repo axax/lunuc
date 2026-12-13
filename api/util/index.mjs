@@ -17,7 +17,7 @@ import path from 'path'
 import fs from "fs";
 import {pubsubHooked} from '../subscription.mjs'
 import crypto from 'crypto'
-import {ONE_DAY_IN_MS, SECRET_KEY} from '../constants/index.mjs'
+import {ONE_DAY_IN_MS, SECRET_KEY, TRACK_IP_HEADER} from '../constants/index.mjs'
 const PASSWORD_MIN_LENGTH = 8
 
 const ROOT_DIR = path.resolve()
@@ -372,6 +372,22 @@ const Util = {
      * (generic resolver, delete). Exactly this key - a plain prefix match would also
      * clear keys that start with the same name.
      */
+    /**
+     * True only for a request from this machine itself: the connection comes from a loopback address and,
+     * when it came through the web server's proxy (which always sets x-track-ip to the client address and
+     * strips a client supplied value), that client address is a loopback address too. A request from the
+     * LAN, VPN or internet is never local, also not on the developer machine. Internal calls (callApi,
+     * protocol 'internal') are not local: they run on behalf of a user whose own request decides.
+     */
+    isLocalRequest: (req) => {
+        const loopback = ip => ['127.0.0.1', '::1'].indexOf(String(ip || '').trim().replace(/^::ffff:/, '')) >= 0
+        if (!req || req.protocol === 'internal' || !loopback(req.socket && req.socket.remoteAddress)) {
+            return false
+        }
+        const client = req.headers && (req.headers[TRACK_IP_HEADER] || req.headers['x-forwarded-for'])
+        return !client || loopback(String(client).split(',')[0])
+    },
+
     invalidateKeyValueCache: (userId, key) => {
         const ownPrefix = keyValueCacheKey(userId, key, '')
         Cache.notifyClear([ownPrefix])
