@@ -1,8 +1,6 @@
 import React from 'react'
 import {loadTypeFilesTypes, exportTypeFilesAsZip, importTypeFilesFromZip} from '../util/typeFiles'
 import PropTypes from 'prop-types'
-import ManageCollectionClones from '../components/types/ManageCollectionClones'
-import SyncCollectionDialog from '../components/types/SyncCollectionDialog'
 import ExportDialog from '../components/types/ExportDialog'
 import ImportDialog from '../components/types/ImportDialog'
 import {
@@ -14,7 +12,6 @@ import {
     Typography,
     Switch,
     SimpleSelect,
-    TextField,
     SimpleDialog,
     SimpleTable,
     Row,
@@ -32,7 +29,6 @@ import {
     SaveIcon,
     Divider,
     Paper,
-    SyncIcon,
     Tooltip,
     InfoIcon
 } from 'ui/admin'
@@ -56,17 +52,14 @@ import {deepMerge} from 'util/deepMerge.mjs'
 import DomUtil from 'client/util/dom.mjs'
 import {_t} from 'util/i18n.mjs'
 const {ADMIN_BASE_URL, LANGUAGES} = config
-import {COLLECTIONS_QUERY} from '../constants/admin.mjs'
 import GenericForm from '../components/GenericForm'
 import {client, clearFetchById} from '../middleware/graphql'
 import styled from '@emotion/styled'
 import {
     CAPABILITY_BULK_EDIT,
     CAPABILITY_BULK_EDIT_SCRIPT,
-    CAPABILITY_MANAGE_COLLECTION,
     CAPABILITY_ADMIN_OPTIONS
 } from '../../util/capabilities.mjs'
-import SelectCollection from '../components/types/SelectCollection'
 import {parseOrElse} from '../util/json.mjs'
 import {isFieldVisibleForCurrentUser} from '../util/user.mjs'
 import BulkEdit from '../components/BulkEdit'
@@ -182,17 +175,12 @@ class TypesContainer extends React.Component {
             selectedRows: {},
             confirmDialog: {open:false},
             viewSettingDialog: undefined,
-            viewSyncDialog: undefined,
             viewFilterDialog: undefined,
-            manageColDialog: undefined,
-            confirmCloneColDialog: undefined,
             dataToBulkEdit: null,
             createEditDialog: undefined,
             createEditDialogOption: null,
             dataToEdit: null,
             data: null,
-            collectionName: '',
-            collectionEmpty: false,
             simpleDialog: false,
             filter: this.pageParams.filter,
             filterHistoryOpen: false,
@@ -632,16 +620,6 @@ class TypesContainer extends React.Component {
                                 icon: 'download'
                             })
 
-                        if (this.types[type].collectionClonable && this.types[type].entryClonable) {
-                            entryActions.push(
-                                {
-                                    divider:true,
-                                    name: _t('TypesContainer.syncEntry'),
-                                    disabled: (item.status == 'deleting' || item.status == 'updating'),
-                                    onClick: this.handleSyncClick.bind(this, item),
-                                    icon: <SyncIcon/>
-                                })
-                        }
                         Hook.call('TypeTableEntryAction', {type, actions: entryActions, item, container: this})
 
                         dynamic._action = <SimpleMenu mini items={entryActions}/>
@@ -651,8 +629,6 @@ class TypesContainer extends React.Component {
                 })
             }
             const asort = sort.split(' ')
-
-            const capaManageCollections = Util.hasCapability({userData: _app_.user}, CAPABILITY_MANAGE_COLLECTION)
 
 
             /* HOOK */
@@ -696,21 +672,6 @@ class TypesContainer extends React.Component {
                     icon:'refresh'
                 }]
 
-            if (this.types[type].collectionClonable) {
-                actions.push({
-
-                    divider:true,
-                    name: _t('TypesContainer.createNewVersion'), onClick: () => {
-                        this.setState({confirmCloneColDialog: true})
-                    }, icon:'addList'
-                })
-                actions.push({
-                    name: _t('TypesContainer.manageVersion'), onClick: () => {
-                        this.setState({manageColDialog: true})
-                    }, icon:'editList'
-                })
-            }
-
             const multiSelectActions = [{name: _t('TypesContainer.delete'), value: 'delete', icon: 'delete'}]
 
             if(Util.hasCapability({userData: _app_.user}, CAPABILITY_BULK_EDIT) && hasFieldsForBulkEdit(type)){
@@ -745,15 +706,6 @@ class TypesContainer extends React.Component {
                                 count={data.total}
                                 rowsPerPage={limit} page={page}
                                 orderBy={asort[0]}
-                                header={this.types[type].collectionClonable &&
-                                    capaManageCollections &&
-                                    <SelectCollection type={type}
-                                                      onChange={(e) => {
-                                                          this.goTo({_version: e.target.value})
-                                                          this.setSettingsForType(type, {_version: e.target.value})
-                                                      }}
-                                                      _version={_version} />
-                                }
                                 actions={actionColumn?null:actions}
                                 stickyFooter={selectedLength > 0}
                                 footer={<div style={{display: 'flex', alignItems: 'center', minHeight: '48px'}}>
@@ -803,10 +755,6 @@ class TypesContainer extends React.Component {
             createEditDialog,
             viewSettingDialog,
             viewFilterDialog,
-            viewSyncDialog,
-            dataToSync,
-            confirmCloneColDialog,
-            manageColDialog,
             dataToBulkEdit,
             confirmDialog,
             createEditDialogOption
@@ -831,7 +779,7 @@ class TypesContainer extends React.Component {
         let prettyFilter = this.getPrettyFilter()
 
 
-        let viewSettingDialogProps, editDialogProps, manageColDialogProps, viewFilterDialogProps
+        let viewSettingDialogProps, editDialogProps, viewFilterDialogProps
 
         if (viewFilterDialog !== undefined) {
 
@@ -949,20 +897,6 @@ class TypesContainer extends React.Component {
             }
         }
 
-        if (manageColDialog !== undefined) {
-            manageColDialogProps = {
-                title: _t('TypesContainer.manageVersion'),
-                fullScreen: true,
-                open: this.state.manageColDialog,
-                onClose: this.handleViewCollectionClose,
-                actions: [{
-                    key: 'ok',
-                    label: 'Ok',
-                    type: 'primary'
-                }],
-                children: <ManageCollectionClones type={type}/>
-            }
-        }
         const selectedLength = Object.keys(this.state.selectedRows).length
         const {description, searchOnKeyDown} = this.types[type]
 
@@ -1139,24 +1073,6 @@ class TypesContainer extends React.Component {
                 {confirmDialog.text}
             </SimpleDialog>,
             dataToBulkEdit && <BulkEdit dataToBulkEdit={dataToBulkEdit} type={type} parentContainer={this} setKeyValue={this.props.setKeyValue}/>,
-            confirmCloneColDialog !== undefined &&
-            <SimpleDialog key="confirmClonCol" open={confirmCloneColDialog} onClose={this.handleCloneClollection}
-                          actions={[{key: 'cancel', label: _t('core.cancel')}, {
-                              key: 'create',
-                              label: _t('TypesContainer.create'),
-                              type: 'primary'
-                          }]}
-                          title={_t('TypesContainer.createNewVersion')}>
-                <TextField fullWidth={true} value={this.state.collectionName} onChange={(e) => {
-                    this.setState({collectionName: e.target.value})
-                }} placeholder={_t('TypesContainer.enterVersionName')}/>
-
-                <SimpleSwitch label={_t('TypesContainer.createEmptyVersion')}
-                              onChange={(e) => {
-                                  this.setState({collectionEmpty: e.target.checked})
-                              }}
-                              checked={this.state.collectionEmpty}/>
-            </SimpleDialog>,
             this.state.exportDialog && this.pageParams.type &&
             <ExportDialog key="exportDialog" open={true}
                           type={this.pageParams.type}
@@ -1190,10 +1106,6 @@ class TypesContainer extends React.Component {
             createEditDialog !== undefined && <TypeEdit key="editDialog" {...editDialogProps}/>,
             viewSettingDialog !== undefined && <SimpleDialog key="settingDialog" {...viewSettingDialogProps}/>,
             viewFilterDialog !== undefined && <SimpleDialog key="settingDialog" {...viewFilterDialogProps}/>,
-            manageColDialog !== undefined && <SimpleDialog key="collectionDialog" {...manageColDialogProps}/>,
-            viewSyncDialog !== undefined && <SyncCollectionDialog entries={dataToSync} open={viewSyncDialog} onClose={()=>{
-                this.setState({viewSyncDialog:false})
-            }} _version={this.pageParams._version} type={type}/>,
             window.opener && this.pageParams.opener && selectedLength > 0 &&
             <div key="appbarSpacer" style={{height: 88}}/>,
             window.opener && this.pageParams.opener && selectedLength > 0 &&
@@ -1532,7 +1444,9 @@ class TypesContainer extends React.Component {
             sort: s || typeSettings.sort || '',
             filter: f || typeSettings.filter || '',
             view: view || typeSettings.view || '',
-            _version: v || typeSettings._version || 'default',
+            // a version of the data only if asked for in the url (?_version=staging) - otherwise the one of
+            // the browser (cookie, hostrule), see client/util/dataVersion.mjs
+            _version: v && v !== 'undefined' && v !== 'null' ? v : undefined,
             includeFields
         }
         result.type = type
@@ -2049,38 +1963,6 @@ class TypesContainer extends React.Component {
         }
     }
 
-    cloneCollection({type, name, empty}) {
-        if (type) {
-            client.mutate({
-                mutation: `mutation cloneCollection($type:String!,$name:String,$empty:Boolean){cloneCollection(type:$type,name:$name,empty:$empty){collection{name}}}`,
-                variables: {name, type, empty},
-                update: (store, {data}) => {
-
-                    if (data.cloneCollection && data.cloneCollection.collection) {
-
-                        const variables = {filter: '^' + type + '_.*'}
-
-                        // Read the data from the cache for this query.
-                        const storeData = store.readQuery({
-                            query: COLLECTIONS_QUERY,
-                            variables
-                        })
-                        if (storeData.collections) {
-                            const newData = {...storeData.collections, results: [...storeData.collections.results]}
-
-                            newData.results.push(data.cloneCollection.collection)
-                            store.writeQuery({
-                                query: COLLECTIONS_QUERY,
-                                variables,
-                                data: {...storeData, collections: newData}
-                            })
-                        }
-                    }
-                }
-            })
-        }
-    }
-
     goTo(args) {
         const {baseUrl} = this.props
         const {
@@ -2101,7 +1983,7 @@ class TypesContainer extends React.Component {
             view
         } = Object.assign({}, this.pageParams, args)
 
-        this.props.history.push(`${baseUrl ? baseUrl : ADMIN_BASE_URL + '/' + (location.pathname.indexOf('/typesblank/') >= 0 ? 'typesblank' : 'types') + (type ? '/' + type : '')}?p=${page}&l=${limit}&s=${sort}&f=${encodeURIComponent(filter)}&v=${_version}${fixType ? '&fixType=' + fixType : ''}${includeFields ? '&includeFields=' + includeFields : ''}${title ? '&title=' + encodeURIComponent(title) : ''}${meta ? '&meta=' + meta : ''}${multi ? '&multi=' + multi : ''}${baseFilter ? '&baseFilter=' + encodeURIComponent(baseFilter) : ''}${prettyFilter ? '&prettyFilter=' + encodeURIComponent(prettyFilter) : ''}${opener?'&opener=true':''}${view?'&view='+view:''}`)
+        this.props.history.push(`${baseUrl ? baseUrl : ADMIN_BASE_URL + '/' + (location.pathname.indexOf('/typesblank/') >= 0 ? 'typesblank' : 'types') + (type ? '/' + type : '')}?p=${page}&l=${limit}&s=${sort}&f=${encodeURIComponent(filter)}${_version ? '&v=' + _version : ''}${fixType ? '&fixType=' + fixType : ''}${includeFields ? '&includeFields=' + includeFields : ''}${title ? '&title=' + encodeURIComponent(title) : ''}${meta ? '&meta=' + meta : ''}${multi ? '&multi=' + multi : ''}${baseFilter ? '&baseFilter=' + encodeURIComponent(baseFilter) : ''}${prettyFilter ? '&prettyFilter=' + encodeURIComponent(prettyFilter) : ''}${opener?'&opener=true':''}${view?'&view='+view:''}`)
     }
 
     getPrettyFilter() {
@@ -2434,10 +2316,6 @@ class TypesContainer extends React.Component {
         })
     }
 
-    handleSyncClick = (data) => {
-        this.setState({viewSyncDialog: true, dataToSync: [data]})
-    }
-
     handleEditDataClick = (data, options ={}) => {
 
         //load missing data if needed
@@ -2528,14 +2406,6 @@ class TypesContainer extends React.Component {
         this.setState({confirmDialog: {open:false}, selectAllRows: false, selectedRows: {}})
     }
 
-    handleCloneClollection = (action) => {
-        if (action && action.key === 'create') {
-            const {type} = this.pageParams
-            this.cloneCollection({type, name: this.state.collectionName, empty: this.state.collectionEmpty})
-        }
-        this.setState({confirmCloneColDialog: false, collectionName: ''})
-    }
-
 
     // position of the edited entry in the loaded list (previous / next buttons in the edit dialog)
     getEditNavigation = (dataToEdit, option) => {
@@ -2575,10 +2445,6 @@ class TypesContainer extends React.Component {
         if(typeDefinition && typeDefinition.onlyRequestedFields) {
             this.getData(this.pageParams, true)
         }
-    }
-
-    handleViewCollectionClose = (action) => {
-        this.setState({manageColDialog: false})
     }
 }
 

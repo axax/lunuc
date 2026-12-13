@@ -12,6 +12,7 @@ import config from '../../../gensrc/config.mjs'
 import sharp from 'sharp'
 import exif from 'exif-reader'
 import {isMediaPrivate} from '../../../util/mediaFile.mjs'
+import {runRequestContext, versionEntryIds} from '../../../api/util/versionOverlay.mjs'
 
 export const removeInvalidProperties = function (obj) {
     for (const i in obj) {
@@ -216,10 +217,11 @@ function deleteFiles(files) {
 
 
 // resolves which media ids still exist, ids = null checks the whole collection
+// incl. media that only exist in a version of the data (staging): their files are needed when it is applied
 async function getExistingMediaIds(db, ids = null) {
-    const found = await db.collection('Media').distinct('_id', ids ? {
-        _id: {$in: ids.map(id => new ObjectId(id))}
-    } : {})
+    const filter = ids ? {_id: {$in: ids.map(id => new ObjectId(id))}} : {}
+    const found = await runRequestContext({}, () => db.collection('Media').distinct('_id', filter))
+    found.push(...await versionEntryIds(db, 'Media', filter))
 
     return new Set(found.map(id => id.toString()))
 }

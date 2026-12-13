@@ -11,6 +11,7 @@ import {
     CAPABILITY_MANAGE_CMS_TEMPLATE, CAPABILITY_MANAGE_CMS_ELEMENTS, CAPABILITY_CMS_PAGE_FILES,
     CAPABILITY_MANAGE_CMS_SERVER_CODE
 } from './constants/index.mjs'
+import {addVersionedTrigger} from '../../api/subscription.mjs'
 import renderReact from './renderReact.mjs'
 import {getCmsPage} from './util/cmsPage.mjs'
 import {resolveData} from './util/dataResolver.mjs'
@@ -23,6 +24,30 @@ import {PAGE_APP_MANIFEST_PATH, PAGE_APPS_PATH, PAGE_APP_KEY_PREFIX, pageAppKey,
 registerTypeFiles('CmsPage', cmsPageTypeFilesHandler)
 
 const PORT = (process.env.PORT || 3000)
+
+// a version of the data (staging) was applied to live or discarded: the cached pages are outdated
+// (rare, so the whole page cache - all namespaces)
+const clearPageCacheOf = collections => {
+    if (collections.includes('CmsPage')) {
+        Cache.clearStartWith('cmsPage-')
+    }
+}
+// a page changed in a version of the data (staging) is not announced to the editors of live
+addVersionedTrigger('cmsPageChanged')
+
+// staging overview (admin): links to a page live and in the version (/@version/slug)
+Hook.on('dataVersionEntries', ({version, collection, entries}) => {
+    if (collection !== 'CmsPage') return
+    entries.forEach(entry => {
+        const slug = (entry.doc || entry.live || {}).slug
+        if (typeof slug !== 'string') return
+        if (entry.live) entry.url = '/' + slug
+        if (entry.doc) entry.previewUrl = '/@' + version + '/' + slug
+    })
+})
+
+Hook.on('dataVersionApplied', ({applied}) => clearPageCacheOf(applied.map(a => a.collection)))
+Hook.on('dataVersionReset', ({collections}) => clearPageCacheOf(collections))
 
 // Hook to add mongodb resolver
 // imported pages (Types > CmsPage > Import): the cached versions are outdated

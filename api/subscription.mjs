@@ -7,10 +7,88 @@ import {parseCookies} from './util/parseCookies.mjs'
 import {decodeToken} from './util/jwt.mjs'
 import {validateContextUser, removeLogin} from './util/userSession.mjs'
 import {isScopedContext} from './util/accessScope.mjs'
+import {getCurrentVersion, isVersionedCollection, runRequestContext} from './util/versionOverlay.mjs'
+import {requestVersionContext, chosenVersion} from './util/requestVersion.mjs'
 
 // the default PubSub is based on EventEmitters. It can easily
 // be replaced with one different one, e.g. Redis
 const pubsub = new PubSub()
+
+/*
+ Versions of the data (staging): a websocket has the version of its page (cookie / host / variable _version,
+ like a request - api/util/requestVersion.mjs). Data events (subscribe<Type> of a versioned type and the
+ triggers added with addVersionedTrigger) only reach the subscribers of the version they were published in:
+ an event published in a version carries its version (symbol on a copy of the payload), an event without it is
+ live. Other events (notifications, chat, output of a run, ...) are not data of a version and reach everybody.
+ Live is unchanged: its payloads are not copied and its subscribers only skip the events of a version
+ */
+const VERSION_OF_EVENT = Symbol('lunucVersion')
+const versionedTriggers = new Set()
+export const addVersionedTrigger = triggerName => versionedTriggers.add(triggerName)
+const isVersionedTrigger = triggerName => versionedTriggers.has(triggerName) ||
+    (triggerName.startsWith('subscribe') && isVersionedCollection(triggerName.substring(9)))
+
+// the payload of an event published in a version of the data carries the version
+const payloadOfVersion = (triggerName, payload) => {
+    const version = getCurrentVersion()
+    if (!version || !payload || typeof payload !== 'object' || payload[VERSION_OF_EVENT] ||
+        !isVersionedTrigger(String(triggerName))) {
+        return payload
+    }
+    const copy = {...payload}
+    Object.defineProperty(copy, VERSION_OF_EVENT, {value: version})
+    return copy
+}
+
+const publishUnversioned = pubsub.publish.bind(pubsub)
+pubsub.publish = (triggerName, payload) => publishUnversioned(triggerName, payloadOfVersion(triggerName, payload))
+
+// the iterator of a subscription to data events only gets the events of the version of the subscriber
+const filterIterator = (iterator, accept) => ({
+    async next() {
+        while (true) {
+            const result = await iterator.next()
+            if (result.done || accept(result.value)) return result
+        }
+    },
+    return: value => iterator.return ? iterator.return(value) : Promise.resolve({value, done: true}),
+    throw: error => iterator.throw ? iterator.throw(error) : Promise.reject(error),
+    [Symbol.asyncIterator]() {
+        return this
+    }
+})
+const asyncIterableIteratorUnversioned = pubsub.asyncIterableIterator.bind(pubsub)
+pubsub.asyncIterableIterator = triggers => {
+    const iterator = asyncIterableIteratorUnversioned(triggers)
+    const names = Array.isArray(triggers) ? triggers : [triggers]
+    if (!names.some(name => isVersionedTrigger(String(name)))) {
+        return iterator
+    }
+    const version = getCurrentVersion()
+    return filterIterator(iterator, payload => {
+        const eventVersion = payload && payload[VERSION_OF_EVENT]
+        // events of other (not versioned) triggers of the same subscription are live
+        return version ? eventVersion === version : !eventVersion
+    })
+}
+
+// version of the data of a websocket operation: variable _version, else cookie / host (only with view_staging)
+const versionOfOperation = async (db, webSocket, context, variables) => {
+    if (variables && variables._version) {
+        const version = await chosenVersion(db, context, variables._version)
+        if (version !== undefined) return version || undefined
+    }
+    const req = webSocket.upgradeReq
+    if (!req) return undefined
+    return (await requestVersionContext(db, {headers: req.headers, context})).version
+}
+
+// subscribe in the version of the operation: the resolvers create their iterator in it
+const subscribeInVersion = (...args) => {
+    const contextValue = args.length === 1 ? args[0] && args[0].contextValue : args[3]
+    const version = contextValue && contextValue.dataVersion
+    return runRequestContext(version ? {version} : {}, () => subscribe(...args))
+}
 
 //const connectedClients = new Set()
 const delayedPubsubs = []
@@ -37,7 +115,7 @@ const createSubscriptionServer = ({server, schema, rootValue}) => {
         {
             schema,
             execute,
-            subscribe,
+            subscribe: subscribeInVersion,
             rootValue,
             onConnect: (connectionParams, webSocket, context) => {
                 //connectedClients.add(webSocket)
@@ -71,6 +149,8 @@ const createSubscriptionServer = ({server, schema, rootValue}) => {
                 // clientId is unique per client. it is also unique if more than one tab is used in the same browser
 
                 context.clientId = payload.clientId
+
+                context.dataVersion = await versionOfOperation(server._db, webSocket, context, context.variables)
 
                 // [2.] keep last context on socket
                 webSocket._context = context
@@ -107,6 +187,9 @@ const createSubscriptionServer = ({server, schema, rootValue}) => {
 // if pubsubDelayed is used it will be published after the current request has completed
 const pubsubDelayed = {
     publish: async (triggerName, payload, context) => {
+        // the version of the data is kept for the later publish (outside of the request)
+        payload = payloadOfVersion(triggerName, payload)
+
         // publish to current connections
         pubsub.publish(triggerName, payload)
 

@@ -3,6 +3,7 @@
     {
       "description": "",
       "name": "Media",
+      "collectionClonable": true,
       "entryClonable": true,
       "searchIndex": {
         "title": ["name"],
@@ -273,6 +274,7 @@
     },
     {
       "name": "MediaGroup",
+      "collectionClonable": true,
       "entryClonable": true,
       "fields": [
         {

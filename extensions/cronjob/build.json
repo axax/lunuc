@@ -2,6 +2,7 @@
   "types": [
     {
       "name": "CronJob",
+      "collectionClonable": true,
       "entryClonable": true,
       "access": {
         "create": {

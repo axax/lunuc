@@ -1,5 +1,5 @@
 import {ObjectId} from 'mongodb'
-import GenericResolver, {buildCollectionName} from '../../../api/resolver/generic/genericResolver.mjs'
+import GenericResolver from '../../../api/resolver/generic/genericResolver.mjs'
 import Cache from '../../../util/cache.mjs'
 import request from '../../../api/util/request.mjs'
 import ApiUtil from '../../../api/util/index.mjs'
@@ -247,12 +247,11 @@ export const resolveData = async ({db, context, dataResolver, scope, nosession, 
                         let entries
                         if (segment.keyValues.length <= 10) {
                             // Performance: plain find on the unique index {createdBy, key} instead of the
-                            // full GenericResolver pipeline (aggregation, count, query hint). Same collection
-                            // (type versions), same match hook and the same value conversion as
+                            // full GenericResolver pipeline (aggregation, count, query hint). Same collection,
+                            // same match hook and the same value conversion as
                             // GenericResolver / postQueryConvert (non-string values are stringified)
                             Hook.call('enhanceTypeMatch', {type: 'KeyValue', context, match})
-                            const collectionName = await buildCollectionName(db, context, 'KeyValue')
-                            entries = await db.collection(collectionName).find(match, {projection: {_id: 0, key: 1, value: 1}}).toArray()
+                            entries = await db.collection('KeyValue').find(match, {projection: {_id: 0, key: 1, value: 1}}).toArray()
                             for (const entry of entries) {
                                 if (entry.value && entry.value.constructor !== String) {
                                     entry.value = JSON.stringify(entry.value)

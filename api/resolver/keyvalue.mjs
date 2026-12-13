@@ -63,13 +63,6 @@ const updateKeyValueGlobal = async ({_id, key, value, ispublic, createdBy, owner
         invalidateKeyValueGlobals(db, [res && res.key, key].filter(Boolean))
         invalidateKeyValueGlobals(db, before.map(doc => doc.key).filter(k => k && k !== (res && res.key)), {immediate: true})
 
-            // another version was set live: cached pages, data resolver results etc. of the previous one are
-            // stored under keys without the version (cmsPage-live-..., custom cache keys) - drop everything once.
-            // Rare admin action, a cold cache afterwards is the price
-            if (res && res.key === 'TypesSelectedVersions') {
-                Cache.clearAll()
-            }
-
         if(res){
            // publish every change; the subscription filter below decides who may
            // actually receive non-public entries (public / own / ownerGroup / manage)

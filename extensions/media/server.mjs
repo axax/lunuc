@@ -26,6 +26,7 @@ import GenericResolver from "../../api/resolver/generic/genericResolver.mjs";
 import {createMatchForCurrentUser} from '../../api/util/dbquery.mjs'
 import {findMediaUsages, ensureMediaReferences} from './resolver/mediaRefMap.mjs'
 import {ApiError} from '../../api/error.mjs'
+import {getCurrentVersion, assertLiveWritable} from '../../api/util/versionOverlay.mjs'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 const {UPLOAD_DIR, UPLOAD_URL} = config
@@ -51,19 +52,27 @@ Hook.on('createUserRoles', ({userRoles}) => {
     })
 })
 
+/*
+ The files of a media exist once for live and all versions of the data (staging). In a version they are
+ not touched - live still uses them: a deleted media goes to the trash and the private flag renames the
+ file only when the version is applied. Files of media uploaded in a version and discarded go to the trash.
+ */
+const trashFiles = ids => moveMediaFilesToTrash(ids).catch(e => console.error('moveMediaFilesToTrash', e))
+
 // Hook when an entry of the type Media was deleted: the files go to the trash (restorable for
 // MEDIA_TRASH_DAYS). Only the really deleted entries - the requested ids can contain entries
 // the user wasn't allowed to delete
 Hook.on('typeDeleted_Media', ({ids, deletedDocuments}) => {
-    const deletedIds = deletedDocuments ? deletedDocuments.map(d => d._id.toString()) : ids
-    moveMediaFilesToTrash(deletedIds).catch(e => console.error('moveMediaFilesToTrash', e))
+    if (!getCurrentVersion()) {
+        trashFiles(deletedDocuments ? deletedDocuments.map(d => d._id.toString()) : ids)
+    }
 })
 
 // the file must follow the private flag (rename to private<id> / back). Only when the field is
 // part of the create/update: no db query and no file access for all other updates - files that
 // don't match the flag from earlier are fixed by the media cleanup (syncAllPrivateMediaFiles)
 const syncVisibility = async ({result}) => {
-    if (!result || result.private === undefined) {
+    if (!result || result.private === undefined || getCurrentVersion()) {
         return
     }
     try {
@@ -74,6 +83,37 @@ const syncVisibility = async ({result}) => {
 }
 Hook.on('typeCreated_Media', syncVisibility)
 Hook.on('typeUpdated_Media', syncVisibility)
+
+// staging overview (admin): link to the file of a public media
+Hook.on('dataVersionEntries', ({collection, entries}) => {
+    if (collection !== 'Media') return
+    entries.forEach(entry => {
+        const doc = entry.doc || entry.live
+        if (doc && !isMediaPrivate(doc.private)) {
+            const url = `${UPLOAD_URL}/${doc._id}/-/${encodeURIComponent(doc.name || 'datei')}`
+            if (entry.live) entry.url = url
+            if (entry.doc) entry.previewUrl = url
+        }
+    })
+})
+
+Hook.on('dataVersionApplied', ({applied}) => {
+    const media = applied.filter(entry => entry.collection === 'Media')
+    const deleted = media.filter(entry => entry.action === 'delete').map(entry => String(entry._id))
+    if (deleted.length) {
+        trashFiles(deleted)
+    }
+    media.filter(entry => entry.action !== 'delete' && entry.after && entry.after.private !== undefined &&
+        isMediaPrivate(entry.after.private) !== isMediaPrivate(entry.before && entry.before.private))
+        .forEach(entry => syncVisibility({result: entry.after}))
+})
+
+Hook.on('dataVersionReset', ({removed}) => {
+    const created = removed.filter(entry => entry.collection === 'Media' && entry.created).map(entry => String(entry._id))
+    if (created.length) {
+        trashFiles(created)
+    }
+})
 
 // a media that is still used (CmsPage, GenericData, settings ...) can't be deleted - the usages
 // have to be removed first. An admin can delete it anyway with the mutation forceDeleteMedia
@@ -187,7 +227,16 @@ const mayUpdateMedia = async (db, context, id) => {
 Hook.on('FileUpload', async ({db, req, context, file, data, response}) => {
     let replaceMode = false, isPrivate = isMediaPrivate(data.private)
 
+    if (data.createMediaEntry !== false && !data.uploadDir) {
+        // protected live: checked before the file is written (the entry could not be created afterwards)
+        assertLiveWritable('Media')
+    }
+
     if(data._id){
+        // the file exists once for live and all versions of the data - replaced in a version, live would show it
+        if (getCurrentVersion()) {
+            throw new Error('Auf Staging kann eine Datei nicht ersetzt werden – bitte neu hochladen und in der Seite austauschen.')
+        }
         // replacing an existing file needs a login - for visitors without login the
         // ownership check can't tell one visitor's upload from another one's
         if (!req.context || !req.context.id) {

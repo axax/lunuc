@@ -17,10 +17,8 @@ import net from 'net'
 import tls from 'tls'
 import dns from 'dns'
 import crypto from 'crypto'
-import {createRequire} from 'module'
 import {isPrivateAddress, isPrivateHostname} from '../../util/networkGuard.mjs'
 
-const require = createRequire(import.meta.url)
 
 export const IDLE_CONNECTION_MS = 60 * 1000
 export const IDLE_SESSION_MS = 30 * 60 * 1000
@@ -817,14 +815,19 @@ export class FtpConnection {
 /* ------------------------------------------------------------------ SFTP connection (optional, needs ssh2) */
 
 let ssh2Module
-export const sftpAvailable = () => {
+let ssh2Loading = null
+// async dynamic import - "require" does not exist in ES modules
+const loadSsh2 = async () => {
     if (ssh2Module === undefined) {
-        try {
-            ssh2Module = require('ssh2')
-        } catch (e) {
-            ssh2Module = null
+        if (!ssh2Loading) {
+            ssh2Loading = import('ssh2').then(m => {ssh2Module = m.default || m}).catch(() => {ssh2Module = null})
         }
+        await ssh2Loading
     }
+    return ssh2Module
+}
+export const sftpAvailable = async () => {
+    await loadSsh2()
     return !!ssh2Module
 }
 
@@ -856,7 +859,8 @@ export class SftpConnection {
     }
 
     async connect() {
-        if (!sftpAvailable()) {
+        await loadSsh2()
+        if (!ssh2Module) {
             throw new FtpError('SFTP ist auf diesem Server nicht verfügbar (npm-Paket "ssh2" fehlt).', 'SFTP_UNAVAILABLE')
         }
         const {opts} = this

@@ -7,6 +7,8 @@ import Hook from '../util/hook.cjs'
 import Util from './util/index.mjs'
 import {registerTrs} from '../util/i18nServer.mjs'
 import {createAllIndexesAndWait, getIndexFingerprint} from './index/indexes.mjs'
+import {installVersionOverlay, VERSIONED_CORE_COLLECTIONS} from './util/versionOverlay.mjs'
+import {getTypes} from '../util/types.mjs'
 
 
 
@@ -212,6 +214,10 @@ export const dbConnection = (dburl, cb, extraOptions) => {
         }
         // names collection, operation and size in the error when a document exceeds the BSON size limit
         installMongoSizeGuard()
+        // versions of the data (staging): types with collectionClonable and the core collections with their
+        // own schema (KeyValueGlobal), see util/versionOverlay.mjs
+        installVersionOverlay([...Object.values(getTypes()).filter(type => type.collectionClonable).map(type => type.name),
+            ...VERSIONED_CORE_COLLECTIONS])
         const client = new MongoClient(urlParts[0], options)
         attachMongoMonitor(client)
         console.log(`Start connecting to db ${dburl} (compressors: ${options.compressors || 'none'})... ${new Date() - _app_.start}ms`)

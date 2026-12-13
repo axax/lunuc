@@ -26,7 +26,7 @@ A Type can be define in the build.json of an extension. Types can also have refe
 **Type properties**
 * name = Name of the type
 * fields = An array of the fields
-* collectionClonable = If true the whole collection of the type is cloneable
+* collectionClonable = If true the type has versions of its data (staging): a version only stores what was changed, created or deleted in it, everything else comes from live (api/util/versionOverlay.mjs, overview /admin/staging)
 * entryClonable = If true a single data record is cloneable
 * genResolver = If set to false the resolver is not generated automatically
 * mutationResult = The type that is returned after a mutation (default is {TypeName}Status)

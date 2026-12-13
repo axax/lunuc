@@ -11,6 +11,7 @@ import {promisify} from 'node:util'
 import jwt from 'jsonwebtoken'
 import {ObjectId} from 'mongodb'
 import {getBestMatchingHostRule} from '../../util/hostrules.mjs'
+import {runRequestContext} from '../../api/util/versionOverlay.mjs'
 
 export const OIDC_SCOPE = 'openid'
 const KEY_NAME = 'OAuthOidcSigningKey'
@@ -139,7 +140,9 @@ const buildKey = privatePem => {
 
 export const getSigningKey = db => {
     if (!keyPromise) {
-        keyPromise = (async () => {
+        // the key of the installation: always the one of live, also when a request of a version of the
+        // data (staging) loads it first (KeyValueGlobal is versioned)
+        keyPromise = runRequestContext({}, async () => {
             if (process.env.LUNUC_OIDC_PRIVATE_KEY) {
                 return buildKey(process.env.LUNUC_OIDC_PRIVATE_KEY.replace(/\\n/g, '\n'))
             }
@@ -157,7 +160,7 @@ export const getSigningKey = db => {
                 {upsert: true})
             const winner = await db.collection('KeyValueGlobal').findOne({key: KEY_NAME}, {projection: {value: 1}})
             return buildKey(winner.value)
-        })().catch(e => {
+        }).catch(e => {
             keyPromise = null
             throw e
         })

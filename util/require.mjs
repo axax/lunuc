@@ -174,7 +174,11 @@ export const createScriptForWorker = (importPath) => {
                 if(this.db){
                     return this.db
                 }
-                const {MONGO_URL,dbConnection} = await requireAsync('@api/database.mjs')                
+                const {MONGO_URL,dbConnection} = await requireAsync('@api/database.mjs')
+                // version of the data (staging) of the request that started the worker - the worker runs
+                // for this one request only (api/util/versionOverlay.mjs setDefaultVersionContext)
+                const {setDefaultVersionContext} = await requireAsync('@api/util/versionOverlay.mjs')
+                setDefaultVersionContext(workerData.versionContext)
                 return await (new Promise((resolve) => {
                     dbConnection(MONGO_URL,(err, db, client)=>{
                         if(err){

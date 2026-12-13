@@ -44,17 +44,12 @@ function parseCacheOptions(cache) {
     }
 }
 
-export const buildCollectionName = async (db, context, typeName, _version) => {
-
-    if (!_version) {
-        const values = await Util.keyValueGlobalMap(db, context, ['TypesSelectedVersions'])
-        if (values && values['TypesSelectedVersions']) {
-            _version = values['TypesSelectedVersions'][typeName]
-        }
-    }
-
-    return typeName + (_version && _version !== 'default' ? '_' + _version : '')
-}
+/*
+ The collection of a type is its name: a version of the data (staging) is not a collection of its own
+ but the live collection seen through the changes of the version - the version of the request is
+ applied by api/util/versionOverlay.mjs to every query. The argument _version (graphql variable) is
+ applied for the whole operation in api/util/graphqlExecute.mjs, here it is only removed from the data.
+ */
 
 
 async function resolveReferences(typeName, result, db, context) {
@@ -269,7 +264,7 @@ const GenericResolver = {
             ...otherOptions
         } = options
 
-        const collectionName = await buildCollectionName(db, context, typeName, _version)
+        const collectionName = typeName
         const userCanManageOtherUsers = await Util.userHasCapability(db, context, CAPABILITY_MANAGE_OTHER_USERS)
 
         // limit for list queries of visitors without login from graphql clients (graphqlInfo is
@@ -617,7 +612,7 @@ const GenericResolver = {
             throw new Error('lang on context is missing')
         }
 
-        const collectionName = await buildCollectionName(db, context, typeName, _version)
+        const collectionName = typeName
 
         let createdBy, username
         if (data.createdBy && data.createdBy !== context.id) {
@@ -779,7 +774,7 @@ const GenericResolver = {
         }
 
 
-        const collectionName = await buildCollectionName(db, context, typeName, _version)
+        const collectionName = typeName
 
         let match = {}
         if (!skipCheck && !await Util.userHasCapability(db, context, CAPABILITY_MANAGE_OTHER_USERS)) {
@@ -846,7 +841,7 @@ const GenericResolver = {
             }
         }
 
-        const collectionName = await buildCollectionName(db, context, typeName, _version)
+        const collectionName = typeName
 
 
         const $in = []
@@ -939,7 +934,7 @@ const GenericResolver = {
         }
 
 
-        const collectionName = await buildCollectionName(db, context, typeName, _version)
+        const collectionName = typeName
 
 
 
@@ -1101,7 +1096,7 @@ const GenericResolver = {
     cloneEntity: async (db, context, typeName, {_id, _version, ...rest}) => {
 
 
-        const collectionName = await buildCollectionName(db, context, typeName, _version)
+        const collectionName = typeName
         const collection = db.collection(collectionName)
 
         if (!_id) {

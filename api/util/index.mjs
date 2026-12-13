@@ -16,6 +16,7 @@ import {ensureDirectoryExistence} from '../../util/fileUtil.mjs'
 import path from 'path'
 import fs from "fs";
 import {pubsubHooked} from '../subscription.mjs'
+import {getCurrentVersion, versionKey} from './versionOverlay.mjs'
 import crypto from 'crypto'
 import {ONE_DAY_IN_MS, SECRET_KEY, TRACK_IP_HEADER, LOCAL_REQUEST_HEADER} from '../constants/index.mjs'
 const PASSWORD_MIN_LENGTH = 8
@@ -30,11 +31,13 @@ const KEYVALUE_DIR_ABS = path.join(BACKUP_DIR_ABS, 'keyvalues')
 // locations.
 const KEYVALUE_KEY_RE = /^[a-zA-Z0-9_-]+$/
 
-const safeKeyValueFileName = (key) => {
+// version: the value of a version of the data (staging) is stored in its own file, the file of live stays
+// untouched until the version is applied (see applyKeyValueGlobalVersionFiles)
+const safeKeyValueFileName = (key, version) => {
     if (typeof key !== 'string' || !KEYVALUE_KEY_RE.test(key)) {
         throw new Error(`Invalid key for file-backed KeyValueGlobal: "${key}"`)
     }
-    return `KeyValueGlobal_${key}.txt`
+    return `KeyValueGlobal_${key}${version ? '.' + version : ''}.txt`
 }
 
 // Also enforce this again on read (defense in depth): even if an
@@ -156,6 +159,10 @@ const refreshKeyValueGlobalCache = (db, key, {immediate, saved} = {}) => {
     Cache.notifyClear([prefix + '|'])
 
     const cacheKeys = keyValueGlobalCacheKeys(key)
+    if (!getCurrentVersion()) {
+        // live changed: versions of the data read it through live, their copies are outdated
+        Cache.removeFromNamespaces(cacheKeys)
+    }
     const cached = immediate ? [] : cacheKeys.filter(ck => Cache.peek(ck) !== undefined)
     if (!cached.length) {
         cacheKeys.forEach(ck => Cache.remove(ck))
@@ -419,6 +426,40 @@ const Util = {
         }
     },
 
+    /**
+     * A version of the data (api/util/dataVersion.mjs) was applied: file-backed values of the version
+     * (KeyValueGlobal_<key>.<version>.txt) become the files of live. Copied first, so the entry always points
+     * to an existing file, the file of the version is removed afterwards. Runs on live (runLive).
+     * @param docs the applied documents of KeyValueGlobal
+     */
+    applyKeyValueGlobalVersionFiles: async (db, version, docs) => {
+        for (const doc of docs) {
+            if (!doc || typeof doc.value !== 'string' || typeof doc.key !== 'string' || !KEYVALUE_KEY_RE.test(doc.key) ||
+                doc.value !== '@FILE:' + safeKeyValueFileName(doc.key, version)) {
+                continue
+            }
+            const versionFile = resolveKeyValueFilePath(safeKeyValueFileName(doc.key, version))
+            const liveName = safeKeyValueFileName(doc.key)
+            await writeKeyValueFileAtomic(resolveKeyValueFilePath(liveName), await fs.promises.readFile(versionFile))
+            await db.collection('KeyValueGlobal').updateOne({_id: doc._id}, {$set: {value: '@FILE:' + liveName}})
+            refreshKeyValueGlobalCache(db, doc.key, {immediate: true})
+            await fs.promises.unlink(versionFile).catch(() => {})
+        }
+    },
+
+    /**
+     * Entries of a version of the data were discarded: removes their files (KeyValueGlobal_<key>.<version>.txt)
+     * @param docs the discarded documents of KeyValueGlobal
+     */
+    removeKeyValueGlobalVersionFiles: async (version, docs) => {
+        for (const doc of docs) {
+            if (doc && typeof doc.key === 'string' && KEYVALUE_KEY_RE.test(doc.key) &&
+                doc.value === '@FILE:' + safeKeyValueFileName(doc.key, version)) {
+                await fs.promises.unlink(resolveKeyValueFilePath(safeKeyValueFileName(doc.key, version))).catch(() => {})
+            }
+        }
+    },
+
     setKeyValue: async (db, context, key, value, options) => {
         if (Util.isUserLoggedIn(context) || (options && options.allowAnonymousUser)) {
 
@@ -488,7 +529,7 @@ const Util = {
                 // safeKeyValueFileName throws if "key" contains characters
                 // outside of [a-zA-Z0-9_-] (e.g. "../", "/") - this prevents
                 // path traversal on write.
-                const fileName = safeKeyValueFileName(key)
+                const fileName = safeKeyValueFileName(key, getCurrentVersion())
                 const fileAbs = resolveKeyValueFilePath(fileName)
                 // awaited (tmp file + rename) BEFORE the db update and the cache
                 // invalidation below - otherwise a reader could load the new
@@ -528,13 +569,6 @@ const Util = {
                 immediate: newOption.immediate,
                 saved: savedText !== undefined ? {text: savedText, ispublic: !!newOption.ispublic, parsed} : undefined
             })
-
-            // another version was set live: cached pages, data resolver results etc. of the previous one are
-            // stored under keys without the version (cmsPage-live-..., custom cache keys) - drop everything once.
-            // Rare admin action, a cold cache afterwards is the price
-            if (key === 'TypesSelectedVersions') {
-                Cache.clearAll()
-            }
 
             if(newOption.publish && updateData.ispublic){
 
@@ -633,6 +667,8 @@ const Util = {
         }
 
         const cacheKeyFor = (k) => keyValueGlobalCacheKey(k, allOptions)
+        // loads running in a version of the data (staging) are never shared with loads of live
+        const inFlightKeyFor = (k) => versionKey(cacheKeyFor(k))
 
         // Keys are served from the cache individually: only the keys that are
         // missing get loaded. Previously a single missing key caused ALL keys
@@ -662,7 +698,7 @@ const Util = {
         const waitFor = []
         const toLoad = []
         for (const k of missingKeys) {
-            const inFlight = allOptions.cache ? keyValueGlobalInFlight.get(cacheKeyFor(k)) : undefined
+            const inFlight = allOptions.cache ? keyValueGlobalInFlight.get(inFlightKeyFor(k)) : undefined
             if (inFlight) {
                 waitFor.push(inFlight.promise.then(v => { map[k] = v }))
             } else {
@@ -683,7 +719,7 @@ const Util = {
                     // avoid unhandled rejections for entries nobody else waits on
                     entry.promise.catch(() => {})
                     entries[k] = entry
-                    keyValueGlobalInFlight.set(cacheKeyFor(k), entry)
+                    keyValueGlobalInFlight.set(inFlightKeyFor(k), entry)
                 }
             }
             try {
@@ -703,7 +739,7 @@ const Util = {
                 throw e
             } finally {
                 for (const k of toLoad) {
-                    const key = cacheKeyFor(k)
+                    const key = inFlightKeyFor(k)
                     if (entries[k] && keyValueGlobalInFlight.get(key) === entries[k]) {
                         keyValueGlobalInFlight.delete(key)
                     }

@@ -22,9 +22,8 @@ const slugContextCacheKeyPart = (hostrule) => {
     return '-ctx:' + (hostrule.slugContext || '') + (extra ? '+' + extra : '') + (fallbackDefault ? '+fb' : '')
 }
 
-// Without _version the page comes from the version that is live (TypesSelectedVersions, see
-// buildCollectionName) - that is not necessarily "default". Both used to share 'cmsPage-default-...':
-// an editor opening @default/<slug> while another version is live filled the entry visitors read.
+// _version: a page of a version of the data (/@staging/<slug>) - cached apart from the live page
+// (the cache of a request in a version has its own namespace as well, see util/cache.mjs)
 export const getCmsPageCacheKey = ({_version, slug, host, inEditor, hostrule, includeNonPublic}) => {
     return 'cmsPage-' + (_version ? _version + '-' : 'live-') + slug +
         (host ? '-' + host : '') +

@@ -27,6 +27,7 @@ import {Worker} from 'node:worker_threads'
 import Cache from '../../../util/cache.mjs'
 import {registerWatchdogActivity} from '../../../util/eventLoopWatchdog.mjs'
 import {reviveTransfer} from './dataResolverTransfer.mjs'
+import {getVersionContext} from '../../../api/util/versionOverlay.mjs'
 
 const ENABLED = process.env.LUNUC_DATARESOLVER_WORKER !== 'false'
 const WORKERS_PER_POOL = Math.max(1, parseInt(process.env.LUNUC_DATARESOLVER_WORKERS) || 1)
@@ -165,7 +166,8 @@ export const runDataResolverInWorker = (poolName, payload) => {
         slot.pending.set(id, {resolve, reject, timer, start: Date.now()})
         slot.worker.ref() // keep the process alive while runs are pending
         try {
-            slot.worker.postMessage({type: 'run', id, ...payload})
+            // the version of the data of the request (staging), applied again in the worker
+            slot.worker.postMessage({type: 'run', id, versionContext: getVersionContext(), ...payload})
         } catch (e) {
             // payload not transferable (e.g. a function in the context)
             slot.pending.delete(id)

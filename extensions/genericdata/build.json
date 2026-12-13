@@ -2,6 +2,7 @@
   "types": [
     {
       "name": "GenericDataDefinition",
+      "collectionClonable": true,
       "access": {
         "create": {
           "capability": "admin_options"
@@ -29,6 +30,7 @@
     },
     {
       "name": "GenericData",
+      "collectionClonable": true,
       "entryClonable": true,
       "searchIndex": true,
       "addMetaDataInQuery": true,

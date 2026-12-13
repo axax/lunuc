@@ -1,5 +1,6 @@
 import Hook from '../../../util/hook.cjs'
 import {ObjectId} from 'mongodb'
+import {getCurrentVersion, runRequestContext} from '../../../api/util/versionOverlay.mjs'
 
 /*
  Where is a media used? The collection MediaReference (type in ../build.json) has one entry per media
@@ -265,7 +266,8 @@ export const ensureMediaReferences = async (db, {force} = {}) => {
     if (!force && builtAt && Date.now() - builtAt < REBUILD_AFTER) {
         return
     }
-    building = buildReferences(db).catch(e => {
+    // own context (live, no request): the references of live, the time of the build in the KeyValueGlobal of live
+    building = runRequestContext({}, () => buildReferences(db)).catch(e => {
         console.error('MediaReference: build failed', e)
         pendingChanges = null
     }).finally(() => {
@@ -303,26 +305,45 @@ const updateReferencesOfDoc = async (db, collectionName, docId, deleted) => {
     return unchanged ? [] : [...new Set([...oldIds, ...newIds])].filter(id => !oldIds.has(id) || !newIds.has(id))
 }
 
+/*
+ The references are the ones of live: changes in a version of the data (staging) are not recorded (a media
+ only used in a version would otherwise stay "used" / one removed in a version would look unused), the
+ applied ones when the version is applied
+ */
 Hook.on(['typeUpdated', 'typeCreated', 'typeDeleted'], async ({data, result, deletedDocuments, ids, type, db}, name) => {
+    if (getCurrentVersion()) {
+        return
+    }
     if (type === 'GenericDataDefinition') {
         // definition changed (name/title/fields) -> reload lazily
         definitionCache.clear()
         return
     }
-    if (!db || !isSearchedCollection(type)) {
+    // ids of the changed documents
+    let docIds
+    if (name === 'typeDeleted') {
+        docIds = deletedDocuments ? deletedDocuments.map(d => d._id.toString()) : [].concat(ids || [])
+    } else {
+        const doc = name === 'typeCreated' ? (result || data) : data
+        docIds = doc && doc._id ? [doc._id.toString()] : []
+    }
+    await updateReferencesOfDocs(db, type, docIds, name === 'typeDeleted')
+})
+
+Hook.on('dataVersionApplied', async ({db, applied}) => {
+    if (applied.some(entry => entry.collection === 'GenericDataDefinition')) {
+        definitionCache.clear()
+    }
+    for (const entry of applied) {
+        await updateReferencesOfDocs(db, entry.collection, [String(entry._id)], entry.action === 'delete')
+    }
+})
+
+const updateReferencesOfDocs = async (db, type, docIds, deleted) => {
+    if (!db || !isSearchedCollection(type) || !docIds.length) {
         return
     }
     try {
-        // ids of the changed documents
-        let docIds
-        if (name === 'typeDeleted') {
-            docIds = deletedDocuments ? deletedDocuments.map(d => d._id.toString()) : [].concat(ids || [])
-        } else {
-            const doc = name === 'typeCreated' ? (result || data) : data
-            docIds = doc && doc._id ? [doc._id.toString()] : []
-        }
-        if (!docIds.length) return
-
         if (pendingChanges) {
             // a build is running: remember it, it is applied again when the build is done
             docIds.forEach(docId => pendingChanges.set(type + ':' + docId, {collectionName: type, docId}))
@@ -333,15 +354,15 @@ Hook.on(['typeUpdated', 'typeCreated', 'typeDeleted'], async ({data, result, del
         }
         const affected = new Set()
         for (const docId of docIds) {
-            (await updateReferencesOfDoc(db, type, docId, name === 'typeDeleted')).forEach(id => affected.add(id))
+            (await updateReferencesOfDoc(db, type, docId, deleted)).forEach(id => affected.add(id))
         }
         if (affected.size) {
             await updateMediaReferenceCounts(db, [...affected])
         }
     } catch (e) {
-        console.error('MediaReference: update failed', type, name, e.message)
+        console.error('MediaReference: update failed', type, e.message)
     }
-})
+}
 
 
 // ─── queries ──────────────────────────────────────────────────────────────────

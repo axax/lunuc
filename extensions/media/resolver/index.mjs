@@ -12,6 +12,7 @@ import {fileURLToPath} from 'url'
 import {ObjectId} from 'mongodb'
 import {sendMail} from '../../../api/util/mail.mjs'
 import {removeMediaScreenshots, removeMediaVariants, syncAllPrivateMediaFiles, mediaFileInTrash, restoreMediaFileFromTrash} from '../util/index.mjs'
+import {getCurrentVersion} from '../../../api/util/versionOverlay.mjs'
 import {ensureMediaReferences, updateMediaReferenceCounts} from './mediaRefMap.mjs'
 import GenericResolver from '../../../api/resolver/generic/genericResolver.mjs'
 import {pubsub} from '../../../api/subscription.mjs'
@@ -102,6 +103,10 @@ export default db => ({
         },
         deleteOnlyMediaFiles: async ({_id}, {context}) => {
             await Util.checkIfUserHasCapability(db, context, CAPABILITY_ADMIN_OPTIONS)
+            if (getCurrentVersion()) {
+                // the files exist once for live and all versions of the data
+                throw new Error('Not possible in a version of the data (staging) - the files are used by live')
+            }
 
             const result = []
 

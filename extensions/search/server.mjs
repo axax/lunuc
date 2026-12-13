@@ -4,6 +4,7 @@ import Hook from '../../util/hook.cjs'
 import {deepMergeToFirst} from '../../util/deepMerge.mjs'
 import {isIndexedType} from './util/config.mjs'
 import {queueReindex, queueRemove, queueDefinition} from './util/sync.mjs'
+import {getCurrentVersion, runRequestContext} from '../../api/util/versionOverlay.mjs'
 
 /*
  Search extension: keeps the collection SearchIndex (type and indexes in build.json) in sync with
@@ -20,24 +21,46 @@ Hook.on('schema', ({schemas}) => {
     schemas.push(schema)
 })
 
+/*
+ The index contains live only: changes in a version of the data (staging) are not indexed, the applied
+ ones when the version is applied. Queued in an own context (live, no request) - the delayed reindex
+ reads the documents later and must never see a version
+ */
+const queue = fn => runRequestContext({}, fn)
+
+const changed = (db, type, id) => {
+    if (type === 'GenericDataDefinition') {
+        // other searchable fields or access rules: reindex all entries of the type
+        queue(() => queueDefinition(db, id))
+    } else if (isIndexedType(type)) {
+        queue(() => queueReindex(db, type, id))
+    }
+}
+
 Hook.on('typeCreated', ({type, result, db}) => {
-    if (isIndexedType(type) && result && result._id) {
-        queueReindex(db, type, result._id)
+    if (!getCurrentVersion() && isIndexedType(type) && result && result._id) {
+        changed(db, type, result._id)
     }
 })
 
 Hook.on('typeUpdated', ({type, data, db}) => {
-    if (!data || !data._id) return
-    if (type === 'GenericDataDefinition') {
-        // other searchable fields or access rules: reindex all entries of the type
-        queueDefinition(db, data._id)
-    } else if (isIndexedType(type)) {
-        queueReindex(db, type, data._id)
+    if (!getCurrentVersion() && data && data._id) {
+        changed(db, type, data._id)
     }
 })
 
 Hook.on('typeDeleted', ({type, ids, db}) => {
-    if (isIndexedType(type)) {
-        queueRemove(db, type, ids)
+    if (!getCurrentVersion() && isIndexedType(type)) {
+        queue(() => queueRemove(db, type, ids))
+    }
+})
+
+Hook.on('dataVersionApplied', ({db, applied}) => {
+    for (const {collection, _id, action} of applied) {
+        if (action === 'delete') {
+            if (isIndexedType(collection)) queue(() => queueRemove(db, collection, [_id]))
+        } else {
+            changed(db, collection, _id)
+        }
     }
 })

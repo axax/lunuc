@@ -2,6 +2,7 @@ import React, {useState, useEffect} from 'react'
 import Util from '../util/index.mjs'
 import Hook from '../../util/hook.cjs'
 import {deepMerge} from "../../util/deepMerge.mjs";
+import {noteDataVersion} from '../util/dataVersion.mjs'
 
 
 const NetworkStatus = {
@@ -387,6 +388,8 @@ export const finalFetch = ({type = RequestType.query, cacheKey, id, timeout, que
 
                     if (r.ok) {
                         _app_.session = r.headers.get('x-session')
+                        // the response comes from a version of the data (staging) or live is protected: shown on the page
+                        noteDataVersion(r.headers.get('x-lunuc-version'), r.headers.get('x-lunuc-live-protected'))
 
                         r.json().then(response => {
                             finalizeRequest()

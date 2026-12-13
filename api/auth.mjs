@@ -6,6 +6,8 @@ import {contextByRequest, removeAuthCookies, setAuthCookies} from './util/sessio
 import {validateContextUser, removeLogin} from './util/userSession.mjs'
 import {isScopedContext, isScopedRequestAllowed} from './util/accessScope.mjs'
 import {USE_COOKIES} from './constants/index.mjs'
+import {runRequestContext} from './util/versionOverlay.mjs'
+import {requestVersionContext, chosenVersion, VERSION_HEADER, LIVE_PROTECTED_HEADER} from './util/requestVersion.mjs'
 import {ObjectId} from 'mongodb'
 import crypto from 'crypto'
 import HookAsync from '../util/hookAsync.mjs'
@@ -167,7 +169,20 @@ export const auth = {
                 if (isScopedContext(req.context) && !isScopedRequestAllowed(req)) {
                     removeLogin(req.context)
                 }
-                next()
+
+                // the version of the data (staging) the request works in - always run in a fresh
+                // context, so nothing carries over to the next request on the same connection
+                // req.chooseVersion: for the graphql variable _version (util/graphqlExecute.mjs)
+                req.chooseVersion = value => chosenVersion(db, req.context, value)
+                const versionContext = await requestVersionContext(db, req)
+                // the client shows that it works in a version, or that live is protected and where to
+                // work instead (client/util/dataVersion.mjs)
+                if (versionContext.version) {
+                    res.setHeader(VERSION_HEADER, versionContext.version)
+                } else if (versionContext.stagingVersion) {
+                    res.setHeader(LIVE_PROTECTED_HEADER, versionContext.stagingVersion)
+                }
+                runRequestContext(versionContext, next)
             } catch (e) {
                 next(e)
             }

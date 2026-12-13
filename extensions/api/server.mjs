@@ -14,6 +14,7 @@ import {isString} from '../../client/util/json.mjs'
 import {decodeToken} from '../../api/util/jwt.mjs'
 import {validateContextUser} from '../../api/util/userSession.mjs'
 import GenericResolver from '../../api/resolver/generic/genericResolver.mjs'
+import {getVersionContext, versionKey} from '../../api/util/versionOverlay.mjs'
 
 const CACHE_PREFIX = 'ExtensionsApi-'
 // unknown slugs (bots probing urls) are cached shortly, so they don't hit the db every time
@@ -41,10 +42,12 @@ const getApi = async ({slug, db}) => {
         return cachedData === NOT_FOUND ? null : cachedData
     }
 
-    let pending = pendingApis.get(cacheKey)
+    // a query in a version of the data (staging) is never shared with one of live
+    const pendingKey = versionKey(cacheKey)
+    let pending = pendingApis.get(pendingKey)
     if (!pending) {
-        pending = loadApi({slug, db, cacheKey}).finally(() => pendingApis.delete(cacheKey))
-        pendingApis.set(cacheKey, pending)
+        pending = loadApi({slug, db, cacheKey}).finally(() => pendingApis.delete(pendingKey))
+        pendingApis.set(pendingKey, pending)
     }
     return pending
 }
@@ -92,7 +95,8 @@ const getScriptRequireContext = () => scriptRequireContext || (scriptRequireCont
 // it is still compiled only once. A changed script is compiled again, the map is cleared on every api change.
 const compiledScripts = new Map()
 const getCompiledScript = (api) => {
-    const key = String(api._id)
+    // per version of the data too: live and staging requests don't recompile each other's script
+    const key = versionKey(String(api._id))
     let compiled = compiledScripts.get(key)
     if (!compiled || compiled.script !== api.script) {
         compiled = {
@@ -184,7 +188,7 @@ const runApiScript = ({api, slug, db, req, res, startTime}) => {
                         url:req.url,
                         query:req.query,
                         context: req.context
-                    }}}})
+                    }}, versionContext: getVersionContext()}})
 
                 let returnValue = {}
 
@@ -645,12 +649,19 @@ Hook.on('appready', ({app, db}) => {
 })
 
 
-// Hook when an Api is created, changed, cloned or deleted (also drops cached "not found" entries)
-Hook.on(['typeCreated_Api', 'typeUpdated_Api', 'typeCloned_Api', 'typeDeleted_Api'], () => {
+// Hook when an Api is created, changed, cloned or deleted (also drops cached "not found" entries) -
+// also in a version of the data (staging, the caches of all versions are cleared) and when a version is applied
+const clearApiCaches = () => {
     apiGeneration++
     compiledScripts.clear()
     // one call: each clearStartWith walks through the whole cache
     Cache.clearStartWith([CACHE_PREFIX, AUTH_CACHE_PREFIX, TOKEN_CACHE_PREFIX])
+}
+Hook.on(['typeCreated_Api', 'typeUpdated_Api', 'typeCloned_Api', 'typeDeleted_Api'], clearApiCaches)
+Hook.on(['dataVersionApplied', 'dataVersionReset'], ({applied, removed}) => {
+    if ((applied || removed).some(entry => entry.collection === 'Api')) {
+        clearApiCaches()
+    }
 })
 
 // Hook when an ApiToken is changed: e.g. a revoked or expired token is invalid immediately

@@ -378,6 +378,23 @@ export const hostListFromString = (host) =>{
 /*console.log(hostListFromString('main.onyou.ch'))
 console.log(hostListFromString('www.onyou.ch'))*/
 
+/*
+ A host of a version of the data (hostrule {version: "staging"}, e.g. staging.lixs.ch via subDomains): its
+ unfinished changes are not public - only logged in users with admin access see the version
+ (api/util/requestVersion.mjs), the web server sends everybody else to the login and keeps the host out of
+ search engines. {versionPublic: true}: the version is public (e.g. a preview for a customer without login)
+ */
+export const isPrivateVersionHost = hostrule => !!(hostrule && hostrule.version && hostrule.versionPublic !== true)
+
+/*
+ {stagingPublic: true} on a host that shows live: its staging version ({stagingVersion}, default "staging") is
+ shown to everybody who opens a link ?lunucVersion=<version> (cookie lunucVersion), also without login - e.g. a
+ preview for a customer. Everybody who knows the name sees the unpublished changes: use a name that is hard
+ to guess. Checked by the web server (server/server.mjs) and the api (api/util/requestVersion.mjs)
+ */
+export const publicLinkVersion = hostrule => hostrule && hostrule.stagingPublic === true ?
+    (typeof hostrule.stagingVersion === 'string' && hostrule.stagingVersion ? hostrule.stagingVersion : 'staging') : undefined
+
 export const getBestMatchingHostRule = (host, withCertContext=true, fallbackToGeneral = false) => {
     let hostrules = getHostRules(withCertContext, host)
     const hostsChecks = hostListFromString(host)

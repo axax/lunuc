@@ -18,7 +18,8 @@
 import config from '../../gensrc/config.mjs'
 import {
     CAPABILITY_RUN_COMMAND, CAPABILITY_MANAGE_BACKUPS, CAPABILITY_MANAGE_USER_ROLE, CAPABILITY_MANAGE_USER_GROUP,
-    CAPABILITY_SET_INITIAL_PASSWORD, CAPABILITY_BULK_EDIT, CAPABILITY_BULK_EDIT_SCRIPT, CAPABILITY_MANAGE_COLLECTION
+    CAPABILITY_SET_INITIAL_PASSWORD, CAPABILITY_BULK_EDIT, CAPABILITY_BULK_EDIT_SCRIPT, CAPABILITY_MANAGE_COLLECTION,
+    CAPABILITY_PUBLISH_STAGING
 } from '../../util/capabilities.mjs'
 
 export const LUNUC_SCOPE_PREFIX = 'lunuc:'
@@ -59,10 +60,14 @@ export const registerAccessScope = (name, definition) => {
 
 export const getAccessScopes = () => scopes
 
-// never granted to a limited login, whatever its role has
+// never granted to a limited login, whatever its role has.
+// publish_staging: a limited login (ai agent, cli) never applies or discards a version and on a host with
+// protectLive always works in the version (api/util/requestVersion.mjs) - a human with a normal login
+// takes the changes over to live (/admin/staging)
 export const SCOPED_DENIED_CAPABILITIES = [
     CAPABILITY_RUN_COMMAND, CAPABILITY_MANAGE_BACKUPS, CAPABILITY_MANAGE_USER_ROLE, CAPABILITY_MANAGE_USER_GROUP,
-    CAPABILITY_SET_INITIAL_PASSWORD, CAPABILITY_BULK_EDIT, CAPABILITY_BULK_EDIT_SCRIPT, CAPABILITY_MANAGE_COLLECTION
+    CAPABILITY_SET_INITIAL_PASSWORD, CAPABILITY_BULK_EDIT, CAPABILITY_BULK_EDIT_SCRIPT, CAPABILITY_MANAGE_COLLECTION,
+    CAPABILITY_PUBLISH_STAGING
 ]
 
 /**

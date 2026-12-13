@@ -29,7 +29,7 @@ import {useKeyValues, setKeyValue} from '../../util/keyvalue'
 import {
     CAPABILITY_MANAGE_TYPES,
     CAPABILITY_MANAGE_BACKUPS,
-    CAPABILITY_RUN_COMMAND, CAPABILITY_EXTRA_OPTIONS, CAPABILITY_EXPORT_IMPORT_DATA
+    CAPABILITY_RUN_COMMAND, CAPABILITY_EXTRA_OPTIONS, CAPABILITY_EXPORT_IMPORT_DATA, CAPABILITY_PUBLISH_STAGING
 } from '../../../util/capabilities.mjs'
 
 const {ADMIN_BASE_URL, APP_NAME} = config
@@ -225,6 +225,12 @@ const BaseLayout = props => {
 
     if (capabilities.indexOf(CAPABILITY_RUN_COMMAND) >= 0) {
         menuItems.push({name: 'Files', to: ADMIN_BASE_URL + '/files', auth: true, icon: <InsertDriveFileIcon/>})
+    }
+
+    if (capabilities.indexOf(CAPABILITY_PUBLISH_STAGING) >= 0) {
+        // changes of staging to review and apply (everybody else gets there from the staging badge)
+        const StagingIcon = getIconByKey('approval')
+        menuItems.push({name: 'Staging', to: ADMIN_BASE_URL + '/staging', auth: true, icon: <StagingIcon/>})
     }
 
     Hook.call('MenuMenu', {menuItems})

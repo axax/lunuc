@@ -1,4 +1,4 @@
-import GenericResolver, {buildCollectionName} from '../../../api/resolver/generic/genericResolver.mjs'
+import GenericResolver from '../../../api/resolver/generic/genericResolver.mjs'
 import {contentVersion, VERSIONED_FIELDS} from '../util/contentVersion.mjs'
 import Util from '../../../api/util/index.mjs'
 import ClientUtil from '../../../client/util/index.mjs'
@@ -24,17 +24,17 @@ import renderReact from '../renderReact.mjs'
 import {appendServerTiming, timingEntry, SERVER_TIMING_ENABLED} from '../../../util/serverTiming.mjs'
 import {createRequireForScript} from '../../../util/require.mjs'
 import {compileCached} from '../util/dataResolverCore.mjs'
+import {getCurrentVersion} from '../../../api/util/versionOverlay.mjs'
 import {checkCmsCodeFieldAccess, CMS_CODE_FIELDS} from '../util/serverCodeAccess.mjs'
 
 // the code fields of a page in the db (to check whether a user without manage_cms_template changes them)
-const loadCmsPageCodeFields = (db, context, _id, _version) => async () => {
+const loadCmsPageCodeFields = (db, _id) => async () => {
     if (!_id || !ObjectId.isValid(String(_id))) {
         return null
     }
     const projection = {dataResolver: 1}
     CMS_CODE_FIELDS.forEach(field => projection[field] = 1)
-    const collectionName = await buildCollectionName(db, context, 'CmsPage', _version)
-    return await db.collection(collectionName).findOne({_id: new ObjectId(String(_id))}, {projection})
+    return await db.collection('CmsPage').findOne({_id: new ObjectId(String(_id))}, {projection})
 }
 
 // Performance: cmsServerMethod used to scan the serverScript for declared names, create a new
@@ -65,7 +65,7 @@ const getServerMethodRequireContext = () => {
     return serverMethodRequireContext
 }
 import {DEFAULT_DATA_RESOLVER, DEFAULT_SCRIPT, DEFAULT_STYLE, DEFAULT_TEMPLATE} from '../constants/cmsDefaults.mjs'
-import {CAPABILITY_MANAGE_OTHER_USERS, CAPABILITY_MANAGE_COLLECTION} from '../../../util/capabilities.mjs'
+import {CAPABILITY_MANAGE_OTHER_USERS} from '../../../util/capabilities.mjs'
 import {createMatchForCurrentUser} from '../../../api/util/dbquery.mjs'
 import {matchExpr, parseOrElse} from '../../../client/util/json.mjs'
 import {userHasAccessToObject} from '../../../api/util/access.mjs'
@@ -117,7 +117,7 @@ class CmsPageConflictError extends Error {
  * throws CmsPageConflictError if a field that is saved was changed by someone else since the editor loaded it
  * (baseVersions: {field: contentVersion of the value the change is based on})
  */
-const checkCmsPageConflicts = async ({db, context, _id, _version, baseVersions, values}) => {
+const checkCmsPageConflicts = async ({db, _id, baseVersions, values}) => {
     let base
     try {
         base = typeof baseVersions === 'string' ? JSON.parse(baseVersions) : baseVersions
@@ -130,8 +130,7 @@ const checkCmsPageConflicts = async ({db, context, _id, _version, baseVersions, 
     }
     const projection = {}
     fields.forEach(field => projection[field] = 1)
-    const collectionName = await buildCollectionName(db, context, 'CmsPage', _version)
-    const current = await db.collection(collectionName).findOne({_id: new ObjectId(_id)}, {projection})
+    const current = await db.collection('CmsPage').findOne({_id: new ObjectId(_id)}, {projection})
     if (!current) {
         return
     }
@@ -362,7 +361,8 @@ export default db => ({
                 createdBy,
                 ssr,
                 public: cmsPages.results[0].public,
-                online: !_version || _version === 'default',
+                // live, not a version of the data (staging)
+                online: !getCurrentVersion(),
                 slug,
                 realSlug: cmsPages.results[0].slug,
                 script,
@@ -758,42 +758,6 @@ export default db => ({
         }
     },
     Mutation: {
-        /*
-         * A page that is missing in a version (collection CmsPage_<version>) is created there as a copy of the
-         * page in the live version. It keeps its _id, like the pages of a cloned collection, so the versions
-         * can be compared / synced by _id (syncCollectionEntries)
-         */
-        copyCmsPageToVersion: async ({slug, _version}, {context}) => {
-            await Util.checkIfUserHasCapability(db, context, CAPABILITY_MANAGE_CMS_PAGES)
-            await Util.checkIfUserHasCapability(db, context, CAPABILITY_MANAGE_COLLECTION)
-
-            const liveCollectionName = await buildCollectionName(db, context, 'CmsPage')
-            const targetCollectionName = await buildCollectionName(db, context, 'CmsPage', _version)
-            if (liveCollectionName === targetCollectionName) {
-                throw new Error(`Version ${_version} is the live version`)
-            }
-            // only into an existing version - an insert would silently create a new collection
-            const versionExists = await db.listCollections({name: targetCollectionName}, {nameOnly: true}).hasNext()
-            if (!versionExists) {
-                throw new Error(`Version ${_version} does not exist`)
-            }
-            const target = db.collection(targetCollectionName)
-            if (await target.findOne({slug}, {projection: {_id: 1}})) {
-                return {status: 'exists'}
-            }
-            const page = await db.collection(liveCollectionName).findOne({slug})
-            if (!page) {
-                return {status: 'notFound'}
-            }
-            if (await target.findOne({_id: page._id}, {projection: {_id: 1}})) {
-                throw new Error(`The page exists in version ${_version} under another url`)
-            }
-            await target.insertOne(page)
-
-            Cache.clearStartWith(getCmsPageCacheClearKeys({_version, slug}))
-
-            return {status: 'created', _id: page._id.toString()}
-        },
         importCmsPages: async ({data, _version, createMissing, dryRun, force}, {context}) => {
             // roles with the page files capability may import (author and up). serverScript and
             // dataResolver run on the server: they are only imported with manage_cms_server_code
@@ -852,12 +816,12 @@ export default db => ({
 
             // code fields (serverScript, dataResolver, script, resources) only with manage_cms_template,
             // other users may only change translations in the dataResolver (see serverCodeAccess.mjs)
-            await checkCmsCodeFieldAccess({db, context, values: rest, loadCurrent: loadCmsPageCodeFields(db, context, _id, _version)})
+            await checkCmsCodeFieldAccess({db, context, values: rest, loadCurrent: loadCmsPageCodeFields(db, _id)})
 
             // concurrent editing: the editor sends the version of each field its change is based on.
             // if someone else saved one of these fields meanwhile, nothing is saved and the editor asks what to do
             if (baseVersions) {
-                await checkCmsPageConflicts({db, context, _id, _version, baseVersions, values: rest})
+                await checkCmsPageConflicts({db, _id, baseVersions, values: rest})
             }
 
 
@@ -934,7 +898,7 @@ export default db => ({
         },
         cloneCmsPage: async (data, {context}) => {
             // values that replace the ones of the copied page: same rules as updateCmsPage
-            await checkCmsCodeFieldAccess({db, context, values: data, loadCurrent: loadCmsPageCodeFields(db, context, data._id, data._version)})
+            await checkCmsCodeFieldAccess({db, context, values: data, loadCurrent: loadCmsPageCodeFields(db, data._id)})
             return GenericResolver.cloneEntity(db, context, 'CmsPage', data)
         }
     },

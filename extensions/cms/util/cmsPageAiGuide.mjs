@@ -101,6 +101,16 @@ talk about output, they do not apply here:**
    import uses it to detect pages that were also changed in the admin meanwhile (such
    fields are reported as conflicts and not overwritten).
 
+## Staging
+
+A website can have a staging host (e.g. \`staging.example.com\`). Everything pulled from and
+pushed to it is a **version of the data**: only the changes are stored there, the rest comes from
+live, and nothing is visible to visitors until a person applies the changes in the admin
+(Staging overview \`/admin/staging\`) - you can't do that yourself. If live is protected
+(the push is refused with "Live ist geschützt"), connect the cli or the MCP server to the
+staging host instead. The MCP tool \`stagingStatus\` shows where you work and lists the open
+changes; when you are done, tell the user that the changes wait for approval and give the link.
+
 ## Import
 
 If this folder was created with the lunuc cli (there is a \`.lunuc/\` folder): \`lunuc status\` shows

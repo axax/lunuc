@@ -487,6 +487,36 @@ Hook.on(['typeUpdated_GenericData', 'typeCreated_GenericData'], async ({db, resu
     }
 })
 
+// staging overview (admin): a readable name of an entry (its data has no top level name)
+const LABEL_FIELDS = ['name', 'title', 'titel', 'bezeichnung', 'label']
+Hook.on('dataVersionEntries', ({collection, entries}) => {
+    if (collection !== 'GenericData') return
+    entries.forEach(entry => {
+        const data = parseOrElse((entry.doc || entry.live || {}).data, {})
+        const field = data && typeof data === 'object' && LABEL_FIELDS.find(f => typeof data[f] === 'string' && data[f])
+        if (field) entry.label = data[field]
+    })
+})
+
+// a version of the data (staging) was applied: the caches of the changed types and definitions of live
+Hook.on('dataVersionApplied', async ({db, applied}) => {
+    const names = new Set()
+    for (const {collection, before, after} of applied) {
+        const doc = after || before
+        if (!doc) continue
+        if (collection === 'GenericDataDefinition') {
+            names.add('GenericDataDefinition')
+            ;[before, after].forEach(d => d && d.name && names.add(d.name))
+        } else if (collection === 'GenericData' && doc.definition) {
+            const def = await getGenericTypeDefinitionWithStructure(db, {id: doc.definition})
+            if (def) names.add(def.name)
+        }
+    }
+    if (names.size > 0) {
+        Cache.clearStartWith([...names])
+    }
+})
+
 Hook.on(['typeDeleted_GenericData'], async ({db, deletedDocuments}) => {
     // one clearStartWith for all types (each call walks through the whole cache) -
     // before: one call per deleted document, also for the same type again and again

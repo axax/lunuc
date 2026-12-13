@@ -3,6 +3,8 @@ import {execute, specifiedRules, validateSchema, Source, GraphQLError,
 import {cachedParse, cachedValidate} from './graphqlDocumentCache.mjs'
 import config from '../../gensrc/config.mjs'
 import {checkScopedOperation} from './accessScope.mjs'
+import {runWithVersion} from './versionOverlay.mjs'
+import {VERSION_HEADER} from './requestVersion.mjs'
 
 // Introspection only in dev; off in production so the schema isn't
 // exposed to anonymous clients. Constant array -> stays cache-friendly
@@ -103,15 +105,23 @@ export const executeGraphqlRequest = async (req, res, {schema, rootValue, format
             throw httpError(403, scopeError)
         }
 
+        // _version as variable (/@version/slug, admin lists): the whole operation runs in that version
+        const version = variables && variables._version && req.chooseVersion ? await req.chooseVersion(variables._version) : undefined
+        if (version !== undefined && !res.headersSent) {
+            // the client shows the version the data comes from (client/util/dataVersion.mjs)
+            if (version) res.setHeader(VERSION_HEADER, version)
+            else res.removeHeader(VERSION_HEADER)
+        }
+        const run = () => execute({
+            schema,
+            document,
+            rootValue,
+            contextValue: req,
+            variableValues: variables,
+            operationName
+        })
         try {
-            result = await execute({
-                schema,
-                document,
-                rootValue,
-                contextValue: req,
-                variableValues: variables,
-                operationName
-            })
+            result = await (version === undefined ? run() : runWithVersion(version || undefined, run))
         } catch (contextError) {
             throw httpError(400, 'GraphQL execution context error.', [contextError])
         }

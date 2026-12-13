@@ -11,7 +11,7 @@ import MimeType from '../util/mime.mjs'
 import {getHostFromHeaders} from '../util/host.mjs'
 import {replacePlaceholders} from '../util/placeholders.mjs'
 import {ensureDirectoryExistence} from '../util/fileUtil.mjs'
-import {getBestMatchingHostRule, getHostRules, getRootCertContext, resetHostRules} from '../util/hostrules.mjs'
+import {getBestMatchingHostRule, getHostRules, getRootCertContext, resetHostRules, isPrivateVersionHost, publicLinkVersion} from '../util/hostrules.mjs'
 import {contextByRequest} from '../api/util/sessionContext.mjs'
 import {validateContextUser} from '../api/util/userSession.mjs'
 import {isPublicHttpUrl} from '../util/networkGuard.mjs'
@@ -37,6 +37,7 @@ import {isLetsEncryptAgent, parseUserAgent} from '../util/userAgent.mjs'
 import {hasSsrFallbackCookie, needsInsecureHttp} from '../util/browserSupport.mjs'
 import {TRACK_IP_HEADER, WEB_PARSER_HEADER} from '../api/constants/index.mjs'
 import {parseCookies} from '../api/util/parseCookies.mjs'
+import {isValidVersion} from '../api/util/versionOverlay.mjs'
 import {isTemporarilyBlocked} from './util/requestBlocker.mjs'
 import {parseWebsite} from './util/web2html.mjs'
 import {proxyToApiServer, proxyWsToApiServer} from './util/apiProxy.mjs'
@@ -483,6 +484,40 @@ const writeCacheFileAtomic = (cacheFileName, html) => {
     })
 }
 
+/*
+ ?lunucVersion=staging in the url of a page (link "Link kopieren" of the version badge): sets the cookie
+ lunucVersion already for this load (before the html is rendered) and goes to the url without the parameter.
+ Without login it goes to the login first - a version is only shown to logins with view_staging
+ (api/util/requestVersion.mjs), the cookie survives the login - unless the host shows this version to
+ everybody (hostrule {version, versionPublic: true}) or lets everybody open it with a link (hostrule
+ {stagingPublic: true}, util/hostrules.mjs publicLinkVersion). ?lunucVersion=live removes the cookie.
+ client/util/dataVersion.mjs (applyVersionFromUrl) does the same for urls inside the app.
+ */
+const sendVersionFromUrl = ({req, res, parsedUrl, urlPathname, hostrule}) => {
+    const value = String(parsedUrl.query.lunucVersion)
+    const live = value === '' || value === 'live' || value === 'default'
+    if (!live && !isValidVersion(value)) return false
+
+    const params = new URLSearchParams(parsedUrl.search || '')
+    params.delete('lunucVersion')
+    const query = params.toString()
+    // raw path of the request, never //host (open redirect)
+    const target = '/' + String(parsedUrl.pathname || '').replace(/^\/+/, '') + (query ? '?' + query : '')
+    const secure = req.isHttps ? '; Secure' : ''
+    const publicVersion = (hostrule.versionPublic === true && hostrule.version === value) || publicLinkVersion(hostrule) === value
+    const needsLogin = !live && !publicVersion && !parseCookies(req).auth && !urlPathname.startsWith(config.ADMIN_BASE_URL)
+
+    res.writeHead(302, {
+        Location: needsLogin ? config.ADMIN_BASE_URL + '/login?forward=' + encodeURIComponent(target) : target,
+        'Set-Cookie': live ? `lunucVersion=; Path=/; Max-Age=0; SameSite=Lax${secure}` :
+            `lunucVersion=${value}; Path=/; Max-Age=2592000; SameSite=Lax${secure}`,
+        'Cache-Control': 'no-store',
+        'X-Robots-Tag': 'noindex, nofollow'
+    })
+    res.end()
+    return true
+}
+
 const sendIndexFile = async ({req, res, urlPathname, remoteAddress, hostrule, host, parsedUrl, geoResult}) => {
 
     const agent = req.headers['user-agent']
@@ -513,6 +548,25 @@ const sendIndexFile = async ({req, res, urlPathname, remoteAddress, hostrule, ho
         ...hostrule.headers[urlPathname]
     }
     const cspNonce = applyCspNonce(headers)
+
+    if (parsedUrl.query.lunucVersion !== undefined && sendVersionFromUrl({req, res, parsedUrl, urlPathname, hostrule})) {
+        return
+    }
+
+    if (isPrivateVersionHost(hostrule)) {
+        // host of a version of the data (staging): never indexed, only for logged in users - the admin
+        // (login) stays reachable. Without login the api would show live anyway (api/util/requestVersion.mjs)
+        headers['X-Robots-Tag'] = 'noindex, nofollow'
+        if (!parseCookies(req).auth && !urlPathname.startsWith(config.ADMIN_BASE_URL)) {
+            res.writeHead(302, {
+                Location: config.ADMIN_BASE_URL + '/login?forward=' + encodeURIComponent(req.url),
+                'Cache-Control': 'no-store',
+                'X-Robots-Tag': 'noindex, nofollow'
+            })
+            res.end()
+            return
+        }
+    }
 
 
     const statusCode = (hostrule.statusCode && hostrule.statusCode[urlPathname] ? hostrule.statusCode[urlPathname] : 200)
@@ -572,7 +626,14 @@ const sendIndexFile = async ({req, res, urlPathname, remoteAddress, hostrule, ho
 
         const cacheFileName = `${cacheFileDir}/${urlHash}.html`
 
-        const errorFile = Cache.get('ErrorFile' + cacheFileName)
+        const cookies = parseCookies(req)
+        // a login or a version of the data (staging, cookie lunucVersion) renders other content than the url
+        // shows to everybody: never from / into the shared caches of the url and never shared with a concurrent
+        // render of it (renderOnce) - otherwise e.g. a staging page would be sent to the bots
+        const personalized = !!(cookies.auth || cookies.lunucVersion)
+        const renderKey = personalized ? cacheFileName + '#' + crypto.randomUUID() : cacheFileName
+
+        const errorFile = !personalized && Cache.get('ErrorFile' + cacheFileName)
         if (errorFile) {
             console.log(`send from error file cache ${cacheFileName}`)
             res.writeHead(errorFile.statusCode, headers)
@@ -582,10 +643,8 @@ const sendIndexFile = async ({req, res, urlPathname, remoteAddress, hostrule, ho
             return
         }
 
-        const cookies = parseCookies(req)
-
         let sentFromCache = false
-        if (!cookies.auth && ensureDirectoryExistence(cacheFileDir, true)) {
+        if (!personalized && ensureDirectoryExistence(cacheFileDir, true)) {
 
             // one async stat replaces the previous existsSync + statSync pair -
             // non-blocking and no TOCTOU gap between the two calls
@@ -629,7 +688,7 @@ const sendIndexFile = async ({req, res, urlPathname, remoteAddress, hostrule, ho
 
         // deduplicated render: concurrent requests for the same url share one
         // render; the semaphore caps total concurrency across different urls
-        const pageData = await renderOnce(cacheFileName, () =>
+        const pageData = await renderOnce(renderKey, () =>
             parseWebsite(urlToFetch, {host, agent, referer: req.headers.referer, isBot, remoteAddress, cookies, allowedExternalHosts: hostrule.ssrAllowedExternalHosts}))
 
         if (pageData.overloaded) {
@@ -674,7 +733,9 @@ const sendIndexFile = async ({req, res, urlPathname, remoteAddress, hostrule, ho
                 })
                 console.warn(`background re-render failed (${pageData.statusCode}) for ${cacheFileName} -> keeping stale cache with backoff`)
             } else {
-                Cache.set('ErrorFile' + cacheFileName, {statusCode: pageData.statusCode, soft404: pageData.soft404}, 360000) // 6 min
+                if (!personalized) {
+                    Cache.set('ErrorFile' + cacheFileName, {statusCode: pageData.statusCode, soft404: pageData.soft404}, 360000) // 6 min
+                }
 
                 res.writeHead(pageData.statusCode, headers)
                 res.write('Error ' + pageData.statusCode)
@@ -688,7 +749,7 @@ const sendIndexFile = async ({req, res, urlPathname, remoteAddress, hostrule, ho
                 res.write(downgradeToHttp ? httpsUrlsToHttp(pageData.html, host) : pageData.html)
                 res.end()
             }
-            if (!cookies.auth) {
+            if (!personalized) {
                 //console.log(`update cache for ${cacheFileName}`)
                 writeCacheFileAtomic(cacheFileName, pageData.html)
             }
@@ -979,6 +1040,13 @@ const app = (USE_HTTPX ? httpx : http).createServer(options, async function (req
         // headers. Cached per hostrule - see getMergedHostrule.
         const allHostrules = getHostRules(true),
             hostrule = getMergedHostrule(allHostrules.general, bestHostruleData.hostrule)
+
+        if (parsedUrl.pathname === '/robots.txt' && isPrivateVersionHost(hostrule)) {
+            // host of a version of the data (staging): nothing to index
+            res.writeHead(200, {'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Robots-Tag': 'noindex'})
+            res.end('User-agent: *\nDisallow: /\n')
+            return
+        }
 
         const geoResult = await checkGeoPolicy({
             ip: remoteAddress,

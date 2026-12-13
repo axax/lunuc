@@ -7,6 +7,7 @@ import cron from 'node-cron'
 import cronjobUtil from './cronjobUtil.mjs'
 import {deepMergeToFirst} from '../../util/deepMerge.mjs'
 import Util from '../../api/util/index.mjs'
+import {getCurrentVersion, runRequestContext} from '../../api/util/versionOverlay.mjs'
 
 let registeredCronJobs = []
 /*
@@ -134,8 +135,21 @@ Hook.on('appready', ({db}) => {
     registerCronJobs(db, true)
 })
 
-// Hook when the type CronJob has changed (a new, cloned or deleted job too: otherwise only after a restart)
-Hook.on(['typeUpdated_CronJob', 'typeCreated_CronJob', 'typeCloned_CronJob', 'typeDeleted_CronJob'], ({db}) => {
+// Hook when the type CronJob has changed (a new, cloned or deleted job too: otherwise only after a restart).
+// Scheduled are always the cronjobs of live - a change in a version of the data (staging) is scheduled when
+// the version is applied ("run" in the admin runs the cronjob of the version)
+// own context (live, no request): the scheduled runs must not inherit anything of the request
+const reregisterCronJobs = (db) => runRequestContext({}, () => {
     unregisterCronJobs()
-    registerCronJobs(db)
+    return registerCronJobs(db)
+})
+Hook.on(['typeUpdated_CronJob', 'typeCreated_CronJob', 'typeCloned_CronJob', 'typeDeleted_CronJob'], ({db}) => {
+    if (!getCurrentVersion()) {
+        reregisterCronJobs(db)
+    }
+})
+Hook.on('dataVersionApplied', ({db, applied}) => {
+    if (applied.some(entry => entry.collection === 'CronJob')) {
+        reregisterCronJobs(db)
+    }
 })

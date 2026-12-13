@@ -11,6 +11,7 @@
 // Loaded as native ESM (no babel).
 
 import {parentPort, workerData} from 'node:worker_threads'
+import {runRequestContext} from '../../../api/util/versionOverlay.mjs'
 import config from '../../../gensrc/config.mjs'
 
 // same global as api/index.cjs - several shared modules read it
@@ -164,7 +165,9 @@ parentPort.on('message', (msg) => {
             console.warn(`[dataResolverWorker:${POOL}] cache clear failed`, e)
         }
     } else if (msg.type === 'run') {
-        handleRun(msg).catch(e => {
+        // in the version of the data of the request (staging, protected live) - the worker connects
+        // through database.mjs, so the version overlay is installed here as well
+        runRequestContext(msg.versionContext, () => handleRun(msg)).catch(e => {
             try {
                 parentPort.postMessage({id: msg.id, unsupported: 'worker error: ' + e.message})
             } catch (e2) {

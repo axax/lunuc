@@ -8,6 +8,7 @@ import DomUtil from 'client/util/dom.mjs'
 import Util from 'client/util/index.mjs'
 import {unregisterAllServiceworker} from './util/serviceWorkerUtil.mjs'
 import {client} from './middleware/graphql'
+import {applyVersionFromUrl} from './util/dataVersion.mjs'
 
 const hasStorageSupport = () => {
     try {
@@ -69,6 +70,9 @@ function mainInit() {
 
     // add config to the global app object
     _app_.config = config
+
+    // ?lunucVersion=staging / =live: work in a version of the data (cookie) - before the first request
+    applyVersionFromUrl()
 
     let contextLanguage, loc = window.location, basePath,
         hasMultiLanguages = LANGUAGES && LANGUAGES.length > 1

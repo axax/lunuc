@@ -8,6 +8,7 @@ import path from 'path'
 import {createRequireForScript, createScriptForWorker} from '../../util/require.mjs'
 import {fileURLToPath} from 'url'
 import {Worker} from 'node:worker_threads'
+import {getVersionContext} from '../../api/util/versionOverlay.mjs'
 import Hook from "../../util/hook.cjs";
 import Cache from "../../util/cache.mjs";
 import {registerWatchdogActivity} from '../../util/eventLoopWatchdog.mjs'
@@ -274,7 +275,7 @@ const cronjobUtil = {
                     await this.db.client.close()
                 }
             })()
-            `, {eval: true, workerData: {context: args.context, meta: args.meta}})
+            `, {eval: true, workerData: {context: args.context, meta: args.meta, versionContext: getVersionContext()}})
 
             // allows the watchdog to really terminate the job
             if (args.registerKill) {

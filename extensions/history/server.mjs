@@ -7,6 +7,7 @@ import {getType} from '../../util/types.mjs'
 import {getFormFieldsByType} from '../../util/typesAdmin.mjs'
 import {ObjectId} from 'mongodb'
 import crypto from 'crypto'
+import {changedFields} from '../../api/util/versionOverlay.mjs'
 
 // who did it: ip, browser, session (distinguishes people that share a login) and a batch id
 // (all entries of one operation, e.g. a bulk delete, have the same one)
@@ -160,6 +161,35 @@ Hook.on('typeUpdated', async ({db, data, type, context, payload}) => {
     db.collection('History').insertOne(historyEntry).catch(logInsertError(type, 'update'))
 })
 
+
+// a version of the data (staging) was applied to live (api/util/dataVersion.mjs): the live values
+// before are recorded like a save / a delete, so every applied entry can be undone in its history
+// fields that differ between two versions of a document
+const changedKeys = (before, after) => changedFields(before, after).filter(key => IGNORE_KEYS.indexOf(key) < 0)
+
+Hook.on('dataVersionApplied', async ({db, context, applied}) => {
+    const createdBy = await Util.userOrAnonymousId(db, context)
+    const meta = requestMeta(context)
+    const entries = []
+    applied.forEach(({collection, action, before, after}) => {
+        if (!before || !isHistoryEnabled(collection)) {
+            // inserted: nothing to restore
+            return
+        }
+        if (action === 'delete') {
+            entries.push({type: collection, action: 'delete', data: before, meta: {...meta}, createdBy})
+        } else if (action === 'replace') {
+            const keys = changedKeys(before, after)
+            if (!keys.length) return
+            const data = {_id: String(before._id)}
+            keys.forEach(key => data[key] = before[key] === undefined ? null : before[key])
+            entries.push({type: collection, action: 'update', data, meta: {keys, ...meta}, createdBy})
+        }
+    })
+    if (entries.length) {
+        db.collection('History').insertMany(entries, {ordered: false}).catch(logInsertError('version', 'apply'))
+    }
+})
 
 // Hook when a type has been deleted
 Hook.on('typeDeleted', async ({db, type, deletedDocuments, context, ids}) => {

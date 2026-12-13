@@ -100,15 +100,8 @@ const docToExportPage = (doc) => {
 }
 
 
-const resolveCollectionName = async (db, context, _version) => {
-    if (!_version) {
-        const values = await Util.keyValueGlobalMap(db, context, ['TypesSelectedVersions'])
-        if (values && values['TypesSelectedVersions']) {
-            _version = values['TypesSelectedVersions']['CmsPage']
-        }
-    }
-    return 'CmsPage' + (_version && _version !== 'default' ? '_' + _version : '')
-}
+// always the live collection - a version (staging) is applied by api/util/versionOverlay.mjs
+const CMS_PAGE_COLLECTION = 'CmsPage'
 
 const resolveDir = (dir) => {
     if (!dir) {
@@ -129,7 +122,7 @@ const assertInside = (root, target) => {
  * Users without CAPABILITY_MANAGE_OTHER_USERS only get pages they have access to.
  */
 export const getCmsPagesForExport = async ({db, context, ids, slugs, filter, _version}) => {
-    const collectionName = await resolveCollectionName(db, context, _version)
+    const collectionName = CMS_PAGE_COLLECTION
 
     let match = {}
     if (ids && ids.length) {
@@ -215,7 +208,7 @@ export const readCmsPagesZip = (buffer) =>
  * @returns {created, updated, unchanged, skipped, conflicts, slugs, errors}
  */
 export const importCmsPages = async ({db, context, pages, _version, createMissing = true, dryRun = false, baseline = null, force = false}) => {
-    const collectionName = await resolveCollectionName(db, context, _version)
+    const collectionName = CMS_PAGE_COLLECTION
     const result = {created: 0, updated: 0, unchanged: 0, skipped: 0, conflicts: 0, slugs: [], errors: []}
     const canImportServerCode = await Util.userHasCapability(db, context, CAPABILITY_MANAGE_CMS_SERVER_CODE)
 
@@ -431,7 +424,7 @@ export const exportCmsPagesToDirectory = async ({db, context, dir, ids, slugs, f
         const missingIds = localIds.filter(id => !exportedFolders[id])
         const existing = new Set()
         if (missingIds.length) {
-            const collectionName = await resolveCollectionName(db, context, _version)
+            const collectionName = CMS_PAGE_COLLECTION
             const docs = await db.collection(collectionName).find({_id: {$in: missingIds.map(id => new ObjectId(id))}}, {projection: {_id: 1}}).toArray()
             docs.forEach(doc => existing.add(doc._id.toString()))
         }
@@ -540,7 +533,7 @@ export const importCmsPagesFromDirectory = async ({db, context, dir, _version, c
  */
 export const importChangedCmsPagesFromDirectory = async ({db, context, dir, _version, createMissing = true, dryRun = false, force = false}) => {
     const root = resolveDir(dir)
-    const collectionName = await resolveCollectionName(db, context, _version)
+    const collectionName = CMS_PAGE_COLLECTION
     const state = readExportState(root)
     const {pages, errors} = filesToCmsPages(readDirRecursive(root, root, []))
 

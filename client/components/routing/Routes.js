@@ -21,6 +21,7 @@ const UserProfileContainer = lazy(() => import(/* webpackChunkName: "admin" */ '
 const SystemContainer = lazy(() => import(/* webpackChunkName: "admin" */ '../../containers/SystemContainer'), {asyncKey: 'SystemContainer'})
 const FilesContainer = lazy(() => import(/* webpackChunkName: "admin" */ '../../containers/FilesContainer'), {asyncKey: 'FilesContainer'})
 const TypesContainer = lazy(() => import(/* webpackChunkName: "admin" */ '../../containers/TypesContainer'), {asyncKey: 'TypesContainer'})
+const StagingContainer = lazy(() => import(/* webpackChunkName: "admin" */ '../../containers/StagingContainer'), {asyncKey: 'StagingContainer'})
 const HomeContainer = lazy(() => import(/* webpackChunkName: "admin" */ '../../containers/HomeContainer'), {asyncKey: 'HomeContainer'})
 // only used on the logout route, which renders the async BlankLayout (admin chunk) anyway
 const LogoutContainer = lazy(() => import(/* webpackChunkName: "admin" */ '../../containers/LogoutContainer'))
@@ -48,6 +49,8 @@ class Routes extends React.Component {
         // the backups are a tab of the system page now (/system/backup), the old url still works
         {private: true, path: ADMIN_BASE_URL + '/backup', component: SystemContainer, layout: BaseLayout},
         {private: true, path: ADMIN_BASE_URL + '/files', component: FilesContainer, layout: BaseLayout},
+        // changes of the versions of the data (staging) - look at, apply, discard
+        {private: true, path: ADMIN_BASE_URL + '/staging', component: StagingContainer, layout: BaseLayout},
         // without the admin layout, filling the window (e.g. app "IDE" of LunucOS in an iframe)
         {private: true, path: ADMIN_BASE_URL + '/filesblank', layout: BlankLayout, layoutProps: {style: {margin: '0.75rem'}},
             render: ({match, location, history}) => <FilesContainer match={match} location={location} history={history} embedded fill/>}
