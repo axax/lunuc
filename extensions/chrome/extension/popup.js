@@ -24,12 +24,25 @@ function formatSize(bytes) {
 const nameInput = document.getElementById('fileName')
 
 function safeName(name) {
-    return (name || 'video')
+    name = (name || 'video')
         .replace(/^\s*(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\s+[-–—|:]\s+/i, '') // "domain.ch - Titel" → "Titel"
         .replace(/(?:\.(?:mp4|m4v|mkv|webm|mov|avi|ts|m3u8|mpd))+\s*$/i, '')            // Endung kommt beim Speichern dazu
         .replace(/\s*[:|]\s*/g, ' - ')         // "Eps 4 : Titel" → "Eps 4 - Titel"
         .replace(/[\\/*?"<>]+/g, '_')           // in Dateinamen nicht erlaubt
-        .replace(/\s+/g, ' ').trim().slice(0, 120) || 'video'
+        .replace(/\s+/g, ' ').trim().slice(0, 120)
+    return langVariant(name) || 'video'
+}
+
+// Sprachvariante vereinheitlichen: "Film XY (2026) German", "Film XY German (2026)" oder "Film XY (2026) [Deutsch]"
+// → "Film XY (2026) - German" – so wird sie beim Import als eigene Variante neben "Film XY (2026)" erkannt.
+// Nur ausgeschriebene Sprachnamen (≥ 4 Zeichen, siehe LANG_LOOKUP in lang.js); ohne Jahr nur mit Trenner/Klammer
+const LANG_VARIANT_RE = /^(.+?)(\s+-\s+|\s*[\[(]|\s+)([a-zà-ÿ]{4,})[\])]?(\s*\((?:19|20)\d{2}\))?$/i
+function langVariant(name) {
+    const m = name.match(LANG_VARIANT_RE)
+    if (!m || !LANG_LOOKUP[normalizeLangToken(m[3])]) return name
+    const base = (m[1] + (m[4] || '')).trim()
+    if (!/\((?:19|20)\d{2}\)$/.test(base) && !/[-[(]/.test(m[2])) return name // "Titel Wort" ohne Jahr: zu unsicher
+    return `${base} - ${m[3][0].toUpperCase()}${m[3].slice(1)}`
 }
 
 // Läuft in jedem Frame der Seite: Medien-URLs und mögliche Titel einsammeln
