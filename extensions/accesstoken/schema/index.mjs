@@ -50,14 +50,15 @@ export default `
         # no login needed
         cliInfo: CliInfo
         # all: tokens of all users (needs manage_other_users)
-        accessTokens(all: Boolean): [AccessTokenInfo]
+        # (the type AccessToken has the generated accessTokens / createAccessToken of the types admin)
+        accessTokenList(all: Boolean): [AccessTokenInfo]
         # the scopes the current user can give a token
         accessTokenScopes: [AccessTokenScope]
         mcpAuthorizationRequest(requestId: String!): McpAuthorizationRequest
     }
 
     type Mutation {
-        createAccessToken(name: String!, scopes: [String]!, expiresInDays: Int): AccessTokenCreated
+        issueAccessToken(name: String!, scopes: [String]!, expiresInDays: Int): AccessTokenCreated
         revokeAccessToken(_id: ID!): AccessTokenInfo
         answerMcpAuthorization(requestId: String!, allow: Boolean!): McpAuthorizationAnswer
     }

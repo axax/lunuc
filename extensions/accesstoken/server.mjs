@@ -1,14 +1,16 @@
 /**
  * Personal access tokens for the cli and AI agents: "Authorization: Bearer lunuc_pat_..." on
  * POST /graphql, always limited to lunuc: scopes (api/util/accessScope.mjs).
- * No build.json on purpose: the generated CRUD resolvers would expose the token hashes.
+ * build.json: the types are visible in the admin under Types (read, delete); creating and changing go
+ * only through this api, the hashes are not part of the type.
  */
 import Hook from '../../util/hook.cjs'
 import schema from './schema/index.mjs'
 import resolver from './resolver/index.mjs'
 import {deepMergeToFirst} from '../../util/deepMerge.mjs'
 import {CAPABILITY_ACCESS_TOKENS, ACCESS_TOKEN_COLLECTION} from './constants.mjs'
-import {applyAccessTokenLogin} from './util/accessToken.mjs'
+import {applyAccessTokenLogin, clearAccessTokenCache} from './util/accessToken.mjs'
+import {ObjectId} from 'mongodb'
 import {registerMcpOAuthRoutes, createMcpOAuthIndexes} from './util/mcpOAuth.mjs'
 
 Hook.on('resolver', ({db, resolvers}) => {
@@ -44,6 +46,17 @@ Hook.on('createUserRoles', ({userRoles}) => {
             userRole.capabilities.push(CAPABILITY_ACCESS_TOKENS)
         }
     })
+})
+
+// a token deleted under Types ends right away (the lookup is cached per api process)
+Hook.on('typeBeforeDelete', async ({db, type, data}) => {
+    if (type !== 'AccessToken' || !data || !data._id) return
+    try {
+        const doc = await db.collection(ACCESS_TOKEN_COLLECTION).findOne({_id: new ObjectId(data._id)}, {projection: {tokenHash: 1}})
+        if (doc) clearAccessTokenCache(doc.tokenHash)
+    } catch (e) {
+        console.warn('accesstoken: could not clear the cache of a deleted token', e.message)
+    }
 })
 
 // login with a token (api/auth.mjs, only for requests without login)

@@ -91,12 +91,12 @@ const CliLoginContainer = () => {
         setError(null)
         const name = 'CLI ' + (params.device || _t('AccessToken.unknownDevice'))
         client.mutate({
-            mutation: 'mutation createAccessToken($name:String!,$scopes:[String]!,$expiresInDays:Int){createAccessToken(name:$name,scopes:$scopes,expiresInDays:$expiresInDays){token accessToken{expiresAt scopes}}}',
+            mutation: 'mutation issueAccessToken($name:String!,$scopes:[String]!,$expiresInDays:Int){issueAccessToken(name:$name,scopes:$scopes,expiresInDays:$expiresInDays){token accessToken{expiresAt scopes}}}',
             variables: {name, scopes, expiresInDays: CLI_DAYS}
         }).then(response => {
             const err = firstError(response)
             if (err) throw err
-            const {token, accessToken} = response.data.createAccessToken
+            const {token, accessToken} = response.data.issueAccessToken
             postToCli(params, {
                 token,
                 username: user.username || '',

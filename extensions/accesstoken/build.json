@@ -2,94 +2,257 @@
   "types": [
     {
       "name": "AccessToken",
-      "description": "Personal access tokens (lunuc_pat_...) of the cli, the AI apps (MCP OAuth) and the profile. Only the sha256 hash is stored. Managed only through the api of this extension (profile, cli login, OAuth): no generated GraphQL / CRUD, not in the browser, not for the AI tools.",
-      "genSchema": false,
-      "genResolver": false,
+      "description": "Personal access tokens (lunuc_pat_...) of the cli, the AI apps (MCP OAuth) and the profile. Only the sha256 hash is stored and never shown. Create / revoke in the profile under \"Zugriffstokens und Geräte\" - here only to look at and to delete (deleting ends the token too).",
       "browser": false,
-      "hideInTypes": true,
       "subscription": false,
       "mcp": false,
       "fields": [
-        {"name": "name", "type": "String"},
-        {"name": "tokenHash", "type": "String", "hidden": true, "alwaysLoad": false},
-        {"name": "prefix", "type": "String"},
-        {"name": "scopes", "type": "Object", "uitype": "json"},
-        {"name": "createdAt", "type": "Float", "uitype": "datetime"},
-        {"name": "expiresAt", "type": "Float", "uitype": "datetime"},
-        {"name": "tokenVersion", "type": "Float"},
-        {"name": "revoked", "type": "Boolean"},
-        {"name": "revokedAt", "type": "Float", "uitype": "datetime"},
-        {"name": "revokedBy", "type": "User"},
-        {"name": "lastUsedAt", "type": "Float", "uitype": "datetime"},
-        {"name": "lastUsedIp", "type": "String"},
-        {"name": "createdUserAgent", "type": "String"},
-        {"name": "mcpClientId", "type": "String"}
-      ]
+        {
+          "name": "name",
+          "type": "String"
+        },
+        {
+          "name": "prefix",
+          "type": "String"
+        },
+        {
+          "name": "scopes",
+          "type": "Object",
+          "uitype": "json"
+        },
+        {
+          "name": "createdAt",
+          "type": "Float",
+          "uitype": "datetime"
+        },
+        {
+          "name": "expiresAt",
+          "type": "Float",
+          "uitype": "datetime"
+        },
+        {
+          "name": "tokenVersion",
+          "type": "Float"
+        },
+        {
+          "name": "revoked",
+          "type": "Boolean"
+        },
+        {
+          "name": "revokedAt",
+          "type": "Float",
+          "uitype": "datetime"
+        },
+        {
+          "name": "revokedBy",
+          "type": "User"
+        },
+        {
+          "name": "lastUsedAt",
+          "type": "Float",
+          "uitype": "datetime"
+        },
+        {
+          "name": "lastUsedIp",
+          "type": "String"
+        },
+        {
+          "name": "createdUserAgent",
+          "type": "String"
+        },
+        {
+          "name": "mcpClientId",
+          "type": "String"
+        }
+      ],
+      "access": {
+        "create": {
+          "capability": "no_generic_write"
+        },
+        "update": {
+          "capability": "no_generic_write"
+        },
+        "clone": {
+          "capability": "no_generic_write"
+        }
+      }
     },
     {
       "name": "McpOAuthClient",
-      "description": "AI apps registered for the MCP server (OAuth dynamic client registration, util/mcpOAuth.mjs). Removed by a TTL index on expiresAt.",
-      "genSchema": false,
-      "genResolver": false,
+      "description": "AI apps registered for the MCP server (OAuth). Deleting one ends nothing - its tokens are in AccessToken. Removed automatically when unused (expiresAt).",
       "browser": false,
-      "hideInTypes": true,
       "subscription": false,
       "noUserRelation": true,
       "backupEssential": false,
       "mcp": false,
       "fields": [
-        {"name": "clientId", "type": "String"},
-        {"name": "clientName", "type": "String"},
-        {"name": "redirectUris", "type": "Object", "uitype": "json"},
-        {"name": "createdAt", "type": "Float", "uitype": "datetime"},
-        {"name": "lastUsedAt", "type": "Float", "uitype": "datetime"},
-        {"name": "expiresAt", "type": "Object"}
-      ]
+        {
+          "name": "clientId",
+          "type": "String"
+        },
+        {
+          "name": "clientName",
+          "type": "String"
+        },
+        {
+          "name": "redirectUris",
+          "type": "Object",
+          "uitype": "json"
+        },
+        {
+          "name": "createdAt",
+          "type": "Float",
+          "uitype": "datetime"
+        },
+        {
+          "name": "lastUsedAt",
+          "type": "Float",
+          "uitype": "datetime"
+        },
+        {
+          "name": "expiresAt",
+          "type": "Object"
+        }
+      ],
+      "access": {
+        "create": {
+          "capability": "no_generic_write"
+        },
+        "update": {
+          "capability": "no_generic_write"
+        },
+        "clone": {
+          "capability": "no_generic_write"
+        },
+        "read": {
+          "capability": "manage_other_users"
+        },
+        "delete": {
+          "capability": "manage_other_users"
+        }
+      }
     },
     {
       "name": "McpOAuthRequest",
       "description": "Open authorization requests of AI apps (OAuth authorize, waiting for the login page). Removed after 10 minutes (TTL index on expiresAt).",
-      "genSchema": false,
-      "genResolver": false,
       "browser": false,
-      "hideInTypes": true,
       "subscription": false,
       "noUserRelation": true,
       "backupEssential": false,
       "mcp": false,
       "fields": [
-        {"name": "requestId", "type": "String"},
-        {"name": "clientId", "type": "String"},
-        {"name": "redirectUri", "type": "String"},
-        {"name": "codeChallenge", "type": "String"},
-        {"name": "state", "type": "String"},
-        {"name": "resource", "type": "String"},
-        {"name": "answered", "type": "Boolean"},
-        {"name": "createdAt", "type": "Float", "uitype": "datetime"},
-        {"name": "expiresAt", "type": "Object"}
-      ]
+        {
+          "name": "requestId",
+          "type": "String"
+        },
+        {
+          "name": "clientId",
+          "type": "String"
+        },
+        {
+          "name": "redirectUri",
+          "type": "String"
+        },
+        {
+          "name": "codeChallenge",
+          "type": "String"
+        },
+        {
+          "name": "state",
+          "type": "String"
+        },
+        {
+          "name": "resource",
+          "type": "String"
+        },
+        {
+          "name": "answered",
+          "type": "Boolean"
+        },
+        {
+          "name": "createdAt",
+          "type": "Float",
+          "uitype": "datetime"
+        },
+        {
+          "name": "expiresAt",
+          "type": "Object"
+        }
+      ],
+      "access": {
+        "create": {
+          "capability": "no_generic_write"
+        },
+        "update": {
+          "capability": "no_generic_write"
+        },
+        "clone": {
+          "capability": "no_generic_write"
+        },
+        "read": {
+          "capability": "manage_other_users"
+        },
+        "delete": {
+          "capability": "manage_other_users"
+        }
+      }
     },
     {
       "name": "McpOAuthCode",
       "description": "One-time codes of the OAuth login of AI apps (hash only). Redeemed once, removed after 60 seconds (TTL index on expiresAt).",
-      "genSchema": false,
-      "genResolver": false,
       "browser": false,
-      "hideInTypes": true,
       "subscription": false,
       "noUserRelation": true,
       "backupEssential": false,
       "mcp": false,
       "fields": [
-        {"name": "codeHash", "type": "String", "hidden": true},
-        {"name": "clientId", "type": "String"},
-        {"name": "redirectUri", "type": "String"},
-        {"name": "codeChallenge", "type": "String"},
-        {"name": "resource", "type": "String"},
-        {"name": "userId", "type": "User"},
-        {"name": "createdAt", "type": "Float", "uitype": "datetime"},
-        {"name": "expiresAt", "type": "Object"}
-      ]
+        {
+          "name": "clientId",
+          "type": "String"
+        },
+        {
+          "name": "redirectUri",
+          "type": "String"
+        },
+        {
+          "name": "codeChallenge",
+          "type": "String"
+        },
+        {
+          "name": "resource",
+          "type": "String"
+        },
+        {
+          "name": "userId",
+          "type": "User"
+        },
+        {
+          "name": "createdAt",
+          "type": "Float",
+          "uitype": "datetime"
+        },
+        {
+          "name": "expiresAt",
+          "type": "Object"
+        }
+      ],
+      "access": {
+        "create": {
+          "capability": "no_generic_write"
+        },
+        "update": {
+          "capability": "no_generic_write"
+        },
+        "clone": {
+          "capability": "no_generic_write"
+        },
+        "read": {
+          "capability": "manage_other_users"
+        },
+        "delete": {
+          "capability": "manage_other_users"
+        }
+      }
     }
   ]
 }

@@ -81,9 +81,9 @@ const AccessTokenSettings = ({Wrapper = DefaultWrapper}) => {
     const canSeeAll = Util.hasCapability(_app_.user, CAPABILITY_MANAGE_OTHER_USERS)
 
     const load = React.useCallback((showAll = all) => {
-        graphql(`query accessTokens($all:Boolean){accessTokens(all:$all){${TOKEN_FIELDS}} accessTokenScopes{name description}}`, {all: showAll})
+        graphql(`query accessTokenList($all:Boolean){accessTokenList(all:$all){${TOKEN_FIELDS}} accessTokenScopes{name description}}`, {all: showAll})
             .then(data => {
-                setTokens(data.accessTokens || [])
+                setTokens(data.accessTokenList || [])
                 setScopes(data.accessTokenScopes || [])
             })
             // no capability: the section is not shown
@@ -104,12 +104,12 @@ const AccessTokenSettings = ({Wrapper = DefaultWrapper}) => {
     const create = () => {
         const {name, days, scopes: selected} = createDialog
         setError(null)
-        graphql(`mutation createAccessToken($name:String!,$scopes:[String]!,$expiresInDays:Int){createAccessToken(name:$name,scopes:$scopes,expiresInDays:$expiresInDays){token accessToken{${TOKEN_FIELDS}}}}`,
+        graphql(`mutation issueAccessToken($name:String!,$scopes:[String]!,$expiresInDays:Int){issueAccessToken(name:$name,scopes:$scopes,expiresInDays:$expiresInDays){token accessToken{${TOKEN_FIELDS}}}}`,
             {name, scopes: selected, expiresInDays: parseInt(days) || DEFAULT_DAYS})
             .then(data => {
                 setCreateDialog(null)
                 setCopied(false)
-                setCreated(data.createAccessToken)
+                setCreated(data.issueAccessToken)
                 load()
             })
             .catch(e => setError(e.message))

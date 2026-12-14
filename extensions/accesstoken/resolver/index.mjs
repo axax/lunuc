@@ -71,7 +71,7 @@ export const availableScopes = async (db, context) => {
 export default db => ({
     Query: {
         cliInfo: () => ({protocol: CLI_PROTOCOL, version: getCliVersion()}),
-        accessTokens: async ({all}, {context}) => {
+        accessTokenList: async ({all}, {context}) => {
             await checkCanManage(db, context)
             const collection = db.collection(ACCESS_TOKEN_COLLECTION)
             const projection = {tokenHash: 0}
@@ -102,7 +102,7 @@ export default db => ({
         }
     },
     Mutation: {
-        createAccessToken: async ({name, scopes, expiresInDays}, {context}) => {
+        issueAccessToken: async ({name, scopes, expiresInDays}, {context}) => {
             await checkCanManage(db, context)
 
             name = typeof name === 'string' ? name.trim() : ''
