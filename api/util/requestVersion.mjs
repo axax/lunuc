@@ -30,6 +30,7 @@ import {parseCookies} from './parseCookies.mjs'
 import {getBestMatchingHostRule, getHostRules, publicLinkVersion} from '../../util/hostrules.mjs'
 import {CAPABILITY_VIEW_STAGING, CAPABILITY_PUBLISH_STAGING, CAPABILITY_ACCESS_ADMIN_PAGE} from '../../util/capabilities.mjs'
 import {isScopedContext} from './accessScope.mjs'
+import {getHostFromHeaders} from '../../util/host.mjs'
 import {isValidVersion, scanVersionCollections} from './versionOverlay.mjs'
 
 export const VERSION_HEADER = 'x-lunuc-version'
@@ -40,7 +41,11 @@ export const HOST_VERSION_HEADER = 'x-lunuc-host-version'
 const DEFAULT_STAGING_VERSION = 'staging'
 const LIVE_NAMES = ['live', 'default']
 
-const requestHost = req => String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim().split(':')[0]
+// like everywhere in the api (util/host.mjs): x-host-rule, x-forwarded-host, host. The web server sets
+// x-host-rule for its proxy (a value of the client is removed there) and for its preload of the page data
+// (server/util/file.mjs) - that request has no x-forwarded-host: without it the preloaded page and layout
+// in the html came from live on a host of a version
+const requestHost = req => String(getHostFromHeaders(req.headers) || '').split(',')[0].trim()
 
 // like server/server.mjs (getMergedHostrule): general.json applies to every host, the own hostrule wins -
 // the web server (login, noindex) and the api (data) see the same version
