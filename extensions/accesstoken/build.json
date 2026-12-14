@@ -45,7 +45,14 @@
         },
         {
           "name": "revokedBy",
-          "type": "User"
+          "type": "User",
+          "schemaType": "UserPublic",
+          "fields": [
+            "username"
+          ],
+          "queryFields": [
+            "username"
+          ]
         },
         {
           "name": "lastUsedAt",
@@ -224,7 +231,14 @@
         },
         {
           "name": "userId",
-          "type": "User"
+          "type": "User",
+          "schemaType": "UserPublic",
+          "fields": [
+            "username"
+          ],
+          "queryFields": [
+            "username"
+          ]
         },
         {
           "name": "createdAt",
