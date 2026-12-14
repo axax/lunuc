@@ -4,6 +4,8 @@
  The server tells with every response (api/auth.mjs, api/util/graphqlExecute.mjs):
    x-lunuc-version         the response comes from this version (hostrule, cookie, /@version/ url)
    x-lunuc-live-protected  live is read only for this user, changes are made in this version
+   x-lunuc-host-version    the host always shows this version (hostrule version, e.g. a preview domain):
+                           there is no switch to live on it - live is edited on the real domain
  Only what the server confirms is shown - a cookie the server ignores (no admin access) shows nothing.
 
  Shown on every page (site and admin), without changing its layout:
@@ -24,7 +26,7 @@ const SMALL_KEY = 'lunucDataVersionSmall'
 const TITLE_PREFIX = '[STAGING] '
 const STRIPES = 'repeating-linear-gradient(-45deg,#fbbf24 0 10px,#f59e0b 10px 20px)'
 
-let state = {version: null, protectedFor: null}
+let state = {version: null, protectedFor: null, hostVersion: null}
 const listeners = new Set()
 
 export const getDataVersionState = () => state
@@ -210,7 +212,7 @@ const render = () => {
         })
         copy.title = 'Link zu dieser Seite in der Version, z. B. für einen anderen Browser oder ein privates Fenster'
         badge.appendChild(copy)
-        if (cookieVersion() === version) {
+        if (cookieVersion() === version && state.hostVersion !== version) {
             badge.appendChild(element('button', 'Zur Live-Version', BUTTON_STYLE, () => switchDataVersion(null)))
         }
     } else {
@@ -228,14 +230,15 @@ const render = () => {
  * every response of the api: what the server says about the version (headers x-lunuc-version and
  * x-lunuc-live-protected) - shown as soon as it is known
  */
-export const noteDataVersion = (version, protectedFor) => {
+export const noteDataVersion = (version, protectedFor, hostVersion) => {
     if (typeof document === 'undefined') return
     if (versionToConfirm && loginIfVersionNotShown(version)) return
     // a version wins: in a version live can't be changed anyway
     const next = version ? {version, protectedFor: null} : {version: null, protectedFor: protectedFor || null}
     // a response without headers (e.g. a request of another kind) never removes what is known
     if (!next.version && !next.protectedFor) return
-    if (next.version === state.version && next.protectedFor === state.protectedFor) return
+    next.hostVersion = hostVersion || state.hostVersion || null
+    if (next.version === state.version && next.protectedFor === state.protectedFor && next.hostVersion === state.hostVersion) return
     // once in a version, this page stays marked (everything loaded comes from it)
     if (state.version && !next.version) return
     state = next

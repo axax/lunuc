@@ -35,6 +35,8 @@ import {isValidVersion, scanVersionCollections} from './versionOverlay.mjs'
 export const VERSION_HEADER = 'x-lunuc-version'
 export const VERSION_COOKIE = 'lunucVersion'
 export const LIVE_PROTECTED_HEADER = 'x-lunuc-live-protected'
+// the host always shows this version (hostrule version): the client offers no switch to live there
+export const HOST_VERSION_HEADER = 'x-lunuc-host-version'
 const DEFAULT_STAGING_VERSION = 'staging'
 const LIVE_NAMES = ['live', 'default']
 
@@ -127,6 +129,7 @@ export const chosenVersion = async (db, context, value, hostrule) => {
  *   version:        the chosen one, otherwise the one of the hostrule
  *   liveReadOnly:   live of the host is protected for this user
  *   stagingVersion: with liveReadOnly, the version to work in instead
+ *   hostVersion:    the version of the hostrule (the host always shows it, without a choice)
  */
 export const requestVersionContext = async (db, req) => {
     const hostrule = hostruleOf(req)
@@ -138,9 +141,9 @@ export const requestVersionContext = async (db, req) => {
     const choice = req.headers[VERSION_HEADER] || parseCookies(req)[VERSION_COOKIE]
     if (choice) {
         const version = await chosenVersion(db, context, choice, hostrule)
-        if (version !== undefined) return {version: version || undefined, liveReadOnly, stagingVersion}
+        if (version !== undefined) return {version: version || undefined, liveReadOnly, stagingVersion, hostVersion: versionOfHostrule(hostrule)}
     }
     const hostVersion = versionOfHostrule(hostrule)
     const version = hostVersion && (hostrule.versionPublic === true ? hostVersion : await chosenVersion(db, context, hostVersion, hostrule))
-    return {version: version || undefined, liveReadOnly, stagingVersion}
+    return {version: version || undefined, liveReadOnly, stagingVersion, hostVersion}
 }

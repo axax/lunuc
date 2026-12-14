@@ -7,7 +7,7 @@ import {validateContextUser, removeLogin} from './util/userSession.mjs'
 import {isScopedContext, isScopedRequestAllowed} from './util/accessScope.mjs'
 import {USE_COOKIES} from './constants/index.mjs'
 import {runRequestContext} from './util/versionOverlay.mjs'
-import {requestVersionContext, chosenVersion, VERSION_HEADER, LIVE_PROTECTED_HEADER} from './util/requestVersion.mjs'
+import {requestVersionContext, chosenVersion, VERSION_HEADER, LIVE_PROTECTED_HEADER, HOST_VERSION_HEADER} from './util/requestVersion.mjs'
 import {ObjectId} from 'mongodb'
 import crypto from 'crypto'
 import HookAsync from '../util/hookAsync.mjs'
@@ -181,6 +181,9 @@ export const auth = {
                     res.setHeader(VERSION_HEADER, versionContext.version)
                 } else if (versionContext.stagingVersion) {
                     res.setHeader(LIVE_PROTECTED_HEADER, versionContext.stagingVersion)
+                }
+                if (versionContext.hostVersion) {
+                    res.setHeader(HOST_VERSION_HEADER, versionContext.hostVersion)
                 }
                 runRequestContext(versionContext, next)
             } catch (e) {

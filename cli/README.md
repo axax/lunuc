@@ -38,8 +38,14 @@ claude                  # trust the folder once - "/mcp" shows the server "lunuc
 `system/ai/mcp`, with the rights of the user's role, never the shell). It writes `.mcp.json` with
 `"headersHelper": "lunuc mcp-headers"`: Claude Code gets the token at connect time from
 `~/.config/lunuc`, the token is never stored in the project. `.claude/settings.local.json` approves the
-server. Without `lunuc:mcp` (role without the capability `access_tokens`, older server) the agent works
-with the files only. `lunuc mcp` writes and tests the connection again in an existing project.
+server and allows the agent to run `lunuc pull`, `lunuc status`, `lunuc push` and `lunuc whoami` without
+asking - it gets and sends the files itself (nothing else: no other shell commands, no login). Without
+`lunuc:mcp` (role without the capability `access_tokens`, older server) the agent works with the files only.
+`lunuc mcp` writes and tests the connection again in an existing project.
+
+On a host with a version (e.g. a preview domain with hostrule `version: staging`) or with `protectLive`,
+everything the agent pushes ends up on staging - the token never gets `publish_staging`, a person applies
+the changes in `/admin/staging`.
 
 ## Usage
 

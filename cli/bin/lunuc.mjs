@@ -20,7 +20,7 @@ import {whoami, checkServer, resolveHost, ApiError, CLI_VERSION} from '../lib/ap
 import {browserLogin, tokenLogin, promptSecret, openBrowser} from '../lib/login.mjs'
 import {pull, status, buildPushZip, classifyResult, refreshAfterPush, importAll} from '../lib/sync.mjs'
 import {entryLabel, readLocalFiles} from '../lib/files.mjs'
-import {checkMcp, writeMcpConfig, mcpHeaders, mcpUrl, MCP_SCOPE} from '../lib/mcp.mjs'
+import {checkMcp, writeMcpConfig, writeAgentPermissions, mcpHeaders, mcpUrl, MCP_SCOPE, AGENT_COMMANDS} from '../lib/mcp.mjs'
 
 const VERSION = CLI_VERSION
 
@@ -248,7 +248,9 @@ const commands = {
         // 2. files and guide (AGENTS.md, CLAUDE.md, _lunuc/)
         const pullCode = await commands.pull()
 
-        // 3. Claude Code
+        // 3. Claude Code: may get and send the files itself, and the tools of the site (MCP)
+        writeAgentPermissions(findProjectRoot())
+        log(`✓ Claude Code darf ohne Rückfrage: ${AGENT_COMMANDS.join(', ')} (.claude/settings.local.json)`)
         const mcp = await connectMcp(findProjectRoot(), host, credential)
 
         log('')

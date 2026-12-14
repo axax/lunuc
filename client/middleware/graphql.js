@@ -389,7 +389,8 @@ export const finalFetch = ({type = RequestType.query, cacheKey, id, timeout, que
                     if (r.ok) {
                         _app_.session = r.headers.get('x-session')
                         // the response comes from a version of the data (staging) or live is protected: shown on the page
-                        noteDataVersion(r.headers.get('x-lunuc-version'), r.headers.get('x-lunuc-live-protected'))
+                        noteDataVersion(r.headers.get('x-lunuc-version'), r.headers.get('x-lunuc-live-protected'),
+                            r.headers.get('x-lunuc-host-version'))
 
                         r.json().then(response => {
                             finalizeRequest()

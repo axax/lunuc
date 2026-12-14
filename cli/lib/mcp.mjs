@@ -99,6 +99,28 @@ export const writeMcpConfig = (root, host) => {
     return ['.mcp.json', '.claude/settings.local.json']
 }
 
+/*
+ * commands Claude Code may run in the project without asking (.claude/settings.local.json): the agent gets
+ * and sends the files itself. Nothing else (no shell commands, no lunuc login / logout / update): the token
+ * can only export / import with the rights of the user, deleting is only possible in the admin
+ */
+export const AGENT_COMMANDS = ['lunuc pull', 'lunuc status', 'lunuc push', 'lunuc whoami']
+
+/**
+ * .claude/settings.local.json: permissions.allow gets the AGENT_COMMANDS (merged, other entries stay)
+ * @returns [path] the written files
+ */
+export const writeAgentPermissions = (root) => {
+    const settingsFile = path.join(root, '.claude', 'settings.local.json')
+    const settings = readJson(settingsFile) || {}
+    settings.permissions = settings.permissions || {}
+    const allow = new Set(settings.permissions.allow || [])
+    AGENT_COMMANDS.forEach(command => allow.add(`Bash(${command}:*)`))
+    settings.permissions.allow = [...allow]
+    writeJson(settingsFile, settings)
+    return ['.claude/settings.local.json']
+}
+
 /**
  * headers for Claude Code (headersHelper): the host comes from CLAUDE_CODE_MCP_SERVER_URL, the
  * argument or the project

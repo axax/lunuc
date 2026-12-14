@@ -32,6 +32,8 @@ const CHIP_COLORS = {
  * - the versions are loaded only when the menu is opened
  * - switching sets the version for the whole browser (cookie, client/util/dataVersion.mjs) and reloads
  * - live protected (hostrule protectLive): live is read only, the switch to staging is offered
+ * - host with a version (hostrule version, e.g. a preview domain): it always shows that version, live is
+ *   not offered (it is edited on the real domain)
  * - "Review & apply" leads to the staging overview (/admin/staging)
  * - notPublic: the page is not public in its settings - visitors do not see it in any version
  * A /@version/slug url (preview link) shows that version, without changing the one of the browser.
@@ -86,11 +88,17 @@ const CmsVersionSwitcher = ({slug, notPublic}) => {
                               secondary={_t('CmsVersionSwitcher.notPublicHint')}/>
             </MenuItem>}
             {notPublic && <Divider/>}
-            <MenuItem selected={!edited} onClick={() => goTo(null)} sx={{whiteSpace: 'normal', maxWidth: '22rem'}}>
-                <ListItemIcon>{!edited ? <CheckIcon fontSize="small"/> : null}</ListItemIcon>
-                <ListItemText primary={_t('CmsVersionSwitcher.live')}
-                              secondary={_t(state.protectedFor ? 'CmsVersionSwitcher.liveProtectedHint' : 'CmsVersionSwitcher.liveHint')}/>
-            </MenuItem>
+            {state.hostVersion ?
+                <MenuItem disabled sx={{opacity: '1 !important', whiteSpace: 'normal', maxWidth: '22rem'}}>
+                    <ListItemIcon><LockOutlinedIcon fontSize="small"/></ListItemIcon>
+                    <ListItemText primary={_t('CmsVersionSwitcher.live')}
+                                  secondary={_t('CmsVersionSwitcher.liveHostVersionHint', {name: state.hostVersion})}/>
+                </MenuItem> :
+                <MenuItem selected={!edited} onClick={() => goTo(null)} sx={{whiteSpace: 'normal', maxWidth: '22rem'}}>
+                    <ListItemIcon>{!edited ? <CheckIcon fontSize="small"/> : null}</ListItemIcon>
+                    <ListItemText primary={_t('CmsVersionSwitcher.live')}
+                                  secondary={_t(state.protectedFor ? 'CmsVersionSwitcher.liveProtectedHint' : 'CmsVersionSwitcher.liveHint')}/>
+                </MenuItem>}
             {names.map(name => <MenuItem key={name} selected={name === edited} onClick={() => goTo(name)}
                                          sx={{whiteSpace: 'normal', maxWidth: '22rem'}}>
                 <ListItemIcon>{name === edited ? <CheckIcon fontSize="small"/> : null}</ListItemIcon>
