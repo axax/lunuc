@@ -7,6 +7,9 @@
 import Hook from '../../util/hook.cjs'
 import schema from './schema/index.mjs'
 import resolver from './resolver/index.mjs'
+// generated from build.json (types AccessToken, McpOAuth*: list and delete under Types)
+import schemaGen from './gensrc/schema.mjs'
+import resolverGen from './gensrc/resolver.mjs'
 import {deepMergeToFirst} from '../../util/deepMerge.mjs'
 import {CAPABILITY_ACCESS_TOKENS, ACCESS_TOKEN_COLLECTION} from './constants.mjs'
 import {applyAccessTokenLogin, clearAccessTokenCache} from './util/accessToken.mjs'
@@ -14,10 +17,12 @@ import {ObjectId} from 'mongodb'
 import {registerMcpOAuthRoutes, createMcpOAuthIndexes} from './util/mcpOAuth.mjs'
 
 Hook.on('resolver', ({db, resolvers}) => {
+    deepMergeToFirst(resolvers, resolverGen(db))
     deepMergeToFirst(resolvers, resolver(db))
 })
 
 Hook.on('schema', ({schemas}) => {
+    schemas.push(schemaGen)
     schemas.push(schema)
 })
 
