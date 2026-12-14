@@ -135,8 +135,12 @@ ${finalHtml}
 
     let fromFinal = from || mailSettings.from
 
-    if (fromName && !fromFinal.endsWith('>')) {
-        fromFinal = `${fromName} <${fromFinal}>`
+    // fromName replaces the name of the sender, also when it already has one ("Name <address>",
+    // e.g. MailSettings.from) - before, fromName was ignored then
+    const fromNameClean = fromName ? String(fromName).replace(/[\r\n"\\<>]/g, ' ').trim() : ''
+    if (fromNameClean && fromFinal) {
+        const bracket = fromFinal.match(/<([^<>]+)>\s*$/)
+        fromFinal = `"${fromNameClean}" <${bracket ? bracket[1].trim() : fromFinal.trim()}>`
     }
 
     let replyToFinal = replyTo
