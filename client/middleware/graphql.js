@@ -2,7 +2,6 @@ import React, {useState, useEffect} from 'react'
 import Util from '../util/index.mjs'
 import Hook from '../../util/hook.cjs'
 import {deepMerge} from "../../util/deepMerge.mjs";
-import {noteDataVersion} from '../util/dataVersion.mjs'
 
 
 const NetworkStatus = {
@@ -388,9 +387,17 @@ export const finalFetch = ({type = RequestType.query, cacheKey, id, timeout, que
 
                     if (r.ok) {
                         _app_.session = r.headers.get('x-session')
-                        // the response comes from a version of the data (staging) or live is protected: shown on the page
-                        noteDataVersion(r.headers.get('x-lunuc-version'), r.headers.get('x-lunuc-live-protected'),
-                            r.headers.get('x-lunuc-host-version'))
+                        // the response comes from a version of the data (staging) or live is protected: shown on the page.
+                        // util/dataVersion.mjs is not part of the main bundle - loaded only then (or to confirm a
+                        // ?lunucVersion= link, see applyVersionFromUrl), a normal visitor never loads it
+                        const dataVersion = r.headers.get('x-lunuc-version'),
+                            liveProtected = r.headers.get('x-lunuc-live-protected')
+                        if (dataVersion || liveProtected || _app_.confirmDataVersion) {
+                            const hostVersion = r.headers.get('x-lunuc-host-version')
+                            import(/* webpackChunkName: "dataversion" */ '../util/dataVersion.mjs')
+                                .then(m => m.noteDataVersion(dataVersion, liveProtected, hostVersion))
+                                .catch(e => console.warn('data version not loaded', e))
+                        }
 
                         r.json().then(response => {
                             finalizeRequest()

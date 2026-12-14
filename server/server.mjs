@@ -630,7 +630,9 @@ const sendIndexFile = async ({req, res, urlPathname, remoteAddress, hostrule, ho
         // a login or a version of the data (staging, cookie lunucVersion) renders other content than the url
         // shows to everybody: never from / into the shared caches of the url and never shared with a concurrent
         // render of it (renderOnce) - otherwise e.g. a staging page would be sent to the bots
-        const personalized = !!(cookies.auth || cookies.lunucVersion)
+        // Without login only the public link version counts (the api shows live for any other cookie value),
+        // so a made-up lunucVersion cookie can't switch off the cache
+        const personalized = !!(cookies.auth || (cookies.lunucVersion && cookies.lunucVersion === publicLinkVersion(hostrule)))
         const renderKey = personalized ? cacheFileName + '#' + crypto.randomUUID() : cacheFileName
 
         const errorFile = !personalized && Cache.get('ErrorFile' + cacheFileName)
@@ -1166,6 +1168,8 @@ const app = (USE_HTTPX ? httpx : http).createServer(options, async function (req
             }
 
         } else if (urlPathname.startsWith('/graphql') || urlPathname.startsWith('/oauth/') ||
+            // OAuth metadata of the MCP server (extension accesstoken, util/mcpOAuth.mjs)
+            urlPathname.startsWith('/.well-known/oauth-') ||
             API_PREFIXES.some(prefix => urlPathname.startsWith('/' + prefix + '/'))) {
             // there is also /graphql/upload
             proxyToApiServer(req, res, {host, path: parsedUrl.path})

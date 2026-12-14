@@ -8,7 +8,6 @@ import DomUtil from 'client/util/dom.mjs'
 import Util from 'client/util/index.mjs'
 import {unregisterAllServiceworker} from './util/serviceWorkerUtil.mjs'
 import {client} from './middleware/graphql'
-import {applyVersionFromUrl} from './util/dataVersion.mjs'
 
 const hasStorageSupport = () => {
     try {
@@ -70,9 +69,6 @@ function mainInit() {
 
     // add config to the global app object
     _app_.config = config
-
-    // ?lunucVersion=staging / =live: work in a version of the data (cookie) - before the first request
-    applyVersionFromUrl()
 
     let contextLanguage, loc = window.location, basePath,
         hasMultiLanguages = LANGUAGES && LANGUAGES.length > 1
@@ -231,7 +227,11 @@ function mainInit() {
     }
 }
 
-if (!window.LUNUC_PREPARSED) {
+if (window.__lunucIsolatedRender) {
+    // mail templates rendered in an isolated headless chrome (extensions/cms/util/isolatedRender.mjs):
+    // no app, only the renderer - in its own chunk
+    import(/* webpackChunkName: "isolatedrender" */ './isolatedRender.js').then(m => m.init())
+} else if (!window.LUNUC_PREPARSED) {
     const morePolyfill = !window.fetch || !window.AbortController || !window.Event || typeof String.prototype.replaceAll !== 'function'
 
     _app_.lacksBasicEs6 = morePolyfill && (() => {
@@ -258,11 +258,26 @@ if (!window.LUNUC_PREPARSED) {
 
 
 
+    // ?lunucVersion=staging / =live: work in a version of the data (cookie) - before the first request.
+    // util/dataVersion.mjs is not part of the main bundle: loaded only with the parameter, and only after the
+    // polyfills (the chunk loading of webpack needs Promise). A version in the cookie alone is shown by
+    // middleware/graphql.js as soon as the server answers with its header
+    const start = () => {
+        if (window.location.search.indexOf('lunucVersion=') < 0) {
+            mainInit()
+            return
+        }
+        import(/* webpackChunkName: "dataversion" */ './util/dataVersion.mjs')
+            .then(m => m.applyVersionFromUrl())
+            .catch(e => console.warn('data version not loaded', e))
+            .then(mainInit)
+    }
+
     let maxCounter = 0, counter = 0
     const onload = () => {
         counter++
         if (counter === maxCounter) {
-            mainInit()
+            start()
         }
     }
     if (isAdminIframe) {
@@ -313,7 +328,7 @@ if (!window.LUNUC_PREPARSED) {
     }
 
     if (maxCounter === 0) {
-        mainInit()
+        start()
     }
 } else {
     window.__lunucAppStarted = true

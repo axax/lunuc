@@ -103,6 +103,8 @@ export const applyVersionFromUrl = () => {
     // authRole: the readable part of the login cookie (api/util/sessionContext.mjs)
     if (!live && !/(?:^|;\s*)authRole=/.test(document.cookie)) {
         versionToConfirm = value
+        // middleware/graphql.js loads this file only with a version header - also needed for the check without it
+        _app_.confirmDataVersion = true
     }
     window.history.replaceState(window.history.state, '', url.toString())
 }
@@ -110,6 +112,7 @@ export const applyVersionFromUrl = () => {
 const loginIfVersionNotShown = version => {
     const wanted = versionToConfirm
     versionToConfirm = null
+    _app_.confirmDataVersion = false
     if (version === wanted || window.location.pathname.startsWith(adminUrl(''))) return false
     const loc = window.location
     window.location.replace(adminUrl('/login?forward=' + encodeURIComponent(loc.pathname + loc.search + loc.hash)))

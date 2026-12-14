@@ -9,6 +9,7 @@ import resolver from './resolver/index.mjs'
 import {deepMergeToFirst} from '../../util/deepMerge.mjs'
 import {CAPABILITY_ACCESS_TOKENS, ACCESS_TOKEN_COLLECTION} from './constants.mjs'
 import {applyAccessTokenLogin} from './util/accessToken.mjs'
+import {registerMcpOAuthRoutes, createMcpOAuthIndexes} from './util/mcpOAuth.mjs'
 
 Hook.on('resolver', ({db, resolvers}) => {
     deepMergeToFirst(resolvers, resolver(db))
@@ -24,6 +25,12 @@ Hook.on('index', ({db}) => {
         .catch(e => console.warn('accesstoken: could not create index', e.message))
     collection.createIndex({createdBy: 1, createdAt: -1})
         .catch(e => console.warn('accesstoken: could not create index', e.message))
+    createMcpOAuthIndexes(db)
+})
+
+// OAuth for AI apps (e.g. Claude custom connector) on the MCP server, see util/mcpOAuth.mjs
+Hook.on('appready', ({app, db}) => {
+    registerMcpOAuthRoutes(app, db)
 })
 
 Hook.on('userCapabilities', ({capabilities}) => {

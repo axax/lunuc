@@ -123,13 +123,14 @@ export const writeAgentPermissions = (root) => {
 
 /**
  * headers for Claude Code (headersHelper): the host comes from CLAUDE_CODE_MCP_SERVER_URL, the
- * argument or the project
- * @returns {Authorization} or null if not logged in
+ * argument or the project. x-lunuc-mcp-client: the server knows the agent works in a project folder -
+ * the code of pages, apis, cronjobs and hooks is changed in the files (lunuc push), not through the tools
+ * @returns {Authorization, x-lunuc-mcp-client} or null if not logged in
  */
 export const mcpHeaders = (host) => {
     const credential = host && getCredential(host)
     if (!credential || !credential.token) {
         return null
     }
-    return {Authorization: 'Bearer ' + credential.token}
+    return {Authorization: 'Bearer ' + credential.token, 'x-lunuc-mcp-client': 'cli'}
 }

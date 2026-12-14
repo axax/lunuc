@@ -25,6 +25,20 @@ export default `
         accessToken: AccessTokenInfo
     }
 
+    # an AI app (e.g. Claude) asks for access to the MCP server (OAuth, util/mcpOAuth.mjs)
+    type McpAuthorizationRequest {
+        clientName: String
+        # host the app gets the access on (from its redirect uri)
+        redirectHost: String
+        scope: String
+        expiresInDays: Int
+    }
+
+    type McpAuthorizationAnswer {
+        # where the browser goes next: back to the app
+        redirectUrl: String
+    }
+
     type CliInfo {
         # format of export / import, the cli refuses other versions
         protocol: Int
@@ -39,10 +53,12 @@ export default `
         accessTokens(all: Boolean): [AccessTokenInfo]
         # the scopes the current user can give a token
         accessTokenScopes: [AccessTokenScope]
+        mcpAuthorizationRequest(requestId: String!): McpAuthorizationRequest
     }
 
     type Mutation {
         createAccessToken(name: String!, scopes: [String]!, expiresInDays: Int): AccessTokenCreated
         revokeAccessToken(_id: ID!): AccessTokenInfo
+        answerMcpAuthorization(requestId: String!, allow: Boolean!): McpAuthorizationAnswer
     }
 `

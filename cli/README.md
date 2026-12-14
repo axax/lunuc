@@ -42,6 +42,9 @@ server and allows the agent to run `lunuc pull`, `lunuc status`, `lunuc push` an
 asking - it gets and sends the files itself (nothing else: no other shell commands, no login). Without
 `lunuc:mcp` (role without the capability `access_tokens`, older server) the agent works with the files only.
 `lunuc mcp` writes and tests the connection again in an existing project.
+The headers of the connection mark it as coming from a project folder: the server then refuses changes to
+the code of pages, apis, cronjobs and hooks through its tools - the agent changes the files and pushes them,
+so the folder and the server never differ.
 
 On a host with a version (e.g. a preview domain with hostrule `version: staging`) or with `protectLive`,
 everything the agent pushes ends up on staging - the token never gets `publish_staging`, a person applies

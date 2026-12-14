@@ -7,9 +7,8 @@ import {
     CAPABILITY_ACCESS_TOKENS, ACCESS_TOKEN_COLLECTION, DEFAULT_EXPIRES_IN_DAYS, MAX_EXPIRES_IN_DAYS, MAX_TOKENS_PER_USER,
     CLI_PROTOCOL
 } from '../constants.mjs'
-import {generateAccessToken, hashAccessToken, displayPrefix, clearAccessTokenCache, toObjectId} from '../util/accessToken.mjs'
-
-const DAY_MS = 24 * 60 * 60 * 1000
+import {clearAccessTokenCache, toObjectId, createAccessTokenDoc} from '../util/accessToken.mjs'
+import {getMcpAuthorizationRequest, answerMcpAuthorization} from '../util/mcpOAuth.mjs'
 
 let cliVersion
 const getCliVersion = () => {
@@ -41,7 +40,7 @@ const toInfo = (doc, username) => ({
  * managing tokens needs a normal login: a token (or any login limited to scopes) can never
  * create, list or revoke tokens (the operations are not in any scope either)
  */
-const checkCanManage = async (db, context) => {
+export const checkCanManage = async (db, context) => {
     Util.checkIfUserIsLoggedIn(context)
     if (isScopedContext(context)) {
         throw new Error('not allowed with a login limited to scopes')
@@ -52,7 +51,7 @@ const checkCanManage = async (db, context) => {
 /**
  * scopes the user may give a token: the user needs one of the capabilities in "requires"
  */
-const availableScopes = async (db, context) => {
+export const availableScopes = async (db, context) => {
     const scopes = getAccessScopes()
     const result = []
     for (const name of Object.keys(scopes)) {
@@ -95,6 +94,11 @@ export default db => ({
         accessTokenScopes: async ({}, {context}) => {
             await checkCanManage(db, context)
             return availableScopes(db, context)
+        },
+        // the page to allow an AI app (util/mcpOAuth.mjs)
+        mcpAuthorizationRequest: async ({requestId}, {context}) => {
+            await checkCanManage(db, context)
+            return getMcpAuthorizationRequest(db, requestId)
         }
     },
     Mutation: {
@@ -119,32 +123,18 @@ export default db => ({
                 throw new Error(`expiresInDays must be between 1 and ${MAX_EXPIRES_IN_DAYS}`)
             }
 
-            const collection = db.collection(ACCESS_TOKEN_COLLECTION)
-            const userId = toObjectId(context.id)
-            const now = Date.now()
-            const active = await collection.countDocuments({createdBy: userId, revoked: {$ne: true}, expiresAt: {$gt: now}})
-            if (active >= MAX_TOKENS_PER_USER) {
-                throw new Error(`too many active tokens (max. ${MAX_TOKENS_PER_USER}), revoke some first`)
-            }
-
-            const user = await Util.userById(db, context.id)
-            const token = generateAccessToken()
-            const doc = {
-                name,
-                tokenHash: hashAccessToken(token),
-                prefix: displayPrefix(token),
-                scopes,
-                createdBy: userId,
-                createdAt: now,
-                expiresAt: now + days * DAY_MS,
-                // a password change (higher tokenVersion) ends the token
-                tokenVersion: (user && user.tokenVersion) || 0,
-                revoked: false,
-                createdUserAgent: context.requestInfo ? context.requestInfo.userAgent : undefined
-            }
-            const {insertedId} = await collection.insertOne(doc)
-            doc._id = insertedId
+            const {token, doc} = await createAccessTokenDoc(db, {
+                userId: context.id, name, scopes, days,
+                userAgent: context.requestInfo ? context.requestInfo.userAgent : undefined
+            })
             return {token, accessToken: toInfo(doc)}
+        },
+        answerMcpAuthorization: async ({requestId, allow}, {context}) => {
+            await checkCanManage(db, context)
+            if (allow && !(await availableScopes(db, context)).some(s => s.name === 'lunuc:mcp')) {
+                throw new Error('scope not available: lunuc:mcp')
+            }
+            return answerMcpAuthorization(db, {requestId, allow, userId: context.id})
         },
         revokeAccessToken: async ({_id}, {context}) => {
             await checkCanManage(db, context)

@@ -34,7 +34,11 @@ export const translations = {
         'AccessToken.cliSending': 'Token wird an das CLI übergeben …',
         'AccessToken.unknownDevice': 'unbekanntes Gerät',
         'AccessToken.scopeFilesDescription': 'Seiten, CronJobs, Hooks, APIs … als Dateien exportieren und importieren, mit deinen Rechten',
-        'AccessToken.scopeMcpDescription': 'KI-Agents (z. B. Claude Code) dürfen die Werkzeuge des MCP-Servers nutzen, mit deinen Rechten - nie die Shell des Servers'
+        'AccessToken.scopeMcpDescription': 'KI-Agents (z. B. Claude Code) dürfen die Werkzeuge des MCP-Servers nutzen, mit deinen Rechten - nie die Shell des Servers',
+        'AccessToken.mcpTitle': 'KI-App verbinden',
+        'AccessToken.mcpText': 'Die App "%client%" (%redirectHost%) möchte als %user% auf %host% zugreifen:',
+        'AccessToken.mcpWarning': 'Erlaube den Zugriff nur, wenn du die Verbindung gerade selbst in dieser App gestartet hast.',
+        'AccessToken.mcpRedirecting': 'Zurück zur App …'
     },
     en: {
         'AccessToken.title': 'Access tokens and devices',
@@ -71,6 +75,10 @@ export const translations = {
         'AccessToken.cliSending': 'Handing the token over to the cli …',
         'AccessToken.unknownDevice': 'unknown device',
         'AccessToken.scopeFilesDescription': 'export and import pages, cronjobs, hooks, apis … as files, with your rights',
-        'AccessToken.scopeMcpDescription': 'AI agents (e.g. Claude Code) may use the tools of the MCP server, with your rights - never the shell of the server'
+        'AccessToken.scopeMcpDescription': 'AI agents (e.g. Claude Code) may use the tools of the MCP server, with your rights - never the shell of the server',
+        'AccessToken.mcpTitle': 'Connect an AI app',
+        'AccessToken.mcpText': 'The app "%client%" (%redirectHost%) wants to access %host% as %user%:',
+        'AccessToken.mcpWarning': 'Only allow the access if you just started the connection in this app yourself.',
+        'AccessToken.mcpRedirecting': 'Back to the app …'
     }
 }

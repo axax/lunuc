@@ -25,17 +25,8 @@ import {appendServerTiming, timingEntry, SERVER_TIMING_ENABLED} from '../../../u
 import {createRequireForScript} from '../../../util/require.mjs'
 import {compileCached} from '../util/dataResolverCore.mjs'
 import {getCurrentVersion} from '../../../api/util/versionOverlay.mjs'
-import {checkCmsCodeFieldAccess, CMS_CODE_FIELDS} from '../util/serverCodeAccess.mjs'
-
-// the code fields of a page in the db (to check whether a user without manage_cms_template changes them)
-const loadCmsPageCodeFields = (db, _id) => async () => {
-    if (!_id || !ObjectId.isValid(String(_id))) {
-        return null
-    }
-    const projection = {dataResolver: 1}
-    CMS_CODE_FIELDS.forEach(field => projection[field] = 1)
-    return await db.collection('CmsPage').findOne({_id: new ObjectId(String(_id))}, {projection})
-}
+// the code fields of a page (serverScript, dataResolver, script, resources) are checked for every write in
+// GenericResolver (util/serverCodeAccess.mjs registerCmsPageWriteCheck, api/util/writeAccess.mjs)
 
 // Performance: cmsServerMethod used to scan the serverScript for declared names, create a new
 // require context and compile the whole serverScript (new Function) on every call.
@@ -782,9 +773,6 @@ export default db => ({
             if (!slug) slug = ''
             slug = encodeURI(slug.trim())
 
-            // script, serverScript and resources only with manage_cms_template (dataResolver is the default)
-            await checkCmsCodeFieldAccess({db, context: req.context, values: {script, ...rest, dataResolver: undefined, resources}})
-
             const data = {
                 slug,
                 ...rest,
@@ -813,10 +801,6 @@ export default db => ({
 
 
             const {_version} = rest
-
-            // code fields (serverScript, dataResolver, script, resources) only with manage_cms_template,
-            // other users may only change translations in the dataResolver (see serverCodeAccess.mjs)
-            await checkCmsCodeFieldAccess({db, context, values: rest, loadCurrent: loadCmsPageCodeFields(db, _id)})
 
             // concurrent editing: the editor sends the version of each field its change is based on.
             // if someone else saved one of these fields meanwhile, nothing is saved and the editor asks what to do
@@ -897,8 +881,6 @@ export default db => ({
             return GenericResolver.deleteEnities(db, context, 'CmsPage', {_id, _version})
         },
         cloneCmsPage: async (data, {context}) => {
-            // values that replace the ones of the copied page: same rules as updateCmsPage
-            await checkCmsCodeFieldAccess({db, context, values: data, loadCurrent: loadCmsPageCodeFields(db, data._id)})
             return GenericResolver.cloneEntity(db, context, 'CmsPage', data)
         }
     },

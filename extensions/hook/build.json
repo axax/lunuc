@@ -6,7 +6,13 @@
       "entryClonable": true,
       "access": {
         "create": {
-          "capability": "admin_options"
+          "capability": "run_script"
+        },
+        "update": {
+          "capability": "run_script"
+        },
+        "clone": {
+          "capability": "run_script"
         }
       },
       "fields": [

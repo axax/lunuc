@@ -16,6 +16,7 @@ import {findQueryHint, findCoveringIndex, clearIndexCache} from '../../util/quer
 import postQueryConvert from './postQueryConverter.mjs'
 import {unbatchPipeline} from './lookupBatching.mjs'
 import {ApiError} from "../../error.mjs";
+import {WRITE_ACCESS_HOOK} from '../../util/writeAccess.mjs'
 
 // max entries per list query from a graphql client without login
 export const MAX_GRAPHQL_LIST_LIMIT = 1000
@@ -597,6 +598,8 @@ const GenericResolver = {
 
         if(!skipCheck) {
             Util.checkIfUserIsLoggedIn(userContext)
+            // rules of the type that need the values, the same for every way of writing (api/util/writeAccess.mjs)
+            await HookAsync.call(WRITE_ACCESS_HOOK, {db, context, typeName, data, operation: 'create'})
         }
 
         if (Hook.hooks['typeBeforeCreate'] && Hook.hooks['typeBeforeCreate'].length) {
@@ -910,6 +913,13 @@ const GenericResolver = {
             if (!await Util.userHasAccessRights(db, context, {typeName, access: 'update'})) {
                 throw new Error('Benutzer hat keine Berechtigung zum Bearbeiten')
             }
+            // capability of the type for changes (build.json access.update, api/util/writeAccess.mjs)
+            const updateAccess = getType(typeName)?.access?.update
+            if (updateAccess && !await Util.userHasCapability(db, context, updateAccess)) {
+                throw new Error('Benutzerrolle ist nicht befähigt zum Bearbeiten dieser Einträge')
+            }
+            // rules of the type that need the values, the same for every way of writing (api/util/writeAccess.mjs)
+            await HookAsync.call(WRITE_ACCESS_HOOK, {db, context, typeName, data, _id: data._id, operation: 'update'})
         }
 
 
@@ -1106,6 +1116,13 @@ const GenericResolver = {
         if(!await Util.userHasAccessRights(db,context,{typeName, access:'clone'})){
             throw new Error('Benutzer hat keine Berechtigung zum Kopieren')
         }
+        // capability of the type for copies (build.json access.clone, api/util/writeAccess.mjs)
+        const cloneAccess = getType(typeName)?.access?.clone
+        if (cloneAccess && !await Util.userHasCapability(db, context, cloneAccess)) {
+            throw new Error('Benutzerrolle ist nicht befähigt zum Kopieren dieser Einträge')
+        }
+        // rules of the type that need the values: the values that replace the ones of the copy (api/util/writeAccess.mjs)
+        await HookAsync.call(WRITE_ACCESS_HOOK, {db, context, typeName, data: rest, _id, operation: 'clone'})
 
         let match = {_id: new ObjectId(_id)}
         if (!await Util.userHasCapability(db, context, CAPABILITY_MANAGE_TYPES)) {

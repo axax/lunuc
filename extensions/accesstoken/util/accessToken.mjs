@@ -11,7 +11,7 @@ import {ObjectId} from 'mongodb'
 import Util from '../../../api/util/index.mjs'
 import Hook from '../../../util/hook.cjs'
 import {getLunucScopes} from '../../../api/util/accessScope.mjs'
-import {ACCESS_TOKEN_PREFIX, ACCESS_TOKEN_COLLECTION} from '../constants.mjs'
+import {ACCESS_TOKEN_PREFIX, ACCESS_TOKEN_COLLECTION, MAX_TOKENS_PER_USER} from '../constants.mjs'
 
 // 32 bytes -> 43 chars base64url
 const TOKEN_RE = new RegExp('^' + ACCESS_TOKEN_PREFIX + '[A-Za-z0-9_-]{43}$')
@@ -136,3 +136,39 @@ export const applyAccessTokenLogin = async ({req, db}) => {
 }
 
 export const toObjectId = id => (id && ObjectId.isValid(id) ? new ObjectId(id) : null)
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/**
+ * creates a token for the user (createAccessToken of the profile / cli, and the OAuth of an AI app,
+ * util/mcpOAuth.mjs). The scopes must already be checked against the rights of the user.
+ * @returns {token, doc} - the token itself is never stored, only its hash
+ */
+export const createAccessTokenDoc = async (db, {userId, name, scopes, days, userAgent, meta}) => {
+    const collection = db.collection(ACCESS_TOKEN_COLLECTION)
+    const createdBy = toObjectId(userId)
+    const now = Date.now()
+    const active = await collection.countDocuments({createdBy, revoked: {$ne: true}, expiresAt: {$gt: now}})
+    if (active >= MAX_TOKENS_PER_USER) {
+        throw new Error(`too many active tokens (max. ${MAX_TOKENS_PER_USER}), revoke some first`)
+    }
+    const user = await Util.userById(db, userId)
+    const token = generateAccessToken()
+    const doc = {
+        name,
+        tokenHash: hashAccessToken(token),
+        prefix: displayPrefix(token),
+        scopes,
+        createdBy,
+        createdAt: now,
+        expiresAt: now + days * DAY_MS,
+        // a password change (higher tokenVersion) ends the token
+        tokenVersion: (user && user.tokenVersion) || 0,
+        revoked: false,
+        createdUserAgent: userAgent,
+        ...meta
+    }
+    const {insertedId} = await collection.insertOne(doc)
+    doc._id = insertedId
+    return {token, doc}
+}

@@ -13,6 +13,7 @@ import {clientIps} from '../util/connection.mjs'
 import {withFilter} from 'graphql-subscriptions'
 import {ObjectId} from 'mongodb'
 import {sendMail} from '../util/mail.mjs'
+import {guardBrowserMail} from '../util/mailGuard.mjs'
 import {getType, getBulkEditSubPathConfig, parseBulkEditSubPath, setValueAtSubPath} from '../../util/types.mjs'
 import {findAndReplaceObjectIds} from '../util/graphql.js'
 import {listBackups, createBackup, removeBackup} from './backups.mjs'
@@ -228,7 +229,18 @@ export const systemResolver = (db) => ({
                 }
             }
 
-            const response = await sendMail(db, context, data)
+            // without admin_options: only from the own website, own sender domain, no template of another
+            // site (api/util/mailGuard.mjs)
+            let mailData = data
+            if (!await Util.userHasCapability(db, context, CAPABILITY_ADMIN_OPTIONS)) {
+                const guarded = await guardBrowserMail(db, context, req, data)
+                if (guarded.error) {
+                    return {response: JSON.stringify({error: guarded.error})}
+                }
+                mailData = guarded.data
+            }
+
+            const response = await sendMail(db, context, mailData)
             return {response: JSON.stringify(response)}
         },
         ping: async ({}, {context}) => {
