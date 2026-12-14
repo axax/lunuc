@@ -55,6 +55,23 @@ const rpc = async (host, token, method, params, id) => {
 }
 
 /**
+ * calls a tool of the MCP server with the token of "lunuc login" - with the rights of the user
+ * @returns the text of the result; throws with the message of the server on an error
+ */
+export const callMcpTool = async (host, name, args) => {
+    const credential = getCredential(host)
+    if (!credential) throw new Error(`Nicht angemeldet bei ${host}. Bitte zuerst: lunuc login ${host}`)
+    const {status, result, error} = await rpc(host, credential.token, 'tools/call', {name, arguments: args}, 1)
+    if (error) {
+        throw new Error(status === 401 || status === 403 ?
+            `Kein Zugriff auf ${host} (Anmeldung abgelaufen oder ohne ${MCP_SCOPE}): lunuc login ${host}` : error)
+    }
+    const text = ((result && result.content) || []).map(c => c.text || '').join('\n')
+    if (result && result.isError) throw new Error(text || `${name} fehlgeschlagen`)
+    return text
+}
+
+/**
  * does the MCP server answer with this token?
  * @returns {ok, tools: [name], serverInfo} or {ok: false, status, error}
  */
@@ -104,7 +121,7 @@ export const writeMcpConfig = (root, host) => {
  * and sends the files itself. Nothing else (no shell commands, no lunuc login / logout / update): the token
  * can only export / import with the rights of the user, deleting is only possible in the admin
  */
-export const AGENT_COMMANDS = ['lunuc pull', 'lunuc status', 'lunuc push', 'lunuc whoami']
+export const AGENT_COMMANDS = ['lunuc pull', 'lunuc status', 'lunuc push', 'lunuc whoami', 'lunuc query']
 
 /**
  * .claude/settings.local.json: permissions.allow gets the AGENT_COMMANDS (merged, other entries stay)

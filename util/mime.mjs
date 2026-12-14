@@ -9,6 +9,9 @@ const MIME_TYPES = {
     'html': 'text/html',
     'text': 'text/plain',
     'txt': 'text/plain',
+    // installers of the lunuc cli (static_template): PowerShell's irm decodes by the charset
+    'ps1': 'text/plain; charset=utf-8',
+    'sh': 'text/plain; charset=utf-8',
     'xml': 'text/xml',
     'jpeg': 'image/jpeg',
     'jpg': 'image/jpeg',

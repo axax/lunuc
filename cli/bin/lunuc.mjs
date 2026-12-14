@@ -20,7 +20,7 @@ import {whoami, checkServer, resolveHost, ApiError, CLI_VERSION} from '../lib/ap
 import {browserLogin, tokenLogin, promptSecret, openBrowser} from '../lib/login.mjs'
 import {pull, status, buildPushZip, classifyResult, refreshAfterPush, importAll} from '../lib/sync.mjs'
 import {entryLabel, readLocalFiles} from '../lib/files.mjs'
-import {checkMcp, writeMcpConfig, writeAgentPermissions, mcpHeaders, mcpUrl, MCP_SCOPE, AGENT_COMMANDS} from '../lib/mcp.mjs'
+import {checkMcp, writeMcpConfig, writeAgentPermissions, mcpHeaders, mcpUrl, MCP_SCOPE, AGENT_COMMANDS, callMcpTool} from '../lib/mcp.mjs'
 
 const VERSION = CLI_VERSION
 
@@ -36,6 +36,10 @@ const HELP = `lunuc ${VERSION} - lunuc-Seiten, CronJobs, Hooks und APIs als Date
         --yes        ohne Rückfrage     --dry-run   nur Vorschau
         --force      Konflikte überschreiben (die Änderungen im Admin gehen verloren)
   lunuc open <ordner>              Seite im Browser öffnen
+  lunuc query <Collection> [filter]  Daten abfragen, mit deinen Rechten, z. B.
+        lunuc query Log 'type==mailRenderFailed' --since 24h --sort 'modifiedAt desc'
+        --fields a,b   --sort 'feld desc'   --limit 50   --page 2   --all (alle Seiten)
+        --since 24h|7d|30m (modifiedAt)     --json (für Skripte und KI-Agents)
   lunuc update [host]              CLI vom lunuc-Server neu installieren
   lunuc mcp [host]                 Claude Code im Projekt verbinden (.mcp.json) und testen
 
@@ -52,7 +56,7 @@ const parseArgs = (argv) => {
             const [key, value] = a.substring(2).split('=')
             if (value !== undefined) {
                 args.flags[key] = value
-            } else if (['host', 'admin-path'].includes(key) && argv[i + 1] && !argv[i + 1].startsWith('-')) {
+            } else if (['host', 'admin-path', 'fields', 'sort', 'limit', 'page', 'since'].includes(key) && argv[i + 1] && !argv[i + 1].startsWith('-')) {
                 args.flags[key] = argv[++i]
             } else if (key === 'token' && argv[i + 1] && argv[i + 1].startsWith('lunuc_pat_')) {
                 // better: LUNUC_TOKEN or the prompt, a token on the command line ends up in the shell history
@@ -412,12 +416,75 @@ const commands = {
             host = root ? readProject(root).host : hosts.length === 1 ? hosts[0] : null
         }
         if (!host) fail('Von welchem Server? lunuc update <host>')
-        if (process.platform === 'win32') fail(`Unter Windows: das Installationsskript in WSL / Git Bash ausführen (curl -fsSL ${host}/cli.sh | sh)`)
         log(`Installiere das CLI von ${host} …`)
         return new Promise(resolve => {
-            const child = spawn('sh', ['-c', `curl -fsSL "${host}/cli.sh" | sh -s -- --no-login`], {stdio: 'inherit'})
+            // Windows: the PowerShell installer (static_template/cli.ps1), LUNUC_NO_LOGIN = install only
+            const child = process.platform === 'win32'
+                ? spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
+                    `$env:LUNUC_NO_LOGIN='1'; irm '${host}/cli.ps1' | iex`], {stdio: 'inherit'})
+                : spawn('sh', ['-c', `curl -fsSL "${host}/cli.sh" | sh -s -- --no-login`], {stdio: 'inherit'})
             child.on('close', code => resolve(code ? 1 : 0))
         })
+    },
+
+    /**
+     * data of any collection over the MCP tool queryData: same filter syntax, same rights as in the
+     * admin and for the AI agents (scope lunuc:mcp)
+     */
+    async query() {
+        const collection = args._[0]
+        if (!collection) fail("Welche Collection? lunuc query <Collection> [filter], z. B. lunuc query Log 'type==error' --since 24h")
+        const root = findProjectRoot()
+        const hosts = Object.keys(readCredentials())
+        const host = normalizeHost(args.flags.host) || (root ? readProject(root).host : hosts.length === 1 ? hosts[0] : null)
+        if (!host) fail('Von welchem Server? --host <host> (oder im Projektordner ausführen)')
+
+        let filter = args._.slice(1).join(' ').trim()
+        if (args.flags.since) {
+            const m = String(args.flags.since).match(/^(\d+)\s*(m|h|d)$/)
+            if (!m) fail('--since erwartet z. B. 30m, 24h oder 7d')
+            const since = Date.now() - Number(m[1]) * {m: 60000, h: 3600000, d: 86400000}[m[2]]
+            filter = (filter ? `(${filter}) && ` : '') + `modifiedAt>=${since}`
+        }
+        const fields = args.flags.fields ? String(args.flags.fields).split(',').map(f => f.trim()).filter(Boolean) : undefined
+        const limit = Math.max(1, Math.min(1000, parseInt(args.flags.limit, 10) || 50))
+        let page = Math.max(1, parseInt(args.flags.page, 10) || 1)
+        const MAX_ITEMS = 10000
+
+        const items = []
+        let total = 0
+        for (;;) {
+            const text = await callMcpTool(host, 'queryData', {
+                collection, filter: filter || undefined, fields, sort: args.flags.sort || undefined, limit, page
+            })
+            if (/^No results/.test(text)) break
+            const head = text.match(/(\d+) of (\d+) result/)
+            const block = text.match(/```json\n([\s\S]*?)\n```/)
+            if (!head || !block) fail(text)
+            const pageItems = JSON.parse(block[1])
+            total = Number(head[2])
+            items.push(...pageItems)
+            if (!args.flags.all || !pageItems.length || items.length >= total || items.length >= MAX_ITEMS) break
+            page++
+        }
+
+        output({host, collection, filter: filter || null, total, count: items.length, items})
+        if (!json) {
+            log(`${collection}: ${items.length} von ${total}${filter ? `  (${filter})` : ''}`)
+            const width = process.stdout.columns || 120
+            const show = v => {
+                if (typeof v === 'number' && v > 1e12 && v < 1e13) return new Date(v).toLocaleString()
+                return typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v)
+            }
+            for (const item of items) {
+                const parts = Object.keys(item).filter(k => k !== '_id' && item[k] !== null && item[k] !== undefined && item[k] !== '')
+                    .map(k => `${k}: ${show(item[k])}`)
+                const line = `${item._id}  ${parts.join(' · ')}`.replace(/\s+/g, ' ')
+                log(line.length > width ? line.slice(0, width - 1) + '…' : line)
+            }
+            if (items.length < total && !args.flags.all) log(`… ${total - items.length} weitere: --page ${page + 1} oder --all`)
+        }
+        return 0
     },
 
     async open() {

@@ -2,6 +2,7 @@ export const translations = {
     de: {
         'AccessToken.title': 'Zugriffstokens und Geräte',
         'AccessToken.cliInstall': 'lunuc CLI installieren und dieses Gerät verbinden (macOS, Linux, WSL):',
+        'AccessToken.cliInstallWindows': 'Windows (PowerShell):',
         'AccessToken.hint': 'Für das lunuc CLI und KI-Agents. Ein Token gilt nur für die gewählten Bereiche und hat höchstens deine Rechte. Eine Passwortänderung macht alle Tokens ungültig.',
         'AccessToken.create': 'Neues Token',
         'AccessToken.name': 'Name',
@@ -43,6 +44,7 @@ export const translations = {
     en: {
         'AccessToken.title': 'Access tokens and devices',
         'AccessToken.cliInstall': 'Install the lunuc cli and connect this computer (macOS, Linux, WSL):',
+        'AccessToken.cliInstallWindows': 'Windows (PowerShell):',
         'AccessToken.hint': 'For the lunuc cli and AI agents. A token only works for the chosen scopes and never has more than your rights. A password change ends all tokens.',
         'AccessToken.create': 'New token',
         'AccessToken.name': 'Name',

@@ -8,12 +8,21 @@ coding agent (Claude Code, Codex, Cursor …) and push the changes back. Node 18
 Every lunuc server with the extension `accesstoken` delivers the cli in the version that matches it:
 
 ```bash
-curl -fsSL https://thal.ch/cli.sh | sh        # installs and signs in (macOS, Linux, WSL)
+curl -fsSL https://lunuc.com/cli.sh | sh        # installs and signs in (macOS, Linux, WSL)
 lunuc update                                  # later: install the current cli of the server again
 ```
 
-The script needs Node.js 18+, installs to `~/.lunuc/cli` and links `lunuc` into `~/.local/bin`
-(`LUNUC_CLI_DIR`, `LUNUC_BIN_DIR`). The command is also shown in the profile under "Zugriffstokens und Geräte".
+Windows (PowerShell):
+
+```powershell
+irm https://lunuc.com/cli.ps1 | iex             # installs and signs in, lunuc works in the same window
+```
+
+Both need Node.js 18+ and install to `~/.lunuc/cli` (`LUNUC_CLI_DIR`). `cli.sh` links `lunuc` into a
+writable folder that is already in the PATH (e.g. `/opt/homebrew/bin`), else into `~/.local/bin` and adds
+that to the shell profile (`--no-modify-path` to skip). `cli.ps1` puts `lunuc.cmd` into `~/.lunuc/bin` and adds
+it to the PATH of the user and of the open window. `LUNUC_BIN_DIR` sets the folder; at the end both show
+what is left to do. The command is also shown in the profile under "Zugriffstokens und Geräte".
 
 From the repository: `npm install -g ./cli`, or `node cli/bin/lunuc.mjs <command>`.
 
@@ -53,8 +62,8 @@ the changes in `/admin/staging`.
 ## Usage
 
 ```bash
-lunuc login https://thal.ch        # browser: sign in, "Allow" -> token for this computer
-mkdir thal && cd thal
+lunuc login https://lunuc.com        # browser: sign in, "Allow" -> token for this computer
+mkdir lunuc-site && cd lunuc-site
 lunuc pull                         # everything you have access to
 lunuc pull 'cmspages/gemeinde/*'   # or a part of it
 
@@ -80,6 +89,21 @@ Patterns: `cmspages/gemeinde` (and everything below), `cmspages/gemeinde/*`, `cr
 
 Exit codes: `0` ok · `1` error · `2` conflicts (push) or locally changed entries kept (pull).
 
+## Query data
+
+Any collection, with the same filter syntax as in the admin and for AI agents (MCP tool `queryData`) and
+with the rights of your user (token scope `lunuc:mcp`, e.g. logs only as admin):
+
+```bash
+lunuc query Log                                          # newest 50 entries (see --sort)
+lunuc query Log 'type==mailRenderFailed' --since 24h --sort 'modifiedAt desc'
+lunuc query CmsPage 'slug=~^blog' --fields slug,modifiedAt --limit 200
+lunuc query Log --since 7d --all --json > logs.json      # all pages (max. 10000) as JSON
+```
+
+`--fields a,b` · `--sort 'field desc'` · `--limit` (max. 1000) · `--page` · `--all` · `--since 30m|24h|7d`
+(on `modifiedAt`) · `--json` · `--host` (outside a project folder, if you are logged in to several servers).
+
 ## How it works
 
 - **Login**: the cli listens on `127.0.0.1:<random port>` and opens `/admin/profile/cli-login`. After
@@ -104,4 +128,12 @@ Rules for editing (also in `AGENTS.md` of the project, written by `pull`):
 ```bash
 lunuc status --json
 lunuc push --yes --json      # exit code 2: conflict -> lunuc pull <entry> --force, apply the change again, push
+```
+
+Analysing data (e.g. logs): write it to a file with `--json`, then count / group with a short script
+instead of reading every entry:
+
+```bash
+lunuc query Log --since 24h --all --json > logs.json
+node -e "const d=require('./logs.json');const c={};d.items.forEach(i=>c[i.type]=(c[i.type]||0)+1);console.log(c)"
 ```

@@ -30,23 +30,27 @@ const styles = {
     }
 }
 
-// one line: installs the cli of this server and signs in (server/util/cliDownload.mjs)
-const InstallLine = () => {
-    const command = `curl -fsSL ${window.location.origin}/cli.sh | sh`
+const CopyLine = ({command}) => {
     const [copied, setCopied] = React.useState(false)
-    return <>
-        <Typography variant="body2" sx={{mt: 1}}>{_t('AccessToken.cliInstall')}</Typography>
-        <div style={styles.install}>
-            <span style={{flex: 1}}>{command}</span>
-            <SimpleButton size="small" onClick={() => {
-                try {
-                    navigator.clipboard.writeText(command).then(() => setCopied(true)).catch(() => {})
-                } catch (e) {
-                }
-            }}>{copied ? _t('AccessToken.copied') : _t('AccessToken.copy')}</SimpleButton>
-        </div>
-    </>
+    return <div style={styles.install}>
+        <span style={{flex: 1}}>{command}</span>
+        <SimpleButton size="small" onClick={() => {
+            try {
+                navigator.clipboard.writeText(command).then(() => setCopied(true)).catch(() => {})
+            } catch (e) {
+            }
+        }}>{copied ? _t('AccessToken.copied') : _t('AccessToken.copy')}</SimpleButton>
+    </div>
 }
+
+// one line: installs the cli of this server and signs in (server/util/cliDownload.mjs,
+// installers static_template/cli.sh and cli.ps1)
+const InstallLine = () => <>
+    <Typography variant="body2" sx={{mt: 1}}>{_t('AccessToken.cliInstall')}</Typography>
+    <CopyLine command={`curl -fsSL ${window.location.origin}/cli.sh | sh`}/>
+    <Typography variant="body2">{_t('AccessToken.cliInstallWindows')}</Typography>
+    <CopyLine command={`irm ${window.location.origin}/cli.ps1 | iex`}/>
+</>
 
 const formatDate = ts => ts ? new Date(ts).toLocaleDateString() : ''
 
