@@ -160,7 +160,13 @@ class TypesContainer extends React.Component {
     constructor(props) {
         super(props)
 
-        this.types = getTypes()
+        // types with "hideInTypes" (e.g. AccessToken - managed by its extension, without the generated
+        // query of the types list) are not offered here: selecting them could only end in an error
+        const allTypes = getTypes()
+        this.types = {}
+        Object.keys(allTypes).forEach(name => {
+            if (!allTypes[name].hideInTypes) this.types[name] = allTypes[name]
+        })
         this.parseSettings(props)
 
         this.pageParams = this.determinePageParams(props)

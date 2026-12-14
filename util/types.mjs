@@ -78,7 +78,8 @@ export const getTypeQueries = (typeName, queryFields, opts) => {
 
     const types = getTypes()
 
-    if (!typeName || !types[typeName]) return null
+    // hideInTypes: no generated query exists (e.g. AccessToken), nothing can be loaded generically
+    if (!typeName || !types[typeName] || types[typeName].hideInTypes) return null
 
 
     const {name, fields, noUserRelation, createdByQuery, selectParams, collectionClonable,addMetaDataInQuery} = types[typeName]
