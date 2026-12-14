@@ -916,6 +916,24 @@ export const scanVersionCollections = async (db) => {
 }
 
 /**
+ * the entries of a version of a collection a reader may see: the entry in the version or on live matches
+ * (e.g. createdBy / ownerGroup of the reader, deleted entries only have the marker -> live decides)
+ * @param match mongo filter of the reader (not empty)
+ * @returns Set of _ids as strings
+ */
+export const versionEntryIdsMatching = async (db, collectionName, version, match) => {
+    const ver = db.collection(versionCollectionName(collectionName, version))
+    const ids = (await call('find', ver, {}, {projection: {_id: 1}}).toArray()).map(d => d._id)
+    if (!ids.length) return new Set()
+    const filter = {$and: [{_id: {$in: ids}}, match]}
+    const [inVersion, inLive] = await Promise.all([
+        call('find', ver, filter, {projection: {_id: 1}}).toArray(),
+        call('find', db.collection(collectionName), filter, {projection: {_id: 1}}).toArray()
+    ])
+    return new Set([...inVersion, ...inLive].map(d => String(d._id)))
+}
+
+/**
  * the versions that have changes, per versioned collection: {version: {collection: count}}
  */
 export const listVersions = async (db) => {

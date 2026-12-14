@@ -13,7 +13,8 @@ import {
 } from './constants/index.mjs'
 import {addVersionedTrigger} from '../../api/subscription.mjs'
 import renderReact from './renderReact.mjs'
-import {renderIsolated, compareIsolated} from './util/isolatedRender.mjs'
+import {renderIsolated, compareIsolated, logIsolatedResult} from './util/isolatedRender.mjs'
+import {getHostFromHeaders} from '../../util/host.mjs'
 import {getCmsPage} from './util/cmsPage.mjs'
 import {resolveData} from './util/dataResolver.mjs'
 import {registerTypeFiles} from '../../api/util/typeFiles.mjs'
@@ -158,12 +159,12 @@ Hook.on('createUserRoles', ({userRoles}) => {
 /*
  Mail templates (sendMail with slug): every editor can change them and every visitor can trigger them, so
  their code should not run in the server process. LUNUC_ISOLATED_MAIL_RENDER:
-   off (default)  renderReact in node, as before
-   shadow         renderReact in node is sent; the isolated chrome renders as well and the difference is
+   off            renderReact in node only, as before
+   shadow (default) renderReact in node is sent; the isolated chrome renders as well and the difference is
                   logged ("isolatedRender <slug>: identical / DIFFERENT") - to check before switching on
    on             only the isolated chrome (util/isolatedRender.mjs), no fallback to node
  */
-const ISOLATED_MAIL_RENDER = process.env.LUNUC_ISOLATED_MAIL_RENDER || 'off'
+const ISOLATED_MAIL_RENDER = process.env.LUNUC_ISOLATED_MAIL_RENDER || 'shadow'
 
 Hook.on('cmsTemplateRenderer', async ({db, context, body, slug, req}) => {
     let cmsPages = await getCmsPage({db, context, slug, checkHostrules: false, ignorePublicState: true})
@@ -203,9 +204,25 @@ Hook.on('cmsTemplateRenderer', async ({db, context, body, slug, req}) => {
     }
     if (ISOLATED_MAIL_RENDER === 'shadow') {
         // not awaited: the mail doesn't wait for it
+        const host = getHostFromHeaders(req && req.headers) || ''
         renderIsolated(renderProps)
-            .then(isolatedHtml => compareIsolated(slug, html, isolatedHtml))
-            .catch(e => console.warn(`isolatedRender ${slug}: FAILED ${e.message}`))
+            .then(isolatedHtml => {
+                const result = compareIsolated(slug, html, isolatedHtml)
+                if (result.identical) return
+                return logIsolatedResult(db, {
+                    type: 'mailRenderDifferent', slug, host,
+                    message: `Mail template ${slug}: isolated rendering DIFFERENT at char ${result.at}`,
+                    meta: result
+                })
+            })
+            .catch(e => {
+                console.warn(`isolatedRender ${slug}: FAILED ${e.message}`)
+                return logIsolatedResult(db, {
+                    type: 'mailRenderFailed', slug, host,
+                    message: `Mail template ${slug}: isolated rendering FAILED: ${e.message}`,
+                    meta: {error: e.message}
+                })
+            })
     }
     return html
     return body

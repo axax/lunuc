@@ -13,10 +13,12 @@
 import Util from './index.mjs'
 import Cache from '../../util/cache.mjs'
 import Hook from '../../util/hook.cjs'
-import {CAPABILITY_ACCESS_ADMIN_PAGE, CAPABILITY_PUBLISH_STAGING} from '../../util/capabilities.mjs'
+import {CAPABILITY_ACCESS_ADMIN_PAGE, CAPABILITY_PUBLISH_STAGING, CAPABILITY_MANAGE_OTHER_USERS} from '../../util/capabilities.mjs'
 import {
-    isValidVersion, listVersions, compareVersion, applyVersion, resetVersion, getVersionedCollections, runLive, changedFields
+    isValidVersion, listVersions, compareVersion, applyVersion, resetVersion, getVersionedCollections, runLive, changedFields,
+    versionEntryIdsMatching
 } from './versionOverlay.mjs'
+import {createMatchForCurrentUser} from './dbquery.mjs'
 
 const checkVersion = version => {
     if (!isValidVersion(version)) throw new Error(`invalid version "${version}"`)
@@ -47,14 +49,52 @@ const clearCaches = collections => {
     Cache.clearStartWith(collections.flatMap(name => ['$' + name, name]))
 }
 
+/*
+ The entries of a version a user may see: the same read rights as the GenericResolver (createdBy /
+ ownerGroup, without manage_other_users; extension userrestriction via enhanceTypeMatch). Listing,
+ comparing, applying and discarding only touch these entries - changes of other users (e.g. pages
+ of another site) are neither counted, shown nor applied.
+ @returns 'all', or a Set of _ids as strings
+ */
+const readableEntryIds = async (db, context, collection, version) => {
+    let match
+    try {
+        match = await Util.userHasCapability(db, context, CAPABILITY_MANAGE_OTHER_USERS)
+            ? {} : await createMatchForCurrentUser({typeName: collection, db, context})
+    } catch (e) {
+        match = null
+    }
+    if (!match) return new Set()
+    match = {...match}
+    Hook.call('enhanceTypeMatch', {type: collection, context, match})
+    if (Object.keys(match).length === 0) return 'all'
+    return versionEntryIdsMatching(db, collection, version, match)
+}
+
+// the ids to apply / discard: the asked ones (or all) the user may see; null = all of the collection
+const allowedIds = async (db, context, collection, version, asked) => {
+    const readable = await readableEntryIds(db, context, collection, version)
+    if (readable === 'all') return asked || null
+    return (asked || [...readable]).filter(id => readable.has(String(id)))
+}
+
 /** versions with changes: [{name, collections: [{collection, count}], total}] */
 export const listDataVersions = async ({db, context}) => {
     await Util.checkIfUserHasCapability(db, context, CAPABILITY_ACCESS_ADMIN_PAGE)
     const versions = await listVersions(db)
-    return Object.keys(versions).sort().map(name => {
-        const collections = Object.entries(versions[name]).map(([collection, count]) => ({collection, count}))
-        return {name, collections, total: collections.reduce((n, c) => n + c.count, 0)}
-    })
+    const result = []
+    for (const name of Object.keys(versions).sort()) {
+        const collections = []
+        for (const [collection, count] of Object.entries(versions[name])) {
+            const readable = await readableEntryIds(db, context, collection, name)
+            const visible = readable === 'all' ? count : readable.size
+            if (visible > 0) collections.push({collection, count: visible})
+        }
+        if (collections.length) {
+            result.push({name, collections, total: collections.reduce((n, c) => n + c.count, 0)})
+        }
+    }
+    return result
 }
 
 /**
@@ -67,7 +107,10 @@ export const compareDataVersion = async ({db, context, version}) => {
     checkVersion(version)
     const result = []
     for (const collection of getVersionedCollections()) {
-        const entries = (await compareVersion(db, collection, version)).map(e => ({
+        const readable = await readableEntryIds(db, context, collection, version)
+        if (readable !== 'all' && !readable.size) continue
+        const entries = (await compareVersion(db, collection, version))
+            .filter(e => readable === 'all' || readable.has(String(e._id))).map(e => ({
             entry: collection + ':' + e._id,
             collection,
             _id: String(e._id),
@@ -98,7 +141,9 @@ export const applyDataVersion = async ({db, context, version, entries, force = f
     const result = {applied: [], conflicts: [], failed: []}, applied = [], touched = []
     for (const collection of getVersionedCollections()) {
         if (only && !only[collection]) continue
-        const r = await runLive(() => applyVersion(db, collection, version, {ids: only ? only[collection] : undefined, force}))
+        const ids = await allowedIds(db, context, collection, version, only ? only[collection] : null)
+        if (ids && !ids.length) continue
+        const r = await runLive(() => applyVersion(db, collection, version, {ids: ids || undefined, force}))
         r.applied.forEach(a => {
             result.applied.push(collection + ':' + a._id)
             applied.push({collection, ...a})
@@ -127,7 +172,9 @@ export const resetDataVersion = async ({db, context, version, entries}) => {
     const removed = [], touched = []
     for (const collection of getVersionedCollections()) {
         if (only && !only[collection]) continue
-        const r = await resetVersion(db, collection, version, {ids: only ? only[collection] : undefined})
+        const ids = await allowedIds(db, context, collection, version, only ? only[collection] : null)
+        if (ids && !ids.length) continue
+        const r = await resetVersion(db, collection, version, {ids: ids || undefined})
         if (r.length) {
             r.forEach(entry => removed.push({collection, ...entry}))
             touched.push(collection)

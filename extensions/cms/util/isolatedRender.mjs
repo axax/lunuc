@@ -23,7 +23,7 @@ import {getHostFromHeaders} from '../../../util/host.mjs'
 const ROOT_DIR = path.resolve()
 const BUILD_DIR = path.join(ROOT_DIR, 'build')
 const API_PORT = process.env.PORT || 3000
-// web server that serves the client bundle if there is no build folder (development: webpack serve)
+// web server of this installation that serves the client bundle (development: webpack serve)
 const CLIENT_URL = process.env.LUNUC_CLIENT_URL || `http://localhost:${process.env.LUNUC_PORT || 8080}`
 const RENDER_PATH = '/__lunuc_isolated_render'
 const RENDER_TIMEOUT_MS = 15000
@@ -65,19 +65,32 @@ const releaseSlot = () => {
 }
 
 // ─── files of the client bundle ─────────────────────────────────────────────────────────────
+// First from the web server of this installation (CLIENT_URL): it serves the bundle that is really
+// in use - in development the one of "webpack serve" (memory), while the build folder may hold an
+// old build without the renderer (the render then never got ready: timeout). The build folder is
+// the fallback when the web server can't be reached. Short cache: a new build is used within seconds.
+const FILE_CACHE_MS = 10000
 const fileCache = new Map()
 const loadClientFile = async (pathname) => {
-    if (fileCache.has(pathname)) return fileCache.get(pathname)
-    const file = path.join(BUILD_DIR, path.normalize(pathname).replace(/^(\.\.[\/\\])+/, ''))
+    const cached = fileCache.get(pathname)
+    if (cached && Date.now() - cached.at < FILE_CACHE_MS) return cached.body
     let body = null
-    if (file.startsWith(BUILD_DIR + path.sep) && fs.existsSync(file)) {
-        body = await fs.promises.readFile(file)
-        fileCache.set(pathname, body)
-    } else {
-        // development: from the web server (not cached, the bundle changes)
-        const response = await fetch(CLIENT_URL + pathname)
-        if (response.ok) body = Buffer.from(await response.arrayBuffer())
+    try {
+        const response = await fetch(CLIENT_URL + pathname, {signal: AbortSignal.timeout(5000)})
+        // an unknown path may be answered with the html page (200) - never take that for a script
+        if (response.ok && !String(response.headers.get('content-type') || '').includes('text/html')) {
+            body = Buffer.from(await response.arrayBuffer())
+        }
+    } catch (e) {
+        // web server not reachable -> build folder
     }
+    if (!body) {
+        const file = path.join(BUILD_DIR, path.normalize(pathname).replace(/^(\.\.[\/\\])+/, ''))
+        if (file.startsWith(BUILD_DIR + path.sep) && fs.existsSync(file)) {
+            body = await fs.promises.readFile(file)
+        }
+    }
+    if (body) fileCache.set(pathname, {body, at: Date.now()})
     return body
 }
 
@@ -172,21 +185,53 @@ export const renderIsolated = async ({req, template, script, style, slug, mailCo
 }
 
 // whitespace between tags is not a difference
-const normalizeHtml = html => String(html || '').replace(/>\s+</g, '><').replace(/\s+/g, ' ').trim()
+// React 19 (node) adds <link rel="preload" as="image"> for images, preact (chrome) doesn't - no
+// difference for a mail (the client ignores it), so it doesn't count
+const normalizeHtml = html => String(html || '')
+    .replace(/<link rel="preload" as="image"[^>]*>/g, '')
+    .replace(/>\s+</g, '><').replace(/\s+/g, ' ').trim()
 
 /**
- * shadow mode: compares the html of renderReact with the one of the isolated chrome (log only)
+ * shadow mode: compares the html of renderReact with the one of the isolated chrome
+ * @returns {identical, at, nodeLength, isolatedLength, node, isolated} (node / isolated: excerpts at the difference)
  */
 export const compareIsolated = (slug, nodeHtml, isolatedHtml) => {
     const a = normalizeHtml(nodeHtml), b = normalizeHtml(isolatedHtml)
     if (a === b) {
         console.log(`isolatedRender ${slug}: identical (${a.length} chars)`)
-        return true
+        return {identical: true, nodeLength: a.length, isolatedLength: b.length}
     }
     let i = 0
     while (i < a.length && i < b.length && a[i] === b[i]) i++
+    const node = a.substring(Math.max(0, i - 80), i + 160), isolated = b.substring(Math.max(0, i - 80), i + 160)
     console.warn(`isolatedRender ${slug}: DIFFERENT at char ${i} (node ${a.length}, isolated ${b.length} chars)\n` +
-        `  node:     ...${a.substring(Math.max(0, i - 80), i + 160)}\n` +
-        `  isolated: ...${b.substring(Math.max(0, i - 80), i + 160)}`)
-    return false
+        `  node:     ...${node}\n` +
+        `  isolated: ...${isolated}`)
+    return {identical: false, at: i, nodeLength: a.length, isolatedLength: b.length, node, isolated}
+}
+
+/*
+ Result of the shadow mode in the collection Log (location "isolatedRender"), to decide whether
+ LUNUC_ISOLATED_MAIL_RENDER can be "on": type mailRenderDifferent / mailRenderFailed per template and
+ host at most once an hour (per process). Identical results are not logged.
+ */
+const LOG_INTERVAL_MS = {mailRenderDifferent: 3600000, mailRenderFailed: 3600000}
+const lastLogged = new Map()
+
+export const logIsolatedResult = async (db, {type, slug, host, message, meta}) => {
+    const key = type + '|' + host + '|' + slug
+    const now = Date.now()
+    if (now - (lastLogged.get(key) || 0) < (LOG_INTERVAL_MS[type] || 3600000)) return
+    lastLogged.set(key, now)
+    try {
+        await db.collection('Log').insertOne({
+            location: 'isolatedRender',
+            type,
+            message,
+            meta: {slug, host, ...meta},
+            modifiedAt: now
+        })
+    } catch (e) {
+        console.warn('isolatedRender: log entry failed', e.message)
+    }
 }
