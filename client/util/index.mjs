@@ -185,8 +185,12 @@ const Util = {
         if (isString(stamp) && stamp.indexOf('-') < 0) {
             stamp = parseFloat(stamp);
         }
-
-        return Util.getDateTimeFormat(options).format(new Date(stamp))
+        const date = new Date(stamp)
+        // invalid value (e.g. broken data): format() would throw a RangeError and break the whole list
+        if (isNaN(date.getTime())) {
+            return ''
+        }
+        return Util.getDateTimeFormat(options).format(date)
     },
     formatDate(d, options) {
         try {

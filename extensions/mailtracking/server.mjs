@@ -21,5 +21,8 @@ Hook.on('schema', ({schemas}) => {
 
 
 Hook.on('mailSent', (data) => {
-    trackMail(data)
+    // not awaited (must not delay sendMail) -> catch here, otherwise it ends as unhandledRejection
+    trackMail(data).catch(err => {
+        console.error(`mailtracking: mail not tracked (to: ${data.message?.to}, subject: ${data.message?.subject})`, err)
+    })
 })

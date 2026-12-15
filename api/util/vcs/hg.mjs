@@ -196,7 +196,9 @@ const push = (root) => hg(root, ['push', '-r', '.', '--new-branch'], {timeout: R
 const pull = (root) => hg(root, ['pull', '-u'], {timeout: REMOTE_TIMEOUT})
 
 const graph = async (root, {branch, limit, skip}) => {
-    const set = branch ? `branch(${revsetString('literal:' + branch)})` : 'all()'
+    // a branch shows its whole history (like git log <branch>): ancestors of its heads, including the commits
+    // before the branch was created - branch() alone would stop at the first commit on the named branch
+    const set = branch ? `ancestors(heads(branch(${revsetString('literal:' + branch)})))` : 'all()'
     const template = `{node}${SEP}{p1node}${SEP}{p2node}${SEP}{author|person}${SEP}{date|rfc3339date}${SEP}{desc|firstline}${SEP}` +
         `{branch}${SEP}{tags}${SEP}{bookmarks}${SEP}{rev}${SEP}{get(extras, "close")}\\n`
     const [out, head, heads] = await Promise.all([

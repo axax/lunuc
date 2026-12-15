@@ -1574,7 +1574,9 @@ class JsonDom extends React.Component {
                     // $c without markup and entities (e.g. the cells of a big table): a plain text child instead of
                     // innerHTML - the same result, but the browser does not parse every cell as html fragment.
                     // Only for plain html tags outside the editor (contentEditable, ElementWatch keep innerHTML)
+                    // never for style / script: their content is raw text, an escaped text child would change it
                     const plainTextContent = !slotContent && isPlainTextContent($c) && typeof eleType === 'string' &&
+                        eleType !== 'style' && eleType !== 'script' &&
                         !$contentEditable && !$observe && !eleProps.inlineSvg && !this.props.editMode
                     if (($c || $toHtml) && !slotContent && !plainTextContent) {
                         eleProps.dangerouslySetInnerHTML = {__html: $c || (isString(c)?c.replace(/(?:\r\n|\r|\n)/g, '<br>'):'')}
@@ -1705,7 +1707,9 @@ class JsonDom extends React.Component {
             if (_app_.ssr && props.style && this.json) {
                 // add style
                 if (this.json.constructor !== Array) this.json = [this.json]
-                this.json.unshift({t: 'style', c: preprocessCss(this.parseStyle(props))})
+                // $c (innerHTML), not c: preact-render-to-string (isolated mail rendering) escapes text children,
+                // inside <style> that breaks the css (&amp; in urls, &quot; in attribute selectors)
+                this.json.unshift({t: 'style', $c: preprocessCss(this.parseStyle(props))})
             }
         }
         return this.json
