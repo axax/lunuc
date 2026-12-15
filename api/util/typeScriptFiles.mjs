@@ -15,13 +15,15 @@ import fs from 'fs'
 import path from 'path'
 import {ObjectId} from 'mongodb'
 import Util from './index.mjs'
-import {createMatchForCurrentUser, userCanUpdateDoc, userCanCreate, filterReadableIds} from './dbquery.mjs'
+import {createMatchForCurrentUser, userCanUpdateDoc, userCanCreate, userCanDeleteDoc, filterReadableIds} from './dbquery.mjs'
 import {CAPABILITY_MANAGE_OTHER_USERS} from '../../util/capabilities.mjs'
 import {toPlainJson, fromPlainJson, stableJson} from './plainJson.mjs'
 import {readExportState, writeExportState, hashFields, hashValue, threeWayDiff, createZipExportStateFile} from './exportState.mjs'
 import GenericResolver from '../resolver/generic/genericResolver.mjs'
 import {isExtensionEnabled} from '../../gensrc/extensions-private.mjs'
 import {getType} from '../../util/types.mjs'
+import {getImportKey, importKeyMatch, importKeyLabel} from './importKey.mjs'
+import {DELETE_MARKER, isMarkedForDeletion, checkMarkedDeletion} from './importDelete.mjs'
 
 export const META_FILE = 'meta.json'
 
@@ -102,6 +104,38 @@ const ignoredFields = (type) => {
     return typeDefinition && typeDefinition.fields ? typeDefinition.fields.filter(f => f.typeFiles === false).map(f => f.name) : []
 }
 const SECRET_PLACEHOLDER = '*** not exported ***'
+
+/**
+ * existing entry with the import key of the values (see importKey.mjs), for files without a usable _id
+ * @returns {doc, label} doc null if there is none or the type has no import key
+ * @throws if several entries match or the user may not read the one that matches
+ */
+const findByImportKey = async ({db, context, type, values}) => {
+    const keyFields = getImportKey(getType(type))
+    const match = importKeyMatch(keyFields, values)
+    if (!match) {
+        return {doc: null}
+    }
+    const label = importKeyLabel(keyFields, values)
+    const docs = await db.collection(type).find(match).limit(2).toArray()
+    if (docs.length === 0) {
+        return {doc: null, label}
+    }
+    if (docs.length > 1) {
+        throw new Error(`several entries with ${label} - add the _id of the right one to ${META_FILE}`)
+    }
+    const readable = await filterReadableIds({db, context, typeName: type, ids: [docs[0]._id]})
+    if (!readable.has(docs[0]._id.toString())) {
+        throw new Error(`an entry with ${label} exists that you have no access to`)
+    }
+    return {doc: docs[0], label}
+}
+
+/**
+ * fields whose value in the files differs from the database (without baseline: the files win)
+ */
+const fieldsChangedAgainstDb = (values, dbValues) => Object.keys(values).filter(field =>
+    stableJson(values[field] === undefined ? null : values[field]) !== stableJson(dbValues[field] === undefined ? null : dbValues[field]))
 
 /**
  * values of an entry in the representation of the files (plain json, scripts as text).
@@ -235,7 +269,7 @@ const readLocalEntry = (folder, definition, ignored = []) => {
     const meta = JSON.parse(fs.readFileSync(path.join(folder, META_FILE), 'utf8'))
     const fileValues = {}, errors = []
     Object.keys(meta).forEach(key => {
-        if (INFO_FIELDS.indexOf(key) >= 0 || secretFields.indexOf(key) >= 0 || scriptFields.indexOf(key) >= 0 || ignored.indexOf(key) >= 0) {
+        if (INFO_FIELDS.indexOf(key) >= 0 || secretFields.indexOf(key) >= 0 || scriptFields.indexOf(key) >= 0 || ignored.indexOf(key) >= 0 || key === DELETE_MARKER) {
             return
         }
         if (key.startsWith('_') || key.startsWith('$') || key.indexOf('.') >= 0) {
@@ -251,7 +285,51 @@ const readLocalEntry = (folder, definition, ignored = []) => {
             fileValues[field] = fs.readFileSync(scriptFile, 'utf8')
         }
     })
-    return {_id: meta._id, fileValues, errors}
+    return {_id: meta._id, fileValues, errors, markedForDeletion: isMarkedForDeletion(meta)}
+}
+
+/**
+ * removes the files of an entry folder (meta.json and the script files), then the folder and its
+ * parents as long as they are empty. Other files are never touched.
+ */
+const removeEntryFolder = (root, folder, definition, fileValues) => {
+    const files = [META_FILE, ...definition.scripts.map(({file}) => file(fromPlainJson(fileValues)))]
+    files.forEach(file => {
+        const absFile = path.join(folder, file)
+        if (fs.existsSync(absFile)) {
+            fs.unlinkSync(absFile)
+        }
+    })
+    let absFolder = folder
+    while (absFolder !== root && absFolder.startsWith(root + path.sep) && fs.existsSync(absFolder) && fs.readdirSync(absFolder).length === 0) {
+        fs.rmdirSync(absFolder)
+        absFolder = path.dirname(absFolder)
+    }
+}
+
+/**
+ * entry marked with "_delete": true (see importDelete.mjs)
+ * @param doc the entry in the db or null
+ * @param base baseline {field: hash} or null
+ * @returns {status: 'deleted' | 'gone' | 'conflict', text}
+ */
+const deleteMarkedEntry = async ({db, context, type, doc, base, scriptFields, dryRun, force}) => {
+    if (!doc) {
+        return {status: 'gone', text: 'already deleted'}
+    }
+    const check = checkMarkedDeletion({dbValues: comparableValues(type, doc), base, codeFields: scriptFields, force})
+    if (!check.ok) {
+        return {status: 'conflict', text: check.text}
+    }
+    if (dryRun) {
+        if (!await userCanDeleteDoc({db, context, typeName: type, _id: doc._id})) {
+            throw new Error('no permission to delete')
+        }
+    } else {
+        // triggers typeDeleted_<type>, so cronjobs, hooks and apis are unloaded
+        await GenericResolver.deleteEnity(db, context, type, {_id: doc._id.toString()})
+    }
+    return {status: 'deleted', text: 'deleted' + (check.text ? ' (' + check.text + ')' : '')}
 }
 
 const sameHashes = (a, b) => {
@@ -376,7 +454,9 @@ const readEntryFolders = (dir, result) => {
  * see exportState.mjs). Entries that were deleted in the admin are skipped.
  *
  * New entries (createMissing): a folder whose meta.json has no _id, or an _id that is neither
- * in the database nor in the export state (never exported = new, not deleted), is created.
+ * in the database nor in the export state (never exported = new, not deleted), is created -
+ * unless an entry with the same import key exists (importKey in build.json, see importKey.mjs):
+ * that one is updated (the files win) and its _id is written to meta.json.
  * A generated _id is written back to meta.json, the export state gets the baseline, so the
  * next import / export treats the entry like any other.
  * Without createMissing such folders are skipped as before.
@@ -387,7 +467,7 @@ export const importChangedTypeScriptsFromDirectory = async ({db, context, type, 
         throw new Error(`no script definition for type ${type}`)
     }
     const root = path.resolve(path.isAbsolute(dir) ? dir : path.join(path.resolve(), dir))
-    const result = {type, created: 0, updated: 0, unchanged: 0, conflicts: 0, skipped: 0, details: [], errors: []}
+    const result = {type, created: 0, updated: 0, deleted: 0, unchanged: 0, conflicts: 0, skipped: 0, details: [], errors: []}
     if (!fs.existsSync(root)) {
         result.errors.push(`${root} does not exist`)
         return result
@@ -414,9 +494,34 @@ export const importChangedTypeScriptsFromDirectory = async ({db, context, type, 
                 result.details.push(label + ': invalid _id in meta.json, skipped')
                 continue
             }
-            if (!hasValidId && !createMissing) {
-                result.skipped++
-                result.details.push(label + ': _id missing in meta.json, skipped')
+            if (local.markedForDeletion) {
+                // "_delete": true - matched by _id, without one by the import key
+                let doc = hasValidId ? await db.collection(type).findOne({_id: new ObjectId(meta._id)}) : null
+                if (!doc && !(hasValidId && state.items[meta._id])) {
+                    doc = (await findByImportKey({db, context, type, values: local.fileValues})).doc
+                }
+                const docId = doc ? doc._id.toString() : meta._id
+                const itemState = docId ? state.items[docId] : null
+                const done = await deleteMarkedEntry({
+                    db, context, type, doc, base: itemState ? itemState.fields : null, scriptFields, dryRun, force
+                })
+                if (done.status === 'conflict') {
+                    result.conflicts++
+                } else {
+                    if (done.status === 'deleted') {
+                        result.deleted++
+                    } else {
+                        result.skipped++
+                    }
+                    if (!dryRun) {
+                        removeEntryFolder(root, folder, definition, local.fileValues)
+                        if (docId && state.items[docId]) {
+                            delete state.items[docId]
+                            stateChanged = true
+                        }
+                    }
+                }
+                result.details.push(label + ': ' + done.text + (done.status !== 'conflict' && !dryRun ? ', folder removed' : ''))
                 continue
             }
             const itemState = hasValidId ? state.items[meta._id] : null
@@ -426,9 +531,47 @@ export const importChangedTypeScriptsFromDirectory = async ({db, context, type, 
             }
             if (!itemState) {
                 const exists = hasValidId && await db.collection(type).findOne({_id: new ObjectId(meta._id)}, {projection: {_id: 1}})
+                if (!exists) {
+                    // no usable _id: an entry with the same import key (e.g. slug of an Api) is updated
+                    // instead of creating a second one, its _id is written to meta.json
+                    const found = await findByImportKey({db, context, type, values: local.fileValues})
+                    if (found.doc) {
+                        const docId = found.doc._id.toString()
+                        if (!await userCanUpdateDoc({db, context, typeName: type, _id: found.doc._id})) {
+                            throw new Error('no permission to update')
+                        }
+                        const changedFields = fieldsChangedAgainstDb(local.fileValues, comparableValues(type, found.doc))
+                        if (!dryRun) {
+                            if (changedFields.length) {
+                                const data = {}
+                                changedFields.forEach(field => {
+                                    data[field] = scriptFields.indexOf(field) >= 0 ? local.fileValues[field] : fromPlainJson(local.fileValues[field])
+                                })
+                                await GenericResolver.updateEntity(db, context, type, {_id: docId, ...data})
+                            }
+                            const metaFile = path.join(folder, META_FILE)
+                            const metaJson = JSON.parse(fs.readFileSync(metaFile, 'utf8'))
+                            delete metaJson._id
+                            fs.writeFileSync(metaFile, JSON.stringify({_id: docId, ...metaJson}, null, 2) + '\n', 'utf8')
+                            const updated = await db.collection(type).findOne({_id: found.doc._id})
+                            if (updated) {
+                                state.items[docId] = {fields: hashFields(comparableValues(type, updated), scriptFields)}
+                                stateChanged = true
+                            }
+                        }
+                        if (changedFields.length) {
+                            result.updated++
+                        } else {
+                            result.unchanged++
+                        }
+                        result.details.push(label + ': existing entry with ' + found.label + (changedFields.length ? ', ' + changedFields.join(', ') : ', unchanged') +
+                            (dryRun ? '' : ' (_id ' + docId + ' written to meta.json)'))
+                        continue
+                    }
+                }
                 if (!createMissing || exists) {
                     result.skipped++
-                    result.details.push(label + ': no export baseline, skipped (run the export first)')
+                    result.details.push(label + (hasValidId ? ': no export baseline, skipped (run the export first)' : ': _id missing in meta.json, skipped'))
                     continue
                 }
                 // new entry: never exported and not in the database
@@ -544,8 +687,9 @@ export const getTypeScriptItems = async ({db, context, type, ids, all = false}) 
 
 /**
  * imports files of an export (e.g. from a zip): [{path, content}]. Every folder with a meta.json is
- * one entry, matched by the _id in meta.json. Changed fields are written (scripts and attributes),
- * an entry that does not exist is created with that _id if createMissing is set.
+ * one entry, matched by the _id in meta.json, without a usable _id by the import key of the type
+ * (importKey in build.json, see importKey.mjs). Changed fields are written (scripts and attributes),
+ * an entry that does not exist is created (with the _id of meta.json, if any) if createMissing is set.
  * Secret fields, info fields (createdBy, modifiedAt) and fields with "typeFiles": false are never imported.
  *
  * baseline ({_id: {fields}} of the zip, see takeZipExportState): entries with a baseline are compared
@@ -561,7 +705,7 @@ export const importTypeScriptFiles = async ({db, context, type, files, dryRun = 
     const scriptFields = definition.scripts.map(s => s.field)
     const secretFields = definition.secretFields || []
     const ignored = ignoredFields(type)
-    const result = {created: 0, updated: 0, unchanged: 0, skipped: 0, conflicts: 0, names: [], errors: []}
+    const result = {created: 0, updated: 0, deleted: 0, unchanged: 0, skipped: 0, conflicts: 0, names: [], errors: []}
 
     const byPath = {}
     files.forEach(f => byPath[f.path] = f.content)
@@ -595,6 +739,9 @@ export const importTypeScriptFiles = async ({db, context, type, files, dryRun = 
                 if (INFO_FIELDS.indexOf(key) >= 0 || secretFields.indexOf(key) >= 0 || scriptFields.indexOf(key) >= 0 || ignored.indexOf(key) >= 0) {
                     return
                 }
+                if (key === DELETE_MARKER) {
+                    return
+                }
                 if (key.startsWith('_') || key.startsWith('$') || key.indexOf('.') >= 0) {
                     result.errors.push(`${label}: attribute "${key}" is not allowed, ignored`)
                     return
@@ -609,9 +756,35 @@ export const importTypeScriptFiles = async ({db, context, type, files, dryRun = 
             })
 
             const _id = meta._id && ObjectId.isValid(meta._id) ? meta._id : null
-            const doc = _id ? docsById[new ObjectId(_id).toString()] : null
+            let doc = _id ? docsById[new ObjectId(_id).toString()] : null
             if (doc && !readableIds.has(doc._id.toString())) {
                 throw new Error('no permission')
+            }
+            // no usable _id: an entry with the same import key (e.g. slug of an Api) is updated
+            // instead of creating a second one (findByImportKey checks the read access)
+            let matchedBy = null
+            if (!doc) {
+                const found = await findByImportKey({db, context, type, values})
+                if (found.doc) {
+                    doc = found.doc
+                    matchedBy = found.label
+                }
+            }
+            const matchedNote = matchedBy ? ' (existing entry with ' + matchedBy + ', no _id in ' + META_FILE + ')' : ''
+            if (isMarkedForDeletion(meta)) {
+                const itemState = doc && baseline && baseline[doc._id.toString()]
+                const done = await deleteMarkedEntry({
+                    db, context, type, doc, base: itemState ? itemState.fields : null, scriptFields, dryRun, force
+                })
+                if (done.status === 'conflict') {
+                    result.conflicts++
+                } else if (done.status === 'deleted') {
+                    result.deleted++
+                } else {
+                    result.skipped++
+                }
+                result.names.push(label + ': ' + done.text + (done.status === 'deleted' ? matchedNote : ''))
+                continue
             }
             if (!doc) {
                 if (!createMissing) {
@@ -654,6 +827,9 @@ export const importTypeScriptFiles = async ({db, context, type, files, dryRun = 
             if (changed.length === 0) {
                 if (!conflicts.length) {
                     result.unchanged++
+                    if (matchedNote) {
+                        result.names.push(label + ': unchanged' + matchedNote)
+                    }
                 }
                 continue
             }
@@ -667,10 +843,10 @@ export const importTypeScriptFiles = async ({db, context, type, files, dryRun = 
                     data[field] = scriptFields.indexOf(field) >= 0 ? values[field] : fromPlainJson(values[field])
                 })
                 // triggers typeUpdated_<type>, so cronjobs, hooks and apis are reloaded
-                await GenericResolver.updateEntity(db, context, type, {_id, ...data})
+                await GenericResolver.updateEntity(db, context, type, {_id: doc._id.toString(), ...data})
             }
             result.updated++
-            result.names.push(label + ': ' + changed.join(', ') +
+            result.names.push(label + ': ' + changed.join(', ') + matchedNote +
                 (forced.length ? ' (forced, admin changes overwritten: ' + forced.join(', ') + ')' : ''))
         } catch (e) {
             result.errors.push(`${label}: ${e.message}`)

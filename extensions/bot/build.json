@@ -37,6 +37,7 @@
     },
     {
       "name": "BotCommand",
+      "importKey": ["bot", "name"],
       "entryClonable": true,
       "access": {
         "create": {

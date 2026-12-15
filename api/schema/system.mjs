@@ -106,6 +106,8 @@ export const systemSchemaRaw = `
     type TypeFilesImportResult{
         created: Int
         updated: Int
+        # entries marked with "_delete": true in meta.json / page.json
+        deleted: Int
         unchanged: Int
         skipped: Int
         # entries with fields changed in the zip and in the admin since the export (not written)

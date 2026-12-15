@@ -34,6 +34,7 @@ A Type can be define in the build.json of an extension. Types can also have refe
 * noUserRelation = if true the createdBy field won't be created
 * backupEssential = if set to false the collection is not essential (logs, tracking, history...) and is deselected when choosing "Essential only" in the db dump dialog (admin/backup)
 * browser = if set to false the type is left out of the type definitions in the public browser bundle (gensrc/extensions-browser.mjs) - for types that are only used on the server or in the admin (which loads the full definitions). Client code outside of the admin can't use getTypeQueries for such a type.
+* importKey = fields that identify an entry when files are imported without a usable `_id` (ZIP import, `System: import all dbscripts`), e.g. `["slug"]` for Api. An existing entry with the same values is updated instead of creating a duplicate (several matches = error). Without importKey the fields of the first unique index are used, without either such files always create a new entry (api/util/importKey.mjs). `"_delete": true` in meta.json / page.json deletes the matched entry on import (api/util/importDelete.mjs)
 
 **Field properties**
 

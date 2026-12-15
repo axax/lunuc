@@ -534,6 +534,25 @@ export const userCanUpdateDoc = async ({db, context, typeName, collectionName, _
 }
 
 /**
+ * Same rights check as GenericResolver.deleteEnity does, without deleting (e.g. for dry runs).
+ * Keep in sync with deleteEnity.
+ * @returns {Promise<boolean>}
+ */
+export const userCanDeleteDoc = async ({db, context, typeName, collectionName, _id}) => {
+    if (!await Util.userHasAccessRights(db, context, {typeName, access: 'delete'})) {
+        return false
+    }
+    if (await Util.userHasCapability(db, context, CAPABILITY_MANAGE_OTHER_USERS)) {
+        return true
+    }
+    const match = await createMatchForCurrentUser({typeName, db, context, operation: 'delete'})
+    if (!match) {
+        return false
+    }
+    return await db.collection(collectionName || typeName).countDocuments({$and: [{_id}, match]}, {limit: 1}) > 0
+}
+
+/**
  * Same rights check as GenericResolver.createEntity does, without writing (e.g. for dry runs):
  * access rights of the user plus the capability of the type definition (access.create).
  * @returns {Promise<boolean>}

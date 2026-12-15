@@ -2,6 +2,7 @@
   "types": [
     {
       "name": "GenericDataDefinition",
+      "importKey": ["name"],
       "collectionClonable": true,
       "access": {
         "create": {

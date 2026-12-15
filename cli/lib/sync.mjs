@@ -161,7 +161,7 @@ export const buildPushZip = (root, entries) => {
     for (const [dir, changes] of entries) {
         const entryFiles = Object.keys(local).filter(p => dirOf(p) === dir)
         if (!entryFiles.some(p => ['page.json', 'meta.json'].includes(baseName(p)))) {
-            warnings.push(`${dir}: page.json / meta.json fehlt - Einträge werden nicht gelöscht, nur im Admin`)
+            warnings.push(`${dir}: page.json / meta.json fehlt - zum Löschen den Ordner behalten und "_delete": true in page.json / meta.json setzen`)
             continue
         }
         for (const change of changes) {
@@ -194,15 +194,17 @@ export const classifyResult = (root, entries, result) => {
         labels.set(dir, entryLabel(local, dir))
     }
     const mentions = (text, label) => text === label || text.startsWith(label + ': ') || text.startsWith(label + ' (')
-    const conflicts = [], failed = [], created = []
+    const conflicts = [], failed = [], created = [], deleted = []
     for (const [dir, label] of labels) {
         const names = (result.names || []).filter(n => mentions(n, label))
         const errors = (result.errors || []).filter(e => mentions(e, label))
         if (names.some(n => /conflict/.test(n.substring(label.length)))) conflicts.push(dir)
         else if (errors.length || names.some(n => /no permission|not allowed/.test(n))) failed.push(dir)
         if (names.some(n => /^(: created|\s\(new\))/.test(n.substring(label.length)))) created.push(dir)
+        // "_delete": true - deleted on the server (or already gone): the local folder is removed
+        else if (names.some(n => /^: (deleted|already deleted)\b/.test(n.substring(label.length))) && !conflicts.includes(dir) && !failed.includes(dir)) deleted.push(dir)
     }
-    return {conflicts, failed, created, labels}
+    return {conflicts, failed, created, deleted, labels}
 }
 
 /**
@@ -213,7 +215,8 @@ export const classifyResult = (root, entries, result) => {
 export const refreshAfterPush = async ({root, host, entries, classified}) => {
     const server = await fetchServerFiles(host)
     const state = readState(root)
-    const skip = new Set([...classified.conflicts, ...classified.failed])
+    const removed = removeDeletedEntries(root, state, classified.deleted || [])
+    const skip = new Set([...classified.conflicts, ...classified.failed, ...removed])
     const toWrite = [], moved = [], missing = []
     for (const dir of entries.keys()) {
         if (skip.has(dir)) continue
@@ -245,7 +248,34 @@ export const refreshAfterPush = async ({root, host, entries, classified}) => {
         }
     }
     saveState(root, state)
-    return {refreshed, moved, missing}
+    return {refreshed, moved, missing, removed}
+}
+
+/**
+ * entries deleted on the server ("_delete": true): local files, tracked hashes and baseline are removed
+ * @returns [dir]
+ */
+const removeDeletedEntries = (root, state, dirs) => {
+    if (!dirs.length) return []
+    const {local} = localChanges(root, state)
+    const idsByType = {}
+    for (const dir of dirs) {
+        const id = entryId(local, dir)
+        if (id) (idsByType[typeOf(dir)] = idsByType[typeOf(dir)] || []).push(id)
+        for (const p of Object.keys(local).filter(p => dirOf(p) === dir)) removeFile(root, p)
+        for (const p of Object.keys(state.files)) {
+            if (dirOf(p) === dir) delete state.files[p]
+        }
+    }
+    for (const type of Object.keys(idsByType)) {
+        const localPath = path.join(root, type, ZIP_STATE_FILE)
+        if (!fs.existsSync(localPath)) continue
+        const localState = readJsonBuffer(fs.readFileSync(localPath), null)
+        if (!localState || !localState.items) continue
+        idsByType[type].forEach(id => delete localState.items[id])
+        writeFile(root, type + '/' + ZIP_STATE_FILE, JSON.stringify(localState, null, 1) + '\n')
+    }
+    return dirs
 }
 
 export {importAll}

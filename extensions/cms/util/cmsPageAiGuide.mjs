@@ -100,6 +100,10 @@ talk about output, they do not apply here:**
 9. Never edit or delete \`_export-state.json\`. It holds the state at export time; the
    import uses it to detect pages that were also changed in the admin meanwhile (such
    fields are reported as conflicts and not overwritten).
+10. To delete an entry, keep its folder and set \`"_delete": true\` in \`page.json\` /
+   \`meta.json\`. The import deletes it (only if it was not changed in the admin since the
+   export, otherwise conflict) and \`lunuc push\` removes the folder afterwards. Deleting
+   the folder itself deletes nothing on the server.
 
 ## Staging
 

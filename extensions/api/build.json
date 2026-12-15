@@ -13,6 +13,7 @@
         }
       },
       "name": "Api",
+      "importKey": ["slug"],
       "collectionClonable": true,
       "entryClonable": true,
       "fields": [

@@ -14,7 +14,7 @@
  *       aiGuideFiles: () => [{path: 'AGENTS.md', content: '...'}],  // optional: guide for LLMs, added to the root of "export all" if requested
  *       // ids: selected entries, all: every entry the user has access to (export of everything)
  *       exportFiles: async ({db, context, ids, all}) => [{path: 'a/meta.json', content: '...'}],
- *       importFiles: async ({db, context, files, dryRun, createMissing, baseline, force}) => ({created, updated, unchanged, skipped, conflicts, names, errors}),
+ *       importFiles: async ({db, context, files, dryRun, createMissing, baseline, force}) => ({created, updated, deleted, unchanged, skipped, conflicts, names, errors}),
  *       // optional: exportFiles adds a baseline (_export-state.json, see exportState.mjs) and importFiles
  *       // compares three way against it (baseline = items of that file or null, force: the zip wins on conflicts)
  *       supportsBaseline: true,
@@ -121,7 +121,7 @@ const runHandlerImport = async ({db, context, type, handler, files, dryRun, crea
     const result = await handler.importFiles({
         db, context, files, dryRun: !!dryRun, createMissing: createMissing !== false, baseline, force: !!force
     })
-    return {conflicts: 0, ...result, warnings: [...warnings, ...(result.warnings || [])]}
+    return {conflicts: 0, deleted: 0, ...result, warnings: [...warnings, ...(result.warnings || [])]}
 }
 
 export const importTypeFiles = async ({db, context, type, data, dryRun = false, createMissing = true, force = false}) => {
@@ -256,7 +256,7 @@ export const importAllTypeFiles = async ({db, context, data, dryRun = false, cre
         files = files.map(f => ({...f, path: f.path.substring(f.path.indexOf('/') + 1)}))
     }
 
-    const result = {created: 0, updated: 0, unchanged: 0, skipped: 0, conflicts: 0, names: [], errors: [], warnings: []}
+    const result = {created: 0, updated: 0, deleted: 0, unchanged: 0, skipped: 0, conflicts: 0, names: [], errors: [], warnings: []}
     const byFolder = {}
     files.forEach(f => {
         const i = f.path.indexOf('/')
@@ -302,7 +302,7 @@ export const importAllTypeFiles = async ({db, context, data, dryRun = false, cre
             const r = await runHandlerImport({
                 db, context, type: allowed[folder], handler, files: folderFiles, dryRun, createMissing, force
             })
-            ;['created', 'updated', 'unchanged', 'skipped', 'conflicts'].forEach(k => result[k] += r[k] || 0)
+            ;['created', 'updated', 'deleted', 'unchanged', 'skipped', 'conflicts'].forEach(k => result[k] += r[k] || 0)
             ;(r.names || []).forEach(n => result.names.push(`${folder}/${n}`))
             ;(r.errors || []).forEach(e => result.errors.push(`${folder}/${e}`))
             ;(r.warnings || []).forEach(w => result.warnings.push(`${folder}: ${w}`))

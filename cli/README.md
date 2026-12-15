@@ -121,7 +121,9 @@ Rules for editing (also in `AGENTS.md` of the project, written by `pull`):
 - don't edit or delete `_export-state.json`
 - a missing file leaves a field unchanged, an empty file clears it
 - entries are found by `_id` / `slug`, not by folder name; a new page = new folder with a `page.json` without `_id`
-- deleting an entry is only possible in the admin
+- to delete an entry: keep the folder, set `"_delete": true` in its `page.json` / `meta.json` and push. The server deletes it
+  (only if it was not changed in the admin since the pull, otherwise conflict; `--force` deletes anyway) and `push` removes
+  the local folder. Deleting the folder itself deletes nothing on the server.
 
 ## For AI agents
 

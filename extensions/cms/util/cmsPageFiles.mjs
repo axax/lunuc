@@ -260,6 +260,10 @@ export const filesToCmsPages = (files) => {
             // identifies the page for the import of changes (see importChangedCmsPagesFromDirectory)
             page._id = meta._id
         }
+        if (meta._delete === true) {
+            // marked for deletion (see api/util/importDelete.mjs)
+            page._delete = true
+        }
         page._path = dir || './'
         pages.push(page)
     })

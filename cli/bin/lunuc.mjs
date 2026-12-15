@@ -184,7 +184,7 @@ const connectMcp = async (root, host, credential) => {
 }
 
 // ─── output of an import result ──────────────────────────────────────────────────────────────
-const STATUS_LABEL = {created: 'neu      ', updated: 'geändert ', conflict: 'Konflikt ', skipped: 'übersprungen'}
+const STATUS_LABEL = {created: 'neu      ', updated: 'geändert ', deleted: 'gelöscht ', conflict: 'Konflikt ', skipped: 'übersprungen'}
 
 const parseName = (name) => {
     const colon = name.indexOf(': ')
@@ -198,6 +198,7 @@ const parseName = (name) => {
         text = paren[2]
     }
     const status = /^(created|new)\b/.test(text) ? 'created' : /conflict/.test(text) ? 'conflict' :
+        /^(deleted|already deleted)\b/.test(text) ? 'deleted' :
         /skipped|does not exist|ignored|no permission/.test(text) ? 'skipped' : 'updated'
     return {label, status, text: status === 'created' ? text.replace(/^(created|new)\s*/, '') : text}
 }
@@ -376,7 +377,9 @@ const commands = {
         const preview = await importAll(host, zip, {dryRun: true, force})
         log(`Vorschau (${host}):`)
         printResult(preview)
-        const changes = (preview.created || 0) + (preview.updated || 0)
+        // "deleted" is not queried (older servers don't have it): counted from the names, incl. "already deleted"
+        const deletions = (preview.names || []).filter(n => parseName(n).status === 'deleted').length
+        const changes = (preview.created || 0) + (preview.updated || 0) + deletions
         if (changes === 0 || args.flags['dry-run']) {
             output({host, dryRun: true, preview})
             return preview.conflicts ? 2 : (preview.errors || []).length ? 1 : 0
@@ -397,14 +400,15 @@ const commands = {
         const result = await importAll(host, zip, {dryRun: false, force})
         const classified = classifyResult(root, entries, result)
         const refresh = await refreshAfterPush({root, host, entries, classified})
-        log(`✓ ${result.created || 0} neu · ${result.updated || 0} geändert · ${result.conflicts || 0} Konflikte`)
+        log(`✓ ${result.created || 0} neu · ${result.updated || 0} geändert · ${classified.deleted.length} gelöscht · ${result.conflicts || 0} Konflikte`)
         printResult({...result, warnings: []})
         for (const {from, to} of refresh.moved) log(`  ${from} liegt jetzt unter ${to}`)
         for (const dir of refresh.missing) log(`  ${dir}: auf dem Server nicht gefunden - lunuc pull ausführen`)
+        for (const dir of refresh.removed) log(`  ${dir}: lokaler Ordner entfernt`)
         for (const dir of classified.conflicts) {
             log(`  Konflikt ${dir}: lunuc pull ${dir} --force holt den Server-Stand (lokale Änderungen vorher sichern), oder lunuc push ${dir} --force überschreibt den Admin`)
         }
-        output({host, result, conflicts: classified.conflicts, failed: classified.failed, refreshed: refresh.refreshed, moved: refresh.moved})
+        output({host, result, conflicts: classified.conflicts, failed: classified.failed, refreshed: refresh.refreshed, moved: refresh.moved, removed: refresh.removed})
         return classified.conflicts.length ? 2 : classified.failed.length || (result.errors || []).length ? 1 : 0
     },
 

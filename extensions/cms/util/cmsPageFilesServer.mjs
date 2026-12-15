@@ -21,7 +21,8 @@ import GenericResolver from '../../../api/resolver/generic/genericResolver.mjs'
 import Util from '../../../api/util/index.mjs'
 import Cache from '../../../util/cache.mjs'
 import {CAPABILITY_MANAGE_OTHER_USERS} from '../../../util/capabilities.mjs'
-import {createMatchForCurrentUser, userCanUpdateDoc, userCanCreate, filterReadableIds} from '../../../api/util/dbquery.mjs'
+import {createMatchForCurrentUser, userCanUpdateDoc, userCanCreate, userCanDeleteDoc, filterReadableIds} from '../../../api/util/dbquery.mjs'
+import {checkMarkedDeletion} from '../../../api/util/importDelete.mjs'
 import {CAPABILITY_CMS_PAGE_FILES, CAPABILITY_MANAGE_CMS_SERVER_CODE} from '../constants/index.mjs'
 import {getCmsPageCacheClearKeys} from './cmsPage.mjs'
 import {toPlainJson, fromPlainJson, stableJson} from '../../../api/util/plainJson.mjs'
@@ -200,6 +201,33 @@ export const readCmsPagesZip = (buffer) =>
 
 
 /**
+ * page marked with "_delete": true
+ * @param doc the page in the db or null
+ * @param base baseline {field: hash} or null
+ * @returns {status: 'deleted' | 'gone' | 'conflict', text}
+ */
+const deleteMarkedPage = async ({db, context, doc, base, _version, dryRun, force}) => {
+    if (!doc) {
+        return {status: 'gone', text: 'already deleted'}
+    }
+    if (_version) {
+        throw new Error('deleting a page in a version is not supported, delete it in the admin')
+    }
+    const check = checkMarkedDeletion({dbValues: comparableFields(docToExportPage(doc)), base, codeFields: CODE_FIELDS, force})
+    if (!check.ok) {
+        return {status: 'conflict', text: check.text}
+    }
+    if (dryRun) {
+        if (!await userCanDeleteDoc({db, context, typeName: 'CmsPage', collectionName: CMS_PAGE_COLLECTION, _id: doc._id})) {
+            throw new Error('no permission to delete')
+        }
+    } else {
+        await GenericResolver.deleteEnity(db, context, 'CmsPage', {_id: doc._id.toString()})
+    }
+    return {status: 'deleted', text: 'deleted' + (check.text ? ' (' + check.text + ')' : '')}
+}
+
+/**
  * creates or updates the pages (matched by slug)
  * @param pages result of filesToCmsPages
  * @param baseline {_id: {fields}} of the zip (see takeZipExportState): pages with a baseline are
@@ -209,7 +237,7 @@ export const readCmsPagesZip = (buffer) =>
  */
 export const importCmsPages = async ({db, context, pages, _version, createMissing = true, dryRun = false, baseline = null, force = false}) => {
     const collectionName = CMS_PAGE_COLLECTION
-    const result = {created: 0, updated: 0, unchanged: 0, skipped: 0, conflicts: 0, slugs: [], errors: []}
+    const result = {created: 0, updated: 0, deleted: 0, unchanged: 0, skipped: 0, conflicts: 0, slugs: [], errors: []}
     const canImportServerCode = await Util.userHasCapability(db, context, CAPABILITY_MANAGE_CMS_SERVER_CODE)
 
     // one query for all pages instead of one per page
@@ -245,6 +273,20 @@ export const importCmsPages = async ({db, context, pages, _version, createMissin
             const existing = existingBySlug[slug]
             if (existing && !readableIds.has(existing._id.toString())) {
                 throw new Error('the slug is used by a page you have no access to')
+            }
+
+            if (page._delete) {
+                // "_delete": true in page.json (see api/util/importDelete.mjs)
+                const done = await deleteMarkedPage({
+                    db, context, doc: existing, base: existing && baseline && baseline[existing._id.toString()] ? baseline[existing._id.toString()].fields : null,
+                    _version, dryRun, force
+                })
+                result[done.status === 'deleted' ? 'deleted' : done.status === 'conflict' ? 'conflicts' : 'skipped']++
+                result.slugs.push(slug + ': ' + done.text)
+                if (done.status === 'deleted' && !dryRun) {
+                    cacheKeysToClear.push(...getCmsPageCacheClearKeys({_version, slug}))
+                }
+                continue
             }
 
             if (!canImportServerCode) {
@@ -537,7 +579,7 @@ export const importChangedCmsPagesFromDirectory = async ({db, context, dir, _ver
     const state = readExportState(root)
     const {pages, errors} = filesToCmsPages(readDirRecursive(root, root, []))
 
-    const result = {created: 0, updated: 0, unchanged: 0, conflicts: 0, skipped: 0, slugs: [], errors: [...errors]}
+    const result = {created: 0, updated: 0, deleted: 0, unchanged: 0, conflicts: 0, skipped: 0, slugs: [], errors: [...errors]}
     const projection = {}
     CMS_PAGE_RUNTIME_FIELDS.forEach(f => projection[f] = 0)
     // the state file is only written if something changed
@@ -546,8 +588,12 @@ export const importChangedCmsPagesFromDirectory = async ({db, context, dir, _ver
     // fast path: a page whose files are unchanged since the last export / import has nothing to
     // import, whatever the db says (three way: file == base -> keep the db). Such pages are not
     // loaded from the db, only one query checks that they still exist.
-    const pagesToCompare = [], untouched = []
+    const pagesToCompare = [], untouched = [], marked = []
     pages.forEach(page => {
+        if (page._delete) {
+            marked.push(page)
+            return
+        }
         const itemState = page._id && ObjectId.isValid(page._id) && state.items[page._id]
         if (itemState && !isPageLocallyModified(page, itemState.fields)) {
             untouched.push(page)
@@ -567,6 +613,37 @@ export const importChangedCmsPagesFromDirectory = async ({db, context, dir, _ver
                 result.slugs.push(page.slug + ' [' + page._path + ']: deleted in the admin, skipped')
             }
         })
+    }
+
+    // pages marked with "_delete": true - deleted, then their folder is removed
+    for (const page of marked) {
+        const label = page.slug + ' [' + page._path + ']'
+        try {
+            const hasValidId = page._id && ObjectId.isValid(page._id)
+            let doc = hasValidId ? await db.collection(collectionName).findOne({_id: new ObjectId(page._id)}, {projection}) : null
+            if (!doc && !(hasValidId && state.items[page._id])) {
+                doc = await db.collection(collectionName).findOne({slug: page.slug}, {projection})
+            }
+            const docId = doc ? doc._id.toString() : page._id
+            const itemState = docId ? state.items[docId] : null
+            const done = await deleteMarkedPage({db, context, doc, base: itemState ? itemState.fields : null, _version, dryRun, force})
+            result[done.status === 'deleted' ? 'deleted' : done.status === 'conflict' ? 'conflicts' : 'skipped']++
+            if (done.status !== 'conflict' && !dryRun) {
+                if (done.status === 'deleted') {
+                    Cache.clearStartWith(getCmsPageCacheClearKeys({_version, slug: doc.slug}))
+                }
+                if (page._path !== './') {
+                    removePageFolder(root, page._path)
+                }
+                if (docId && state.items[docId]) {
+                    delete state.items[docId]
+                    stateChanged = true
+                }
+            }
+            result.slugs.push(label + ': ' + done.text + (done.status !== 'conflict' && !dryRun ? ', folder removed' : ''))
+        } catch (e) {
+            result.errors.push(`${label}: ${e.message}`)
+        }
     }
 
     for (const page of pagesToCompare) {
