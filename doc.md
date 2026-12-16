@@ -496,6 +496,33 @@ LUNUC_MCP_OAUTH_REDIRECT_HOSTS --> comma list of hosts AI apps may connect to th
 LUNUC_ANONYMOUS_JSON_MAX_MB --> JSON body limit for anonymous requests and access tokens (default 30)
 
 
+### robots.txt per host (hostrule `robots`)
+`/robots.txt` is the template `static_template/robots.txt` (unless the hostrule maps its own file with `fileMapping`). The template gets `host`, the hostrule key `robots` and `languages` (hostrule `languages`, default `["de"]`; only these keys and `llms` of the hostrule reach the public templates). Language prefixes of `LANGUAGES` (buildconfig) the host doesn't offer are disallowed (`/en/`, `/fr/`, ...):
+
+```json
+"robots": {
+  "disallowAll": true,
+  "allow": ["/schule"],
+  "disallow": ["/mietangebote?"],
+  "extra": ["User-agent: GPTBot", "Disallow: /"],
+  "sitemap": false
+}
+```
+
+- `disallowAll`: `Disallow: /` instead of the default list (`/core/`, `/system/`, `/admin/`, `/en/`, ...). Hosts starting with `test.` or `demo.` always get it.
+- `allow` / `disallow`: additional paths for `User-agent: *` (string or array).
+- `extra`: raw lines added after the default group (own `User-agent` groups, `Crawl-delay`, ...).
+- `sitemap: false`: no `Sitemap:` line.
+
+Hosts with a private version (staging host) get `Disallow: /` from the server, independent of the template.
+
+Editable in the admin page `system/hostrules` (tab with link preview and languages, card «Suchmaschinen (robots.txt)») by every user with rights on the domain; `saveHostrule` validates the rules (paths start with `/` or `*` without whitespace, extra lines only with known robots.txt fields or `#`).
+
+
+### Prerendered pages for bots (hostrule `ssrQueryWhitelist`)
+Bots get a page rendered on the server and cached per url in `server/cache/<host>/` (`CACHED_FILES_VALIDATION_TIME` 7 days, cleaned by the cronjob «System: Cleanup cached Browser SSR Files», max. 2 GB per host). Every query variant is its own page. `ssrQueryWhitelist` limits the parameters that count (`createCanonicalSsrQuery` in `server/util/index.mjs`): not set = all, `[]` = none (`/list?ort=x` renders and caches `/list`), `["page"]` = only `page`. Tracking parameters (utm, gclid, ...) never count. Editable in `system/hostrules` (card «Vorgerenderte Seiten für Suchmaschinen»). Never in `general.json`.
+
+
 ### Security
 
 This framework uses the local and the session storage to cache data. Be aware of the vulnerability and make sure that sensitiv data never end up in the local storage.

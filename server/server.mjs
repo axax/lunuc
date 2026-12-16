@@ -238,7 +238,7 @@ const handleCspReport = async (req, res, host, remoteAddress) => {
     })
 }
 
-const CACHED_FILES_VALIDATION_TIME = 86400000 * 5 // a day in miliseconds = 86400000
+const CACHED_FILES_VALIDATION_TIME = 86400000 * 7 // 7 days (a day in miliseconds = 86400000), same as MAX_AGE_DAYS of the cronjob "System: Cleanup cached Browser SSR Files"
 
 // Request timeout. Was 0 (disabled) which allows slowloris-style clients to
 // hold connections open forever after the first byte. Streaming/uploads that
@@ -472,6 +472,8 @@ const writeCacheFileAtomic = (cacheFileName, html) => {
     fs.writeFile(tmpFile, html, (err) => {
         if (err) {
             console.error('Error writing cache tmp file ' + tmpFile, err)
+            // e.g. ENOSPC: don't leave the partly written file behind
+            fs.unlink(tmpFile, () => {})
             return
         }
         fs.rename(tmpFile, cacheFileName, (renameErr) => {
@@ -776,8 +778,8 @@ const sendIndexFile = async ({req, res, urlPathname, remoteAddress, hostrule, ho
 // Placeholder replacement still runs per request (it depends on the request).
 const templateContentCache = new Map()
 
-// hostrule: only hostrule.llms reaches the template (${llms.name} in llms.txt), the rest of the
-// hostrule (paths, certs, ...) stays out of the public templates
+// hostrule: only hostrule.llms (${llms.name} in llms.txt), hostrule.robots and hostrule.languages
+// (robots.txt) reach the template, the rest of the hostrule (paths, certs, ...) stays out of the public templates
 const sendFileFromTemplateDir = (req, res, urlPathname, headers, parsedUrl, host, hostrule) => {
     //console.log(`load ${urlPathname} from template dir`)
 
@@ -807,7 +809,10 @@ const sendFileFromTemplateDir = (req, res, urlPathname, headers, parsedUrl, host
                 host,
                 config,
                 pathname: urlPathname,
-                llms: (hostrule && hostrule.llms) || {}
+                llms: (hostrule && hostrule.llms) || {},
+                robots: (hostrule && hostrule.robots) || {},
+                // same default as the client (_app_.languages in server/util/file.mjs)
+                languages: (hostrule && hostrule.languages) || ['de']
             })
             const etag = createSimpleEtag({content})
             // the etag is SENT quoted below and browsers echo it back exactly
