@@ -50,14 +50,48 @@ export const isTrue = value => value === 'true' || value === true
 
 export const isString = (variable) => typeof variable === 'string'
 
+// comparison of a value, or of an array: true if one of its elements matches (like ' in ' does)
+function someNumber(prop, op, e) {
+    if (Array.isArray(prop)) {
+        for (let i = 0, l = prop.length; i < l; i++) {
+            if (compareNumber(prop[i], op, e)) {
+                return true
+            }
+        }
+        return false
+    }
+    return compareNumber(prop, op, e)
+}
+
+function compareNumber(v, op, e) {
+    switch (op) {
+        case OP_GT:
+            return v > e.num
+        case OP_GTE:
+            return v >= e.num
+        case OP_LT:
+            return v < e.num
+        case OP_LTE:
+            return v <= e.num
+        case OP_BETWEEN:
+            // null, '' and non numbers are never in a range
+            if (v === null || v === undefined || v === '') {
+                return false
+            }
+            v = +v
+            return v >= e.min && v <= e.max
+    }
+    return false
+}
+
 /*
 return true if expression is not valid
  */
-const EXPR_REGEX = /([\w$.|]*)(==|!=|>=|<=|>|<| in | nin )(.*)/
+const EXPR_REGEX = /([\w$.|]*)(==|!=|>=|<=|>|<| in | nin | between )(.*)/
 const QUOTED_REGEX = /"([^"]*)"/g
 
 // int op codes -> the switch below compiles into a jump table
-const OP_EQ = 1, OP_NE = 2, OP_GT = 3, OP_GTE = 4, OP_LT = 5, OP_LTE = 6, OP_IN = 7, OP_NIN = 8
+const OP_EQ = 1, OP_NE = 2, OP_GT = 3, OP_GTE = 4, OP_LT = 5, OP_LTE = 6, OP_IN = 7, OP_NIN = 8, OP_BETWEEN = 9
 
 const OPS = {
     '==': OP_EQ,
@@ -67,7 +101,10 @@ const OPS = {
     '<': OP_LT,
     '<=': OP_LTE,
     ' in ': OP_IN,
-    ' nin ': OP_NIN
+    ' nin ': OP_NIN,
+    // 'value.flux between 830,862': the value (or one element of an array) lies in [830, 862];
+    // a bound may be left out ('830,' or ',862')
+    ' between ': OP_BETWEEN
 }
 
 const EXPR_CACHE_LIMIT = 2000
@@ -96,13 +133,23 @@ function parseExpr(expr) {
         }
     }
 
+    let min = -Infinity, max = Infinity
+    if (op === OP_BETWEEN) {
+        const bounds = raw.split(',')
+        const a = parseFloat(bounds[0]), b = parseFloat(bounds[1])
+        if (!isNaN(a)) min = a
+        if (!isNaN(b)) max = b
+    }
+
     return {
         op,
         // path is split only once per unique expression
         parts: pathToParts(match[1]),
         raw,
         num: (op >= OP_GT && op <= OP_LTE) ? parseFloat(raw) : 0,
-        set
+        set,
+        min,
+        max
     }
 }
 
@@ -152,13 +199,12 @@ export function matchExpr(expr, scope) {
             }
             return raw === (typeof prop === 'string' ? prop : String(prop))
         case OP_GT:
-            return !(prop > e.num)
         case OP_GTE:
-            return !(prop >= e.num)
         case OP_LT:
-            return !(prop < e.num)
         case OP_LTE:
-            return !(prop <= e.num)
+        case OP_BETWEEN:
+            // an array matches if one of its elements does (before, [830, 1200] >= 830 was always false)
+            return !someNumber(prop, e.op, e)
         case OP_IN:
         case OP_NIN: {
             const isNin = e.op === OP_NIN

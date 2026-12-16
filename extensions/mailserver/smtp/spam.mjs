@@ -90,7 +90,7 @@ export const DEFAULT_STRUCTURAL = {
         'gmx.at', 'gmx.li', 'hotmail.de', 'hotmail.ch', 'outlook.de', 'yahoo.de', 'yahoo.fr', 't-online.de', 'freenet.de', 'sunrise.ch'],          // >= 2 different contact mail domains in body, none related to sender            // links to cheap tlds often used for phishing
     suspiciousTlds: ['live', 'xyz', 'top', 'click', 'icu', 'buzz', 'rest', 'cfd', 'sbs', 'cyou', 'monster', 'quest',
         'lol', 'mom', 'bond', 'zip', 'mov', 'country', 'gq', 'tk', 'ml', 'cf', 'ga', 'pw', 'work', 'support',
-        'beauty', 'hair', 'makeup', 'skin', 'autos', 'boats', 'homes', 'yachts', 'motorcycles', 'christmas', 'cam', 'vu'],
+        'beauty', 'hair', 'makeup', 'skin', 'autos', 'boats', 'homes', 'yachts', 'motorcycles', 'christmas', 'cam', 'vu', 'store'],
     suspiciousSenderTld: 3,      // sender domain itself on such a tld (women-flowers.beauty)
     punycodeLink: 2,             // link host with punycode (xn--...), often lookalike domains
     idnTlds: ['ch', 'li', 'de', 'at', 'fr', 'it'],
@@ -716,6 +716,11 @@ export const structuralScore = ({text = '', sender, html, attachments, messageId
         const validDomain = midDomain === null || /^[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63}){0,10}\.[a-z]{2,24}$/.test(midDomain) || /^(localhost|localhost\.localdomain)$/.test(midDomain)
         if (!validDomain) {
             add(w.invalidMessageId, `invalid message-id domain "${midDomain || mid.slice(0, 40)}"`)
+            // <...@idyqmyjvs>: wirrer String ganz ohne Punkt: >= 2 seltene Buchstaben (q, x, z, j) oder gar kein Vokal
+            if (midDomain && /^[a-z0-9-]{5,30}$/.test(midDomain)) {
+                const rare = (midDomain.match(/[qxzj]/g) || []).length
+                if (rare >= 2 || !/[aeiou]/.test(midDomain)) add(w.randomMessageId, `random message-id domain "${midDomain}"`)
+            }
         } else if (midDomain && midDomain.includes('.') && !(fromDomainLc && rootDomainsRelated(midDomain, fromDomainLc))) {
             // <x@xtgxi.mysxz>: gibberish label or gibberish tld
             const labels = midDomain.split('.')
