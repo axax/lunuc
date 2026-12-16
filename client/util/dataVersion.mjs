@@ -12,7 +12,7 @@
    version:        a striped stripe at the top, a badge at the bottom left (link to the staging overview,
                    back to live) and [STAGING] in the title - nobody mistakes a version for live
    protected live: a badge with the switch to the version to work in
- The badge can be made small (remembered for the tab), the stripe always stays.
+ The badge is small at first, open / small is remembered in the browser (per host). The stripe always stays.
 
  Activation for a browser: the cookie lunucVersion. ?lunucVersion=staging in any url sets it,
  ?lunucVersion=live removes it. "Link kopieren" copies such a url, to test the version in another browser or
@@ -142,19 +142,27 @@ const element = (tag, text, style, onClick) => {
 const BUTTON_STYLE = 'font:inherit;font-weight:600;padding:4px 10px;border:1px solid currentColor;border-radius:6px;' +
     'background:#fff;color:#1f2937;cursor:pointer;text-decoration:none;white-space:nowrap'
 
+// null: not read yet. Kept here too, so the badge can be opened even without storage
+let small = null
+
 const isSmall = () => {
-    try {
-        return sessionStorage.getItem(SMALL_KEY) === '1'
-    } catch (e) {
-        return false
+    if (small === null) {
+        try {
+            // only an explicit '0' (opened by the user) shows the badge open
+            small = localStorage.getItem(SMALL_KEY) !== '0'
+        } catch (e) {
+            small = true
+        }
     }
+    return small
 }
 
-const setSmall = small => {
+const setSmall = value => {
+    small = value
     try {
-        sessionStorage.setItem(SMALL_KEY, small ? '1' : '0')
+        localStorage.setItem(SMALL_KEY, value ? '1' : '0')
     } catch (e) {
-        // only remembered as long as possible
+        // only remembered as long as the page is open
     }
     render()
 }
@@ -185,18 +193,18 @@ const render = () => {
         badge.setAttribute('role', 'status')
     }
     badge.textContent = ''
-    const small = isSmall()
+    const collapsed = isSmall()
     badge.style.cssText = 'position:fixed;left:12px;bottom:12px;z-index:2147483647;display:flex;align-items:center;gap:8px;' +
-        'max-width:calc(100vw - 24px);box-sizing:border-box;padding:' + (small ? '6px 10px' : '8px 10px 8px 14px') + ';' +
+        'max-width:calc(100vw - 24px);box-sizing:border-box;padding:' + (collapsed ? '6px 10px' : '8px 10px 8px 14px') + ';' +
         'border-radius:10px;font:13px/1.3 system-ui,sans-serif;color:#1f2937;box-shadow:0 4px 16px rgba(0,0,0,.25);' +
         (version ? `background:${STRIPES};` : 'background:#e0f2fe;border:1px solid #7dd3fc;')
 
-    const title = element('span', null, 'cursor:pointer;font-weight:700', () => setSmall(!small))
-    title.title = small ? 'Mehr anzeigen' : 'Verkleinern'
+    const title = element('span', null, 'cursor:pointer;font-weight:700', () => setSmall(!collapsed))
+    title.title = collapsed ? 'Mehr anzeigen' : 'Verkleinern'
     if (version) {
-        title.textContent = small ? `STAGING · ${version}` : `STAGING · Version «${version}»`
+        title.textContent = collapsed ? `STAGING · ${version}` : `STAGING · Version «${version}»`
         badge.appendChild(title)
-        if (small) return
+        if (collapsed) return
         badge.appendChild(element('span', 'Änderungen sind noch nicht live'))
         if (hasAdminAccess()) {
             // the overview is part of the admin - a reviewer without admin access only sees the version
@@ -219,9 +227,9 @@ const render = () => {
             badge.appendChild(element('button', 'Zur Live-Version', BUTTON_STYLE, () => switchDataVersion(null)))
         }
     } else {
-        title.textContent = small ? '🔒 Live' : '🔒 Live ist schreibgeschützt'
+        title.textContent = collapsed ? '🔒 Live' : '🔒 Live ist schreibgeschützt'
         badge.appendChild(title)
-        if (small) return
+        if (collapsed) return
         badge.appendChild(element('span', 'Änderungen machst du auf Staging'))
         badge.appendChild(element('button', 'Auf Staging arbeiten', BUTTON_STYLE, () => switchDataVersion(protectedFor)))
     }
