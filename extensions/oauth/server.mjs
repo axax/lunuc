@@ -12,6 +12,7 @@ import {
     oidcJwks,
     oidcUserInfo
 } from './oidc.mjs'
+import {googleCallback, googleLoginEnabled, googleStart} from './google.mjs'
 
 Hook.on('resolver', ({db, resolvers}) => {
     deepMergeToFirst(resolvers, resolverGen(db))
@@ -101,5 +102,20 @@ Hook.on('appready', ({app, db}) => {
 
     app.post('/oauth/userinfo', async (req, res) => {
         await oidcUserInfo(db, req, res)
+    })
+
+    // login with Google (see google.mjs)
+    app.get('/oauth/google', async (req, res) => {
+        await googleStart(db, req, res)
+    })
+
+    app.get('/oauth/google/callback', async (req, res) => {
+        await googleCallback(db, req, res)
+    })
+
+    // the login page only shows the button when it works on this host
+    app.get('/oauth/google/enabled', (req, res) => {
+        res.set('Cache-Control', 'no-store')
+        res.json({enabled: googleLoginEnabled(req)})
     })
 })
