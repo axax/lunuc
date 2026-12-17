@@ -21,6 +21,7 @@ import AccountTreeIcon from '@mui/icons-material/AccountTree'
 import KeyIcon from '@mui/icons-material/Key'
 import BranchSwitcher from './BranchSwitcher'
 import GitCredentialDialog from './GitCredentialDialog'
+import LastCommit from './LastCommit'
 import Util from 'client/util/index.mjs'
 import styled from '@emotion/styled'
 import {client} from '../../middleware/graphql'
@@ -516,7 +517,10 @@ const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, o
                     </Tooltip>
                     <span data-git={code} title={tr('git.code.' + code)}>{code}</span>
                 </StyledFile>
-            }) : <StyledEmpty>{loading ? <CircularProgress size={20}/> : tr('git.clean')}</StyledEmpty>}
+            }) : <>
+                <StyledEmpty>{loading ? <CircularProgress size={20}/> : tr('git.clean')}</StyledEmpty>
+                {!loading && status.vcs === 'git' && <LastCommit space={space} status={status}/>}
+            </>}
             {status.truncated && <StyledEmpty>{tr('git.truncated')}</StyledEmpty>}
         </StyledRows>
 
