@@ -9,7 +9,7 @@ import {Typography, ExpansionPanel, Button, SimpleSwitch, ContentBlock,
     TextField,
     Checkbox,
     FormControlLabel,
-    SimpleTabs} from 'ui/admin'
+    SimpleTabs, LoadingState} from 'ui/admin'
 import Hook from 'util/hook.cjs'
 import Util from 'client/util/index.mjs'
 import {_t} from 'util/i18n.mjs'
@@ -80,9 +80,13 @@ class SystemContainer extends React.Component {
         // update the system (git pull, build, restart) - same capability as the shell console
         this.canUpdate = Util.hasCapability(_app_.user, CAPABILITY_RUN_COMMAND)
         this.canBackup = Util.hasCapability(_app_.user, CAPABILITY_MANAGE_BACKUPS)
+        // tabs of extensions {key, label, component} - the extension checks the rights itself and only
+        // adds the tab if the user may see it (e.g. accesstoken: "MCP" to connect Claude)
+        this.extraTabs = []
+        Hook.call('SystemTabs', {tabs: this.extraTabs, user: _app_.user})
         // the tabs of the user in the order they are shown, the first one is the default
         this.tabs = [this.isAdmin && 'extensions', this.isAdmin && 'database', this.isAdmin && 'cache', this.canUpdate && 'update',
-            this.canBackup && 'backup', this.canExportImport && 'export'].filter(Boolean)
+            this.canBackup && 'backup', this.canExportImport && 'export', ...this.extraTabs.map(tab => tab.key)].filter(Boolean)
 
         this.state = {extensionStates, message:'', confirmDeletionDialog:false, indexSearch:'',
             exportSources: null, exportBusy: false, importPreview: null, aiGuide: getExportAiGuide()}
@@ -184,7 +188,7 @@ class SystemContainer extends React.Component {
         const tabValue = this.getTab()
 
         return <>
-            <Typography variant="h3" component="h1" gutterBottom>System</Typography>
+            <Typography variant="h4" component="h1" gutterBottom>System</Typography>
 
             <SimpleTabs
                 value={tabValue}
@@ -199,10 +203,15 @@ class SystemContainer extends React.Component {
                 {canUpdate && <SimpleTab key="update" value="update" label={_t('SystemUpdate.tab')}/>}
                 {canBackup && <SimpleTab key="backup" value="backup" label={_t('BackupContainer.title')}/>}
                 {canExportImport && <SimpleTab key="export" value="export" label={_t('SystemContainer.exportImport')}/>}
+                {this.extraTabs.map(tab => <SimpleTab key={tab.key} value={tab.key} label={tab.label}/>)}
             </SimpleTabs>
 
+            {/* only the open tab of an extension is rendered (its component is usually lazy) */}
+            {this.extraTabs.map(tab => tabValue === tab.key && <SimpleTabPanel key={tab.key} value={tabValue} index={tab.key}>
+                <tab.component/>
+            </SimpleTabPanel>)}
+
             {isAdmin && <SimpleTabPanel value={tabValue} index="extensions">
-                <Typography variant="h4" component="h2" gutterBottom>Extensions</Typography>
                 <Typography variant="subtitle1" gutterBottom>Below are all extensions listed that are currently used
                     with
                     this build. You have the option to disable extensions (if supported by the extension) for your
@@ -243,7 +252,7 @@ class SystemContainer extends React.Component {
                     }
                 </ContentBlock>
 
-                <Typography variant="h4" component="h2" gutterBottom sx={{mt: 4}}>{_t('SystemContainer.chromeExtension')}</Typography>
+                <Typography variant="h6" component="h2" gutterBottom sx={{mt: 4}}>{_t('SystemContainer.chromeExtension')}</Typography>
                 <Typography variant="subtitle1" gutterBottom>{_t('SystemContainer.chromeExtensionInfo')}</Typography>
                 <Button color="primary" variant="contained" onClick={() => {
                     downloadWithAuth(CHROME_EXTENSION_ZIP_URL, 'lunuc-chrome-extension.zip').catch(e => this.setState({message: e.message}))
@@ -251,12 +260,11 @@ class SystemContainer extends React.Component {
             </SimpleTabPanel>}
             {isAdmin && <SimpleTabPanel value={tabValue} index="database">
 
-                <Typography variant="h4" component="h2" gutterBottom>Database</Typography>
 
                 <Query key="query" query="query{systemInfo{dbUrl}}"
                        fetchPolicy="cache-and-network">
                     {({loading, error, data}) => {
-                        if (loading) return 'Loading...'
+                        if (loading) return <LoadingState compact delay={200}/>
                         if (error) return `Error! ${error.message}`
                         return <dl>
                             <dt>Database URL:</dt>
@@ -267,7 +275,7 @@ class SystemContainer extends React.Component {
                 </Query>
 
 
-                <Typography variant="h4" component="h2" gutterBottom sx={{mt:2}}>Indexes</Typography>
+                <Typography variant="h6" component="h2" gutterBottom sx={{mt:2}}>Indexes</Typography>
 
                 <Button color="secondary" onClick={e => {
                     client.mutate({
@@ -289,7 +297,7 @@ class SystemContainer extends React.Component {
                 <Query key="query" query="query{getAllCollectionIndexes{results{name indexes}}}"
                        fetchPolicy="cache-and-network">
                     {({loading, error, data}) => {
-                        if (loading) return 'Loading...'
+                        if (loading) return <LoadingState compact delay={200}/>
                         if (error) return `Error! ${error.message}`
                         if (!data.getAllCollectionIndexes.results) return 'No data'
                         const search = indexSearch.trim().toLowerCase()
@@ -362,7 +370,6 @@ class SystemContainer extends React.Component {
 
             </SimpleTabPanel>}
             {isAdmin && <SimpleTabPanel value={tabValue} index="cache">
-                <Typography variant="h4" component="h2" gutterBottom>Cache</Typography>
                 <Button color="secondary" onClick={e => {
                     client.resetStore()
                 }} variant="contained">Clear API cache</Button>
@@ -374,7 +381,6 @@ class SystemContainer extends React.Component {
                 <BackupContainer/>
             </SimpleTabPanel>}
             {canExportImport && <SimpleTabPanel value={tabValue} index="export">
-                <Typography variant="h4" component="h2" gutterBottom>{_t('SystemContainer.exportImport')}</Typography>
                 <Typography variant="subtitle1" gutterBottom>{_t('SystemContainer.exportImportInfo')}</Typography>
 
                 {exportSources && exportSources.length > 0 && <ul>

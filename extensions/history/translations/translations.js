@@ -31,7 +31,10 @@ export const translations = {
         'TypeHistory.layout.split': 'Nebeneinander',
         'TypeHistory.layout.unified': 'Untereinander',
         'TypeHistory.today': 'Heute',
-        'TypeHistory.yesterday': 'Gestern'
+        'TypeHistory.yesterday': 'Gestern',
+        'TypeHistory.aiBadge': 'KI',
+        'TypeHistory.viaAi': 'über KI-App «%name%» (MCP)',
+        'TypeHistory.viaToken': 'über Token «%name%»'
     },
     en: {
         'History.field.action': 'Action',
@@ -65,6 +68,9 @@ export const translations = {
         'TypeHistory.layout.split': 'Side by side',
         'TypeHistory.layout.unified': 'Unified',
         'TypeHistory.today': 'Today',
-        'TypeHistory.yesterday': 'Yesterday'
+        'TypeHistory.yesterday': 'Yesterday',
+        'TypeHistory.aiBadge': 'AI',
+        'TypeHistory.viaAi': 'via AI app "%name%" (MCP)',
+        'TypeHistory.viaToken': 'via token "%name%"'
     }
 }

@@ -39,7 +39,23 @@ export const translations = {
         'AccessToken.mcpTitle': 'KI-App verbinden',
         'AccessToken.mcpText': 'Die App "%client%" (%redirectHost%) möchte als %user% auf %host% zugreifen:',
         'AccessToken.mcpWarning': 'Erlaube den Zugriff nur, wenn du die Verbindung gerade selbst in dieser App gestartet hast.',
-        'AccessToken.mcpRedirecting': 'Zurück zur App …'
+        'AccessToken.mcpRedirecting': 'Zurück zur App …',
+        'McpConnect.tab': 'KI verbinden',
+        'McpConnect.headerTooltip': 'Mit Claude verbinden (MCP)',
+        'McpConnect.title': 'KI verbinden (MCP)',
+        'McpConnect.intro': 'Verbinde Claude oder einen anderen KI-Agenten mit %host%. Der Agent arbeitet mit deinen Rechten – du meldest dich einmal an und bestätigst den Zugriff, ein Token musst du nicht kopieren.',
+        'McpConnect.claudeHint': 'Öffnet claude.ai mit vorausgefülltem Namen und URL. Dort auf «Hinzufügen» und danach «Verbinden» klicken – Claude leitet dich zur Anmeldung hierher zurück. Funktioniert danach auch in der Claude-App und in Claude Desktop.',
+        'McpConnect.addToClaude': 'Zu Claude hinzufügen',
+        'McpConnect.addToOrg': 'Für Organisation hinzufügen',
+        'McpConnect.orgHint': 'Team- und Enterprise-Pläne: Nur Owner können Connectors hinzufügen. Danach verbindet sich jedes Mitglied unter Customize › Connectors mit dem eigenen Login.',
+        'McpConnect.claudeCodeHint': 'Im Terminal ausführen, danach in Claude Code /mcp öffnen und anmelden:',
+        'McpConnect.otherApps': 'Andere Apps',
+        'McpConnect.otherAppsHint': 'URL des MCP-Servers (Streamable HTTP, Anmeldung über OAuth) – z.B. für ChatGPT, Cursor oder eigene Agents:',
+        'McpConnect.privateHost': '%host% ist eine lokale Adresse. Claude.ai verbindet sich aus der Cloud und erreicht sie nicht – dafür die öffentliche Domain öffnen. Claude Code auf diesem Rechner funktioniert auch lokal.',
+        'McpConnect.manageAll': 'Alle Tokens (auch für das lunuc CLI) findest du im Profil unter «Zugriffstokens und Geräte».',
+        'McpConnect.connected': 'Verbundene Apps',
+        'McpConnect.noConnections': 'Noch keine App verbunden.',
+        'McpConnect.manageLink': 'Zum Profil'
     },
     en: {
         'AccessToken.title': 'Access tokens and devices',
@@ -81,6 +97,22 @@ export const translations = {
         'AccessToken.mcpTitle': 'Connect an AI app',
         'AccessToken.mcpText': 'The app "%client%" (%redirectHost%) wants to access %host% as %user%:',
         'AccessToken.mcpWarning': 'Only allow the access if you just started the connection in this app yourself.',
-        'AccessToken.mcpRedirecting': 'Back to the app …'
+        'AccessToken.mcpRedirecting': 'Back to the app …',
+        'McpConnect.tab': 'Connect AI',
+        'McpConnect.headerTooltip': 'Connect with Claude (MCP)',
+        'McpConnect.title': 'Connect AI (MCP)',
+        'McpConnect.intro': 'Connect Claude or another AI agent with %host%. The agent works with your rights – you sign in once and allow the access, there is no token to copy.',
+        'McpConnect.claudeHint': 'Opens claude.ai with name and URL prefilled. Click "Add" there and then "Connect" – Claude sends you back here to sign in. Afterwards it also works in the Claude app and Claude Desktop.',
+        'McpConnect.addToClaude': 'Add to Claude',
+        'McpConnect.addToOrg': 'Add for organization',
+        'McpConnect.orgHint': 'Team and Enterprise plans: only owners can add connectors. Each member then connects under Customize › Connectors with their own login.',
+        'McpConnect.claudeCodeHint': 'Run in the terminal, then open /mcp in Claude Code and sign in:',
+        'McpConnect.otherApps': 'Other apps',
+        'McpConnect.otherAppsHint': 'URL of the MCP server (Streamable HTTP, sign-in with OAuth) – e.g. for ChatGPT, Cursor or your own agents:',
+        'McpConnect.privateHost': '%host% is a local address. Claude.ai connects from the cloud and can\'t reach it – open the public domain for that. Claude Code on this computer works locally too.',
+        'McpConnect.manageAll': 'All tokens (also for the lunuc CLI) are in your profile under "Access tokens and devices".',
+        'McpConnect.connected': 'Connected apps',
+        'McpConnect.noConnections': 'No app connected yet.',
+        'McpConnect.manageLink': 'Go to profile'
     }
 }

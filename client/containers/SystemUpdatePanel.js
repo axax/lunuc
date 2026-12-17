@@ -402,7 +402,7 @@ class SystemUpdatePanel extends React.Component {
 
         return <>
             <Box sx={{display: 'flex', alignItems: 'center', gap: 2, mb: 1, flexWrap: 'wrap'}}>
-                <Typography variant="h4" component="h2" sx={{mr: 'auto'}}>{_t('SystemUpdate.title')}</Typography>
+                <Typography variant="h6" component="h2" sx={{mr: 'auto'}}>{_t('SystemUpdate.title')}</Typography>
                 {checkedAt > 0 && <Typography variant="body2" sx={{color: 'text.secondary'}}>{_t('SystemUpdate.checkedAt', {date: formatDate(checkedAt)})}</Typography>}
                 <Button variant="outlined" size="small" disabled={loading} onClick={() => this.check(true)}>{_t('SystemUpdate.checkNow')}</Button>
             </Box>

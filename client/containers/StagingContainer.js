@@ -1,7 +1,7 @@
 import React from 'react'
 import {
-    Typography, Box, Button, Chip, Checkbox, Tooltip, Tabs, Tab, Paper, Divider, CircularProgress,
-    FormControlLabel, SimpleDialog
+    Typography, Box, Button, Chip, Checkbox, Tooltip, Tabs, Tab, Paper, Divider,
+    FormControlLabel, SimpleDialog, EmptyState, LoadingState
 } from 'ui/admin'
 import {client} from '../middleware/graphql'
 import Util from '../util/index.mjs'
@@ -110,15 +110,17 @@ const StagingContainer = () => {
     const workingHere = current.version && current.version === version
 
     return <>
-        <Typography variant="h3" component="h1" gutterBottom>{tr('title')}</Typography>
+        <Typography variant="h4" component="h1" gutterBottom>{tr('title')}</Typography>
         <Typography variant="body1" color="text.secondary" sx={{mb: 3, maxWidth: '50rem'}}>{tr('intro')}</Typography>
 
         {versions && versions.length > 1 &&
-        <Tabs value={versions.some(v => v.name === version) ? version : false} onChange={(e, v) => setVersion(v)} sx={{mb: 2}}>
+        <Tabs value={versions.some(v => v.name === version) ? version : false} onChange={(e, v) => setVersion(v)} sx={{mb: 2}}
+              variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile>
             {versions.map(v => <Tab key={v.name} value={v.name} label={`${v.name} (${v.total})`}/>)}
         </Tabs>}
 
-        {versions && !version && <EmptyState/>}
+        {!versions && <LoadingState delay={300}/>}
+        {versions && !version && <StagingEmpty/>}
 
         {version && <Paper variant="outlined" sx={{p: 2}}>
             <Box sx={{display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1.5, mb: 2}}>
@@ -153,9 +155,9 @@ const StagingContainer = () => {
             {!canPublish && open.length > 0 &&
             <Typography variant="body2" sx={{mb: 2, p: 1.5, borderRadius: 1, bgcolor: 'action.hover'}}>{tr('noRight')}</Typography>}
 
-            {!entries && <Box sx={{textAlign: 'center', py: 4}}><CircularProgress/></Box>}
+            {!entries && <LoadingState label={tr('loading')}/>}
 
-            {entries && open.length === 0 && <EmptyState version={version} workingHere={workingHere}/>}
+            {entries && open.length === 0 && <StagingEmpty version={version} workingHere={workingHere}/>}
 
             {open.length > 0 && <Box>
                 {canPublish && <Box sx={{display: 'flex', alignItems: 'center'}}>
@@ -220,11 +222,8 @@ const EntryRow = ({entry, canPublish, checked, onToggle}) => {
 }
 
 // no changes (yet): how staging works, with the switch to it
-const EmptyState = ({version = DEFAULT_VERSION, workingHere}) =>
-    <Box sx={{textAlign: 'center', py: 4, px: 2}}>
-        <Typography variant="h6" gutterBottom>{tr('emptyTitle')}</Typography>
-        <Typography variant="body2" color="text.secondary" sx={{maxWidth: '36rem', mx: 'auto', mb: 2}}>{tr('emptyText')}</Typography>
-        {!workingHere && <Button variant="contained" onClick={() => switchDataVersion(version, '/')}>{tr('startStaging')}</Button>}
-    </Box>
+const StagingEmpty = ({version = DEFAULT_VERSION, workingHere}) =>
+    <EmptyState title={tr('emptyTitle')} text={tr('emptyText')}
+                action={!workingHere && <Button variant="contained" onClick={() => switchDataVersion(version, '/')}>{tr('startStaging')}</Button>}/>
 
 export default StagingContainer

@@ -6,7 +6,7 @@ import Util from 'client/util/index.mjs'
 import {_t} from 'util/i18n.mjs'
 import {CAPABILITY_MANAGE_OTHER_USERS} from '../../../util/capabilities.mjs'
 
-const TOKEN_FIELDS = '_id name prefix scopes createdAt expiresAt lastUsedAt lastUsedIp revoked username'
+export const TOKEN_FIELDS = '_id name prefix scopes createdAt expiresAt lastUsedAt lastUsedIp revoked username'
 const DEFAULT_DAYS = 90
 
 const DefaultWrapper = ({title, hint, children}) => <Paper sx={{p: 2, mb: 4}} variant="outlined">
@@ -15,7 +15,7 @@ const DefaultWrapper = ({title, hint, children}) => <Paper sx={{p: 2, mb: 4}} va
     {children}
 </Paper>
 
-const styles = {
+export const styles = {
     list: {listStyle: 'none', margin: '0.5rem 0 1rem', padding: 0},
     item: {display: 'flex', alignItems: 'center', gap: '1rem', padding: '0.5rem 0', borderBottom: '1px solid rgba(127,127,127,0.18)'},
     main: {flex: 1, minWidth: 0},
@@ -30,7 +30,8 @@ const styles = {
     }
 }
 
-const CopyLine = ({command}) => {
+// also used by the MCP tab of /admin/system (McpConnectPanel)
+export const CopyLine = ({command}) => {
     const [copied, setCopied] = React.useState(false)
     return <div style={styles.install}>
         <span style={{flex: 1}}>{command}</span>
@@ -52,9 +53,10 @@ const InstallLine = () => <>
     <CopyLine command={`irm ${window.location.origin}/cli.ps1 | iex`}/>
 </>
 
-const formatDate = ts => ts ? new Date(ts).toLocaleDateString() : ''
+export const formatDate = ts => ts ? new Date(ts).toLocaleDateString() : ''
 
-const graphql = (operation, variables) => {
+// also used by the MCP tab (McpConnectPanel, util/mcpConnections.js)
+export const graphql = (operation, variables) => {
     const isMutation = operation.trim().startsWith('mutation')
     return (isMutation ?
         client.mutate({mutation: operation, variables}) :

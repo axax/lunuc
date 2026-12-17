@@ -9,6 +9,19 @@ import {ObjectId} from 'mongodb'
 import crypto from 'crypto'
 import {changedFields} from '../../api/util/versionOverlay.mjs'
 
+// written with an access token (extension accesstoken): an AI app over MCP (token only with the scope
+// lunuc:mcp, e.g. Claude connected with OAuth) or another token (cli, own token) - shown in the history
+const tokenMeta = (context) => {
+    if (!context || !context.accessTokenId) {
+        return {}
+    }
+    const scopes = context.accessScope || []
+    return {
+        via: scopes.length === 1 && scopes[0] === 'lunuc:mcp' ? 'mcp' : 'token',
+        token: context.accessTokenName
+    }
+}
+
 // who did it: ip, browser, session (distinguishes people that share a login) and a batch id
 // (all entries of one operation, e.g. a bulk delete, have the same one)
 const requestMeta = (context) => {
@@ -18,7 +31,8 @@ const requestMeta = (context) => {
         userAgent: info.userAgent,
         // only a hash: enough to tell sessions apart, the session id itself is not stored
         session: context?.session ? crypto.createHash('sha256').update(context.session).digest('hex').substring(0, 12) : undefined,
-        batchId: new ObjectId().toString()
+        batchId: new ObjectId().toString(),
+        ...tokenMeta(context)
     }
 }
 

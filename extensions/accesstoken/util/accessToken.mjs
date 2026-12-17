@@ -108,7 +108,9 @@ export const contextForAccessToken = async (db, token, {ip} = {}) => {
         junior: user.junior ? user.junior.map(j => j.toString()) : user.junior,
         tokenVersion: user.tokenVersion || 0,
         accessScope,
-        accessTokenId: doc._id.toString()
+        accessTokenId: doc._id.toString(),
+        // shown in the history ("changed by Claude"), no extra query: the doc is loaded anyway
+        accessTokenName: doc.name
     }
     Hook.call('tokenPayload', {payload, user})
     touchLastUsed(db, doc, ip)

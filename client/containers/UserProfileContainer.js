@@ -228,7 +228,7 @@ class UserProfileContainer extends React.Component {
                     boxShadow: 3
                 }}>{(username || '?').charAt(0).toUpperCase()}</Avatar>
                 <Box sx={{minWidth: 0}}>
-                    <Typography variant="h3" component="h1">{username || _t('Profile.title')}</Typography>
+                    <Typography variant="h4" component="h1">{username || _t('Profile.title')}</Typography>
                     <Typography color="text.secondary">{email}</Typography>
                     {me.role && <Chip size="small" color="primary" variant="outlined" label={me.role.name} sx={{mt: 1}}/>}
                 </Box>

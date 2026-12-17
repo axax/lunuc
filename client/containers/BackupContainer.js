@@ -8,6 +8,8 @@ import {
     Checkbox,
     FormControlLabel,
     CircularProgress,
+    EmptyState,
+    LoadingState,
     DeleteIconButton,
     DownloadIconButton,
     LinkIconButton,
@@ -352,8 +354,8 @@ const BackupSection = ({kind}) => {
 
         {results ? (results.length ?
                 <SimpleList items={results.map(toItem)}/> :
-                <Typography variant="body2" sx={{color: 'text.secondary'}}>{tr('empty')}</Typography>) :
-            loading && <CircularProgress size={24}/>}
+                <EmptyState compact text={tr('empty')}/>) :
+            loading && <LoadingState compact/>}
 
         {dialog && dialog.key === 'create' && <CreateDbDumpDialog onClose={options => {
             closeDialog()
@@ -379,7 +381,6 @@ const BackupSection = ({kind}) => {
 }
 
 const BackupContainer = () => <>
-    <Typography variant="h4" component="h2" gutterBottom>{tr('title')}</Typography>
     <Typography variant="subtitle1" gutterBottom>{tr('info')}</Typography>
 
     <Row spacing={4} sx={{mt: 1}}>

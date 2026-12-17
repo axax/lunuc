@@ -67,9 +67,15 @@ const parseEntry = (entry) => {
         _id: entry._id,
         action: entry.action,
         username: entry.createdBy ? entry.createdBy.username : '?',
+        // written with an access token: "mcp" (AI app like Claude) or "token" (cli, own token)
+        via: meta.via,
+        token: meta.token,
         fields: (meta.keys || []).filter(k => IGNORE_KEYS.indexOf(k) < 0)
     }
 }
+
+// "via Claude" / "via token MacBook" behind the user name
+const viaLabel = (entry) => entry.via ? ' · ' + _t(entry.via === 'mcp' ? 'TypeHistory.viaAi' : 'TypeHistory.viaToken', {name: entry.token || '?'}) : ''
 
 const cachedValue = (id, field) => (dataCache.get(id) || {})[field]
 
@@ -227,6 +233,9 @@ const EntryList = React.memo(({entries, total, selected, onSelect, fieldLabel, l
                 <Box sx={{display: 'flex', alignItems: 'baseline', gap: 0.75, minWidth: 0}}>
                     <Typography variant="body2" sx={{fontWeight: 600, fontVariantNumeric: 'tabular-nums'}}>{time}</Typography>
                     <Typography variant="caption" noWrap sx={{opacity: 0.65}}>{e.username}</Typography>
+                    {e.via === 'mcp' && <Typography variant="caption" noWrap title={viaLabel(e).substring(3)}
+                                                     sx={{px: 0.5, borderRadius: 0.5, bgcolor: 'secondary.main', color: 'secondary.contrastText', lineHeight: 1.4}}>
+                        {_t('TypeHistory.aiBadge')}</Typography>}
                 </Box>
                 {fields && <Typography variant="caption" noWrap component="div" sx={{opacity: 0.85}}>{fields}</Typography>}
             </Box>
@@ -496,7 +505,7 @@ export default function TypeHistory({_id, fieldDefs, getCurrent, getSaved, setVa
         <Box sx={{flex: 1, minWidth: 0}}>
             <Box sx={{display: 'flex', alignItems: 'center', gap: 1, mb: 2, flexWrap: 'wrap'}}>
                 <Box sx={{flex: 1, minWidth: '12rem'}}>
-                    <Typography variant="subtitle1">{formatEntryTime(entry._id)} · {entry.username}</Typography>
+                    <Typography variant="subtitle1">{formatEntryTime(entry._id)} · {entry.username}{viaLabel(entry)}</Typography>
                     {entry.fields.length > 0 && <Typography variant="caption" sx={{opacity: 0.7}}>
                         {_t('TypeHistory.changedFields')}: {entry.fields.map(fieldLabel).join(', ')}
                     </Typography>}

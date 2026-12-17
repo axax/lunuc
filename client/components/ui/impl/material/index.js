@@ -108,6 +108,7 @@ export SimpleToolbar from './SimpleToolbar'
 export SimpleAutosuggest from './SimpleAutosuggest'
 export SimpleMobileStepper from './SimpleMobileStepper'
 export {SimpleTab, SimpleTabPanel, SimpleTabs} from './SimpleTab'
+export {EmptyState, LoadingState} from './StateViews'
 
 export ContentBlock from './ContentBlock'
 

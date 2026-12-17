@@ -51,7 +51,9 @@ const StyledTab = styled((props) => <Tab disableRipple {...props} />)(({ theme }
 }))
 
 
-export const SimpleTabs = (props) => <StyledTabs {...props}/>
+// scrollable by default: many tabs (e.g. /admin/system) don't get squeezed on small screens,
+// the arrows only show when the tabs don't fit (also on touch devices)
+export const SimpleTabs = (props) => <StyledTabs variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile {...props}/>
 export const SimpleTab = (props) => <StyledTab disableRipple {...props} />
 
 
@@ -65,7 +67,7 @@ export const SimpleTabPanel = (props) => {
             hidden={value !== index}
             {...other}
         >
-            {value === index && <Box sx={contentSx || { mt: 3, ml:3, minHeight:'100%' }}>{children}</Box>}
+            {value === index && <Box sx={contentSx || { mt: 2, minHeight:'100%' }}>{children}</Box>}
         </Typography>
     )
 }

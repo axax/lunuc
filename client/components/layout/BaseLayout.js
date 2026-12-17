@@ -13,7 +13,8 @@ import {
     SimpleMenu,
     EditIcon,
     InsertDriveFileIcon,
-    DoneIcon
+    DoneIcon,
+    Tooltip
 } from 'ui/admin'
 import {getIconByKey} from '../ui/impl/material/icon'
 import ErrorHandler from './ErrorHandler'
@@ -41,6 +42,7 @@ import Async from 'client/components/Async'
 import {deepMergeOptional} from '../../../util/deepMerge.mjs'
 import {getImageSrc} from '../../util/media'
 import GlobalSearch from './GlobalSearch'
+import CommandPalette, {openCommandPalette} from './CommandPalette'
 import Util from "../../util/index.mjs";
 import GenericSettings from '../GenericSettings'
 import Drawer from '@mui/material/Drawer'
@@ -302,6 +304,12 @@ const BaseLayout = props => {
     if(Util.hasCapability(_app_.user, CAPABILITY_EXTRA_OPTIONS)) {
 
         headerRight.push(<GlobalSearch key="globalSearch"/>)
+    } else if (user.isAuthenticated) {
+        // without the quick search: the command palette (Cmd+K) is opened with an icon
+        const SearchIcon = getIconByKey('search')
+        headerRight.push(<Tooltip key="commandPalette" title={_t('CommandPalette.open')}>
+            <IconButton color="inherit" aria-label={_t('CommandPalette.open')} onClick={openCommandPalette}><SearchIcon/></IconButton>
+        </Tooltip>)
     }
 
     if (!settings.headerActions) {
@@ -317,19 +325,22 @@ const BaseLayout = props => {
     headerActions.push(
         {
             icon: 'autoAwesome',
-            name: 'Ask',
+            name: 'BaseLayout.ask',
             to: '/[admin]/system/ask?tools=assistent&showTools=false&showModels=false&showPromtInstructions=false&showChats=true'
         })
 
     headerActions.forEach((item, index) => {
         const Icon = getIconByKey(item.icon, SettingsIcon)
+        // the name of the action (header actions of the menu editor have one) or the target as tooltip
+        const title = item.name ? _t(item.name, null, item.name) : (item.to === '/' ? _t('BaseLayout.website') : item.to)
         headerRight.push(
-            <IconButton key={'headerAction' + index}
-                        onClick={() => {
-
-                            _app_.history.push(item.to)
-                        }}
-                        color="inherit"><Icon/></IconButton>
+            <Tooltip key={'headerAction' + index} title={title}>
+                <IconButton aria-label={title}
+                            onClick={() => {
+                                _app_.history.push(item.to)
+                            }}
+                            color="inherit"><Icon/></IconButton>
+            </Tooltip>
         )
     })
 
@@ -453,6 +464,7 @@ const BaseLayout = props => {
             {!userKeys.loading && <NetworkStatusHandler/>}
             {children}
         </ResponsiveDrawerLayout>
+        {user.isAuthenticated && <CommandPalette menuItems={menuItems}/>}
         <Drawer anchor="right"
                 sx={{
                     zIndex: 1300,

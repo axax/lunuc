@@ -63,7 +63,8 @@ const itemHref = (type, item) => {
     return `/admin/types/${type}?open=${item._id}`
 }
 
-const loadOptions = async (input) => {
+// also used by the command palette (CommandPalette.js)
+export const loadOptions = async (input) => {
     let text = input, typeFilter = ''
     // "media: ..." / "thalverein: ..." -> only types whose name contains the prefix
     const prefix = text.match(/^(\w+):/)

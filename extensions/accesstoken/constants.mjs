@@ -16,6 +16,12 @@ export const MCP_LOGIN_PATH = '/mcp-login'
 // the MCP server (api system/ai/mcp) - the same path as the cli uses (cli/lib/mcp.mjs)
 export const MCP_PATH = '/lunucapi/system/ai/mcp'
 export const MCP_SCOPE = 'lunuc:mcp'
+// tab of /admin/system with the "add to Claude" button (McpConnectPanel), also linked in the admin header
+export const MCP_SYSTEM_TAB = 'mcp'
+// claude.ai opens the "add custom connector" dialog with name and url prefilled, the user confirms it there
+export const CLAUDE_ADD_CONNECTOR_URL = 'https://claude.ai/customize/connectors?modal=add-custom-connector'
+// same dialog for the owner of a Team / Enterprise organization (connector for all members)
+export const CLAUDE_ADD_ORG_CONNECTOR_URL = 'https://claude.ai/admin-settings/connectors?modal=add-custom-connector'
 
 // format of export / import the cli of this server speaks (cli/lib/api.mjs CLI_PROTOCOL)
 export const CLI_PROTOCOL = 1
