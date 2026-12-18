@@ -2,7 +2,6 @@ import React,{useRef} from 'react'
 import {
     Box,
     Badge,
-    Avatar,
     Button,
     ResponsiveDrawerLayout,
     IconButton,
@@ -22,8 +21,7 @@ import NotificationHandler from './NotificationHandler'
 import NetworkStatusHandler from './NetworkStatusHandler'
 import Hook from 'util/hook.cjs'
 import config from 'gen/config-client'
-import {UIProvider, THEME_KEY, THEMES, setThemeName, useThemeName} from 'ui/admin'
-import {saveUserTheme} from '../../util/theme'
+import {UIProvider, THEME_KEY, setThemeName, useThemeName} from 'ui/admin'
 import 'gen/extensions-client-admin'
 import {Link} from '../../util/route'
 import {useKeyValues, setKeyValue} from '../../util/keyvalue'
@@ -40,9 +38,9 @@ import {translations} from '../../translations/admin'
 import {propertyByPath} from '../../util/json.mjs'
 import Async from 'client/components/Async'
 import {deepMergeOptional} from '../../../util/deepMerge.mjs'
-import {getImageSrc} from '../../util/media'
 import GlobalSearch from './GlobalSearch'
 import CommandPalette, {openCommandPalette} from './CommandPalette'
+import UserMenu from './UserMenu'
 import Util from "../../util/index.mjs";
 import GenericSettings from '../GenericSettings'
 import Drawer from '@mui/material/Drawer'
@@ -349,43 +347,8 @@ const BaseLayout = props => {
         // extensions can add elements to the header (e.g. the messenger icon)
         Hook.call('HeaderRight', {headerRight})
 
-        const userMenuItems= [{
-            name: username,
-            disabled:true
-        },
-        {
-            name: `Profile`,
-            icon: 'account',
-            divider:true,
-            onClick: e => {
-                _app_.history.push(ADMIN_BASE_URL + '/profile')
-            }
-        },{
-            name: _t('Profile.theme'),
-            icon: 'palette',
-            items: THEMES.map(({value, name}) => ({
-                name,
-                icon: value === themeName ? 'done' : <span style={{width: 24, display: 'inline-block'}}/>,
-                onClick: () => {
-                    saveUserTheme(value)
-                }
-            }))
-        },{
-            name: `Logout ${username}`,
-            icon:'logout',
-            onClick: e => {
-                _app_.history.push(ADMIN_BASE_URL + '/logout')
-            }
-        }]
-
-        Hook.call('UserMenu', {menuItems: userMenuItems})
-
-        headerRight.push(<Box key="userMenu" sx={{ flexGrow: 0 }}>
-            <SimpleMenu
-                icon={<Avatar alt={username} src={user.picture?getImageSrc(user.picture,'avatar'):''} />}
-                items={userMenuItems}/>
-
-        </Box>)
+        // profile, theme, logout and the entries of the extensions (same menu as in the cms editor)
+        headerRight.push(<Box key="userMenu" sx={{ flexGrow: 0 }}><UserMenu/></Box>)
         /*headerRight.push(<Button key="logout" color="inherit" size="small"
                                  onClick={() => {
                                      _app_.history.push(ADMIN_BASE_URL + '/logout')

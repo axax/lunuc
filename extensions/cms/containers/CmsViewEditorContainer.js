@@ -13,6 +13,7 @@ import {isRetryableSaveError, getSaveRetryDelay, isOffline, SAVE_RETRY_MAX} from
 import {draftKey, createDraft, readDraft, writeDraft, removeDraft, pruneDrafts, evaluateDraft} from '../util/cmsDraft.mjs'
 import Expandable from 'client/components/Expandable'
 import ErrorHandler from 'client/components/layout/ErrorHandler'
+import UserMenu from 'client/components/layout/UserMenu'
 import {isEditableTarget} from '../util/jsonDomUtil'
 import {removeDropAreas} from '../util/jsonDomDragUtil'
 import NotificationHandler from 'client/components/layout/NotificationHandler'
@@ -33,9 +34,6 @@ import {
     UIProvider,
     ReplayIcon
 } from 'ui/admin'
-import {
-    LogoutIcon
-} from 'gensrc/ui/admin/icons'
 import Drawer from '@mui/material/Drawer'
 import DisplaySettingsIcon from '@mui/icons-material/DisplaySettings'
 import AppsIcon from '@mui/icons-material/Apps'
@@ -1441,47 +1439,6 @@ class CmsViewEditorContainer extends React.Component {
                         }
                     })
 
-                if (Util.hasCapability(props.user, CAPABILITY_CMS_PAGE_FILES) && cmsPage._id) {
-                    const {_version: pageVersion} = getSlugVersion(props.slug)
-                    moreMenu.push({
-                            icon: 'download',
-                            name: _t('CmsPageFiles.exportPage'), onClick: () => {
-                                // save pending changes first, the export reads the page from the db
-                                this.saveCmsPage().then(() =>
-                                    exportCmsPagesAsZip({ids: [cmsPage._id], _version: pageVersion})
-                                ).catch(e => {
-                                    _app_.dispatcher.addError({key: 'cmsExport', msg: e.message})
-                                })
-                            }
-                        },
-                        {
-                            icon: 'upload',
-                            name: _t('CmsPageFiles.importPages'), onClick: () => {
-                                pickZipFile().then(file => {
-                                    if (!file) {
-                                        return
-                                    }
-                                    return importCmsPagesFromZip(file, {_version: pageVersion}).then(result => {
-                                        const changed = result.created > 0 || result.updated > 0
-                                        this.setState({
-                                            simpleDialog: {
-                                                title: _t('CmsPageFiles.importPages'),
-                                                text: <TypeFilesResult result={result}/>,
-                                                onClose: () => {
-                                                    if (changed) {
-                                                        // the current page might have been changed
-                                                        location.href = location.href.split('#')[0]
-                                                    }
-                                                }
-                                            }
-                                        })
-                                    })
-                                }).catch(e => {
-                                    _app_.dispatcher.addError({key: 'cmsImport', msg: e.message})
-                                })
-                            }
-                        })
-                }
             }
 
             if (config.LANGUAGES.length > 1) {
@@ -1667,24 +1624,65 @@ class CmsViewEditorContainer extends React.Component {
                                 })
                             })
                     }
-                },
+                })
+
+            // rarely used: export / import of the page as files, next to clear cache
+            if (canMangeCmsContent && !this.isLocal && Util.hasCapability(props.user, CAPABILITY_CMS_PAGE_FILES) && cmsPage._id) {
+                const {_version: pageVersion} = getSlugVersion(props.slug)
+                moreMenu.push({
+                        icon: 'download',
+                        name: _t('CmsPageFiles.exportPage'), onClick: () => {
+                            // save pending changes first, the export reads the page from the db
+                            this.saveCmsPage().then(() =>
+                                exportCmsPagesAsZip({ids: [cmsPage._id], _version: pageVersion})
+                            ).catch(e => {
+                                _app_.dispatcher.addError({key: 'cmsExport', msg: e.message})
+                            })
+                        }
+                    },
+                    {
+                        icon: 'upload',
+                        name: _t('CmsPageFiles.importPages'), onClick: () => {
+                            pickZipFile().then(file => {
+                                if (!file) {
+                                    return
+                                }
+                                return importCmsPagesFromZip(file, {_version: pageVersion}).then(result => {
+                                    const changed = result.created > 0 || result.updated > 0
+                                    this.setState({
+                                        simpleDialog: {
+                                            title: _t('CmsPageFiles.importPages'),
+                                            text: <TypeFilesResult result={result}/>,
+                                            onClose: () => {
+                                                if (changed) {
+                                                    // the current page might have been changed
+                                                    location.href = location.href.split('#')[0]
+                                                }
+                                            }
+                                        }
+                                    })
+                                })
+                            }).catch(e => {
+                                _app_.dispatcher.addError({key: 'cmsImport', msg: e.message})
+                            })
+                        }
+                    })
+            }
+
+            moreMenu.push(
                 {
+                    // settings of the view (the switch of the extension usertracking follows)
                     divider: true,
-                    icon: <LogoutIcon />,
-                    name: _t('CmsViewEditorContainer.logout'),
-                    onClick: () => {
-                        this.props.history.push(`${config.ADMIN_BASE_URL}/logout?forward=${encodeURIComponent('/' + props.slug + '?logout=true')}`)
-                    }
+                    name: _t('CmsViewEditorContainer.view'),
+                    disabled: true
                 },
                 {
-                    divider:true,
                     component:  <SimpleSwitch key="fixedLayoutSwitch" color="default"
                                               checked={!!EditorOptions.fixedLayout}
                                               onChange={this.handleSettingChange.bind(this, 'fixedLayout', false)}
                                               label={_t('CmsViewEditorContainer.fixed')}/>
                 },
                 {
-                    divider:true,
                     component:  <SimpleSwitch key="devToolsLayoutSwitch" color="default"
                                               checked={!!EditorOptions.devTools}
                                               onChange={this.handleSettingChange.bind(this, 'devTools', false)}
@@ -1692,11 +1690,16 @@ class CmsViewEditorContainer extends React.Component {
                 })
 
             toolbarRight.push(
-                <Button key="buttonBack" size="small" color="inherit" onClick={() => {
-                    this.props.history.push(config.ADMIN_BASE_URL)
-                }}>Admin</Button>,
                 <EditorStatus key="moreMenu" store={this.editorStatus}
-                              render={() => <SimpleMenu color="inherit" items={this.withUndoRedoMenuItems(moreMenu)}/>}/>)
+                              render={() => <SimpleMenu color="inherit" items={this.withUndoRedoMenuItems(moreMenu)}/>}/>,
+                // same user menu as in the admin header, plus the way back to the admin
+                <UserMenu key="userMenu" size={28}
+                          before={[{
+                              name: _t('CmsViewEditorContainer.toAdmin'),
+                              icon: 'settings',
+                              onClick: () => this.props.history.push(config.ADMIN_BASE_URL)
+                          }]}
+                          logoutTo={`${config.ADMIN_BASE_URL}/logout?forward=${encodeURIComponent('/' + props.slug + '?logout=true')}`}/>)
 
             const pageName = cmsPage.realSlug?cmsPage.realSlug.split('/')[0]:''
 

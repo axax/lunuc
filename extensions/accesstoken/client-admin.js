@@ -44,7 +44,7 @@ export default () => {
     Hook.on('UserMenu', ({menuItems}) => {
         if (canConnectMcp(_app_.user)) {
             // after "Profile" (the name of the user and the profile come first)
-            menuItems.splice(2, 0, {name: _t('McpConnect.headerTooltip'), icon: <McpIcon/>, onClick: () => {
+            menuItems.splice(2, 0, {name: _t('McpConnect.userMenu'), icon: <McpIcon/>, onClick: () => {
                 _app_.history.push(config.ADMIN_BASE_URL + '/system/' + MCP_SYSTEM_TAB)
             }})
         }
