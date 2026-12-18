@@ -41,6 +41,7 @@ import {deepMergeOptional} from '../../../util/deepMerge.mjs'
 import GlobalSearch from './GlobalSearch'
 import CommandPalette, {openCommandPalette} from './CommandPalette'
 import UserMenu from './UserMenu'
+import NotificationBell from './NotificationBell'
 import Util from "../../util/index.mjs";
 import GenericSettings from '../GenericSettings'
 import Drawer from '@mui/material/Drawer'
@@ -317,17 +318,8 @@ const BaseLayout = props => {
         }]
     }
 
-    const headerActions = [...settings.headerActions]
-
-
-    headerActions.push(
-        {
-            icon: 'autoAwesome',
-            name: 'BaseLayout.ask',
-            to: '/[admin]/system/ask?tools=assistent&showTools=false&showModels=false&showPromtInstructions=false&showChats=true'
-        })
-
-    headerActions.forEach((item, index) => {
+    // "KI fragen" (system/ask) and the other apps are in the app flyout (extension cms, hook HeaderRight)
+    settings.headerActions.forEach((item, index) => {
         const Icon = getIconByKey(item.icon, SettingsIcon)
         // the name of the action (header actions of the menu editor have one) or the target as tooltip
         const title = item.name ? _t(item.name, null, item.name) : (item.to === '/' ? _t('BaseLayout.website') : item.to)
@@ -344,8 +336,11 @@ const BaseLayout = props => {
 
     if (user.isAuthenticated) {
 
-        // extensions can add elements to the header (e.g. the messenger icon)
+        // extensions can add elements to the header (e.g. the app flyout of the cms)
         Hook.call('HeaderRight', {headerRight})
+
+        // unread messages, available update ... (sources: hook NotificationSources)
+        headerRight.push(<NotificationBell key="notificationBell"/>)
 
         // profile, theme, logout and the entries of the extensions (same menu as in the cms editor)
         headerRight.push(<Box key="userMenu" sx={{ flexGrow: 0 }}><UserMenu/></Box>)

@@ -87,7 +87,8 @@ const formatDate = (date) => {
     }
 }
 
-const smallField = {minWidth: '8rem', '& .MuiInputBase-root': {margin: 0}}
+// no own margin of the input, but keep the space above it for the label (standard variant, theme Classic)
+const smallField = {minWidth: '8rem', '& .MuiInputBase-root': {marginLeft: 0, marginRight: 0, marginBottom: 0}}
 
 const CronExpressionField = ({name, label, value, error, readOnly, onChange, onBlur}) => {
     const expression = value || ''

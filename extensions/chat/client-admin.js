@@ -3,8 +3,8 @@ import Hook from 'util/hook.cjs'
 import Async from 'client/components/Async'
 import {CHAT_BASE_URL}  from './constants'
 import {_t, registerTrs} from '../../util/i18n.mjs'
-import ChatHeaderButton from './components/ChatHeaderButton'
 import {getChatState, getUnreadTotal} from './util/chatStore'
+import {useChatNotifications} from './util/chatNotifications'
 import {translations} from './translations/admin'
 
 const ChatIcon = (props) => <Async {...props} expose="ChatIcon" load={() =>import(/* webpackChunkName: "admin" */ '../../gensrc/ui/admin')} />
@@ -12,10 +12,12 @@ const ChatIcon = (props) => <Async {...props} expose="ChatIcon" load={() =>impor
 
 registerTrs({
     de:{
-        'chat.title': 'Messenger'
+        'chat.title': 'Messenger',
+        'chat.unread': '%count% ungelesene Nachrichten'
     },
     en:{
-        'chat.title': 'Messenger'
+        'chat.title': 'Messenger',
+        'chat.unread': '%count% unread messages'
     }
 }, 'chatbase')
 // also needed outside of the messenger page (notifications)
@@ -31,9 +33,9 @@ export default () => {
             }, icon: <ChatIcon />})
     })
 
-    // messenger icon with unread counter in the header (also receives the notifications)
-    Hook.on('HeaderRight', ({headerRight}) => {
-        headerRight.push(<ChatHeaderButton key="chatHeaderButton"/>)
+    // unread messages in the notification bell of the header (it also keeps the subscription running)
+    Hook.on('NotificationSources', ({sources}) => {
+        sources.push({key: 'chat', useItems: useChatNotifications})
     })
 
 }

@@ -57,11 +57,15 @@ const StyledChips = styled('div')(({ theme, isMulti }) => ({
     marginLeft:isMulti?0:theme.spacing(1),
 }))
 
-const StyledChip = styled(Chip)(({isMulti,theme}) => ({
+// a single value lies on the input field: inside the box of the outlined variant (top/left 8px),
+// on the line of the standard variant (theme Classic) - below the label if there is one
+const isStandardVariant = theme => theme.components?.MuiTextField?.defaultProps?.variant === 'standard'
+const StyledChip = styled(Chip)(({isMulti, hasLabel, theme}) => ({
     marginRight:0,
     marginLeft:0,
-    top: isMulti?0:theme.spacing(1),
-    left: isMulti?0:theme.spacing(1),
+    ...(isMulti ? {} : {marginTop: 0, marginBottom: 0}),
+    top: isMulti ? 0 : isStandardVariant(theme) ? (hasLabel ? theme.spacing(2) : 0) : theme.spacing(1),
+    left: isMulti || isStandardVariant(theme) ? 0 : theme.spacing(1),
     position: isMulti?'relative':'absolute',
 }))
 
@@ -364,7 +368,8 @@ class TypePicker extends React.Component {
                            onKeyDown={this.handleKeyDown.bind(this)}
                            onFocus={(e) => this.setState({hasFocus: true, anchorEl:e.currentTarget})}
                            onBlur={this.handleBlur.bind(this)}
-                           placeholder={placeholder}
+                           // a single value is shown as chip over the field: no placeholder behind it
+                           placeholder={value.length && !multi ? '' : placeholder}
                            label={label}
                            slotProps={{
                                inputLabel: {
@@ -641,6 +646,7 @@ class TypePicker extends React.Component {
 
                             } else {
                                 components.push(<StyledChip isMulti={multi}
+                                                      hasLabel={!!label}
                                                       draggable={true}
                                                       data-index={singleValueIndex}
                                                       onDragStart={(e) => {

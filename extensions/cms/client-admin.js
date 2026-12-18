@@ -3,6 +3,7 @@ import Hook from 'util/hook.cjs'
 import config from 'gen/config-client'
 const {ADMIN_BASE_URL} = config
 import CmsViewContainer from './containers/CmsViewContainer'
+import AppLauncher from './components/AppLauncher'
 import {Link} from 'client/util/route'
 import {_t, registerTrs} from '../../util/i18n.mjs'
 import {
@@ -184,6 +185,11 @@ export default () => {
             content.push(<CmsViewContainer key="widgets" user={_app_.user} match={match} dynamic={true} urlSensitiv={'full'}
                                            location={location} history={history} slug={'system/widget'}/>)
         }
+    })
+
+    // app flyout in the admin header: the page system/apps embedded (components/AppLauncher.js)
+    Hook.on('HeaderRight', ({headerRight}) => {
+        headerRight.push(<AppLauncher key="appLauncher"/>)
     })
 
     // add entry to main menu

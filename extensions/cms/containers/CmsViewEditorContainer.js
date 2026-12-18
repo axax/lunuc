@@ -1690,15 +1690,13 @@ class CmsViewEditorContainer extends React.Component {
                 })
 
             toolbarRight.push(
+                <Button key="buttonBack" size="small" color="inherit" onClick={() => {
+                    this.props.history.push(config.ADMIN_BASE_URL)
+                }}>Admin</Button>,
                 <EditorStatus key="moreMenu" store={this.editorStatus}
                               render={() => <SimpleMenu color="inherit" items={this.withUndoRedoMenuItems(moreMenu)}/>}/>,
-                // same user menu as in the admin header, plus the way back to the admin
-                <UserMenu key="userMenu" size={28}
-                          before={[{
-                              name: _t('CmsViewEditorContainer.toAdmin'),
-                              icon: 'settings',
-                              onClick: () => this.props.history.push(config.ADMIN_BASE_URL)
-                          }]}
+                // same user menu (and avatar size) as in the admin header
+                <UserMenu key="userMenu"
                           logoutTo={`${config.ADMIN_BASE_URL}/logout?forward=${encodeURIComponent('/' + props.slug + '?logout=true')}`}/>)
 
             const pageName = cmsPage.realSlug?cmsPage.realSlug.split('/')[0]:''

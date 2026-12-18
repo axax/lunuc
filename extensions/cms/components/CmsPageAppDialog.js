@@ -13,6 +13,10 @@ const cleanPageApp = (values) => {
             pwa[key] = value
         }
     }
+    // default: the app opens inside the admin (app flyout); only "off" is stored
+    if (values.openInAdmin === false) {
+        pwa.openStandalone = true
+    }
     const icon = values.icon && values.icon.constructor === Array ? values.icon[0] : values.icon
     if (icon) {
         // only what is needed for the url (util/pageApp.mjs)
@@ -44,7 +48,7 @@ const installHintKey = () => {
  */
 export default function CmsPageAppDialog({pwa, defaultName, onSave, onClose}) {
 
-    const [values, setValues] = useState(() => ({name: defaultName || '', ...pwa}))
+    const [values, setValues] = useState(() => ({name: defaultName || '', ...pwa, openInAdmin: !(pwa && pwa.openStandalone)}))
     const [message, setMessage] = useState(null)
     const [saving, setSaving] = useState(false)
 
@@ -61,7 +65,9 @@ export default function CmsPageAppDialog({pwa, defaultName, onSave, onClose}) {
             keepTextValue: true,
             fullWidth: true
         },
-        color: {label: _t('CmsPageApp.color'), uitype: 'color_picker'}
+        color: {label: _t('CmsPageApp.color'), uitype: 'color_picker'},
+        // app flyout of the admin: inside the admin layout, or on its own (full screen apps)
+        openInAdmin: {label: _t('CmsPageApp.openInAdmin'), type: 'Boolean', fullWidth: true}
     }), [])
 
     const handleAction = (action) => {

@@ -12,11 +12,9 @@ const {ADMIN_BASE_URL} = config
  Avatar with the menu of the logged in user - the same in the admin header (BaseLayout) and in the
  toolbar of the cms editor (CmsViewEditorContainer): profile, theme, logout and the entries of the
  extensions (hook "UserMenu": menuItems.splice(2, 0, item) -> right after the profile).
- before: entries shown right after the name, added after the hook (e.g. "To the admin" in the editor)
  logoutTo: target of logout (default: the logout page of the admin)
- size: size of the avatar in px (default of mui: 40)
  */
-const UserMenu = ({before, logoutTo, size}) => {
+const UserMenu = ({logoutTo}) => {
     // check mark of the theme
     const themeName = useThemeName()
     const user = _app_.user
@@ -47,13 +45,8 @@ const UserMenu = ({before, logoutTo, size}) => {
 
     Hook.call('UserMenu', {menuItems: items})
 
-    if (before && before.length) {
-        // after the hook: the extensions keep inserting right after the profile
-        items.splice(1, 0, ...before)
-    }
-
     return <SimpleMenu
-        icon={<Avatar alt={username} sx={size ? {width: size, height: size} : undefined} src={user.picture ? getImageSrc(user.picture, 'avatar') : ''}/>}
+        icon={<Avatar alt={username} src={user.picture ? getImageSrc(user.picture, 'avatar') : ''}/>}
         items={items}/>
 }
 
