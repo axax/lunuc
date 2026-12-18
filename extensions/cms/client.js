@@ -83,8 +83,13 @@ export default () => {
                 }
 
                 const cmsViewProps = {location,history,user:_app_.user}
+                let viewKey
                 if(slug.startsWith('[admin]')){
                     slug=slug.substring(8)
+                    // every app in the admin is a page of its own (app flyout): new page = new elements.
+                    // Without the key react reuses the root element of the last page - with the elements a
+                    // page script created itself (e.g. system/pdf_edit) but without its style
+                    viewKey = removePrettyUrlPart(slug)
                     cmsViewProps.editMode = false
                     route.layout='base'
                     route.layoutProps= {contentStyle:{padding:0}}
@@ -96,7 +101,7 @@ export default () => {
 
                 if (slug.split('/')[0] !== container.adminBaseUrlPlain) {
                     cmsViewProps.slug=slug
-                    return <CmsViewContainer {...cmsViewProps}/>
+                    return <CmsViewContainer key={viewKey} {...cmsViewProps}/>
                 }
 
                 return null
