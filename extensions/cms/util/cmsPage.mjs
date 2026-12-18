@@ -19,7 +19,8 @@ const slugContextCacheKeyPart = (hostrule) => {
         return ''
     }
     const fallbackDefault = fallback === true || !!(fallback && fallback.default === true)
-    return '-ctx:' + (hostrule.slugContext || '') + (extra ? '+' + extra : '') + (fallbackDefault ? '+fb' : '')
+    const noSharedPages = !!(fallback && fallback.sharedPages === false)
+    return '-ctx:' + (hostrule.slugContext || '') + (extra ? '+' + extra : '') + (fallbackDefault ? '+fb' : '') + (noSharedPages ? '-shared' : '')
 }
 
 // _version: a page of a version of the data (/@staging/<slug>) - cached apart from the live page
@@ -64,6 +65,11 @@ function pathMatches(path, pathPatterns) {
         return path === pattern // exact match if no '*'
     })
 }
+
+// Shared pages of lunuc, found on every host - also with a slugContext (customer domains): the apps
+// (system/*, e.g. /[admin]/system/network/info) and the components they include (core/*, e.g. core/media-picker).
+// Pages of the slugContext still come first; a hostrule can turn it off with slugFallback.sharedPages: false
+const SHARED_PAGE_PATTERNS = ['system/*', 'core/*']
 
 const trimSlashes = s => (s || '').replace(/^\/+|\/+$/g, '')
 
@@ -240,9 +246,11 @@ export const getCmsPage = async ({db, context, headers, ...params}) => {
                     ...extraContexts.map(ctx => ctx + (slug.length > 0 ? '/' : '') + slug)
                 ]
 
-                // The bare slug becomes a candidate ONLY when slugFallback opts in -
-                // never implicitly, and never ahead of a slugContext.
-                if (slugFallback.default === true || (Array.isArray(slugFallback.exceptions) && pathMatches(slug, slugFallback.exceptions))) {
+                // The bare slug becomes a candidate only when slugFallback opts in or it is a shared
+                // page of lunuc (SHARED_PAGE_PATTERNS) - never ahead of a slugContext.
+                if (slugFallback.default === true ||
+                    (Array.isArray(slugFallback.exceptions) && pathMatches(slug, slugFallback.exceptions)) ||
+                    (slugFallback.sharedPages !== false && pathMatches(slug, SHARED_PAGE_PATTERNS))) {
                     slugCandidates.push(slug)
                 }
 
