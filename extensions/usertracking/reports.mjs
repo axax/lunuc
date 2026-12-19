@@ -39,7 +39,9 @@ const baseMatch = ({host, fromDate, toDate, includeBots}) => {
             $lt: ObjectId.createFromTime(Math.floor(toDate.getTime() / 1000))
         }
     }
-    if (host) match.host = {$in: hostVariants(host)}
+    // one host or an array of hosts (e.g. all own sites of a user)
+    const hosts = (Array.isArray(host) ? host : [host]).filter(Boolean)
+    if (hosts.length) match.host = {$in: [...new Set(hosts.flatMap(hostVariants))]}
     if (!includeBots) match.isBot = {$ne: true}
     return match
 }

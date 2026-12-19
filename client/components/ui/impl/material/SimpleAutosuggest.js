@@ -167,8 +167,8 @@ export default function SimpleAutosuggest(props) {
                     if(finalValue.indexOf(value)<0){
                         finalValue.push(value)
                         const newText= finalValue.join(props.multipleSeparator)
-                       // setText(newText)
-                        //e.target.value = ''
+                        // show the typed value as chip at once (otherwise it is lost on the next change)
+                        setText(newText)
                         if(props.onChange) {
                             props.onChange(e,newText , value)
                         }

@@ -88,7 +88,11 @@ export async function actAsReverseProxy(req, res, { parsedUrl, hostrule, host })
                 console.log('Reverse proxy http2 session error', err)
                 sendProxyError(res)
             });
-            delete http2Headers.cookie
+            // the cookies must reach the target (login cookie auth) - only the connection-specific
+            // headers are not allowed in HTTP/2 (node throws)
+            for (const name of ['connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade', 'host']) {
+                delete http2Headers[name]
+            }
             const proxyReq = session.request(http2Headers);
 
             proxyReq.on('response', (headers, flags) => {

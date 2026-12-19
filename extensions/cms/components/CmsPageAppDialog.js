@@ -3,11 +3,12 @@ import {SimpleDialog} from 'ui/admin'
 import GenericForm from '../../../client/components/GenericForm'
 import {_t} from '../../../util/i18n.mjs'
 import {MEDIA_PROJECTION} from '../util/elements/optionHelpers.mjs'
+import {getAllCapabilites} from '../../../util/capabilities.mjs'
 
 // only filled values are stored
 const cleanPageApp = (values) => {
     const pwa = {}
-    for (const key of ['name', 'short_name', 'color']) {
+    for (const key of ['name', 'short_name', 'color', 'capability']) {
         const value = values[key] && String(values[key]).trim()
         if (value) {
             pwa[key] = value
@@ -23,6 +24,15 @@ const cleanPageApp = (values) => {
         pwa.icon = icon.constructor === String ? icon : {_id: icon._id, name: icon.name, mimeType: icon.mimeType, src: icon.src}
     }
     return pwa
+}
+
+// capabilities for the app store (system/apps): core ones, the ones of the current user (e.g. of extensions)
+// and the stored one. Empty: every user sees the app
+const capabilityItems = (current) => {
+    const user = _app_.user && (_app_.user.userData || _app_.user)
+    const own = (user && user.role && user.role.capabilities) || []
+    const all = [...new Set([...getAllCapabilites(), ...own, ...(current ? [current] : [])])].sort()
+    return [{name: _t('CmsPageApp.capabilityAll'), value: ''}, ...all.map(c => ({name: c, value: c}))]
 }
 
 // how to install in the current browser (translation key suffix)
@@ -48,7 +58,7 @@ const installHintKey = () => {
  */
 export default function CmsPageAppDialog({pwa, defaultName, onSave, onClose}) {
 
-    const [values, setValues] = useState(() => ({name: defaultName || '', ...pwa, openInAdmin: !(pwa && pwa.openStandalone)}))
+    const [values, setValues] = useState(() => ({name: defaultName || '', capability: '', ...pwa, openInAdmin: !(pwa && pwa.openStandalone)}))
     const [message, setMessage] = useState(null)
     const [saving, setSaving] = useState(false)
 
@@ -66,6 +76,8 @@ export default function CmsPageAppDialog({pwa, defaultName, onSave, onClose}) {
             fullWidth: true
         },
         color: {label: _t('CmsPageApp.color'), uitype: 'color_picker'},
+        // only users with this capability see the app in the app store (system/apps) and in the app flyout
+        capability: {label: _t('CmsPageApp.capability'), enum: capabilityItems(pwa && pwa.capability), fullWidth: true},
         // app flyout of the admin: inside the admin layout, or on its own (full screen apps)
         openInAdmin: {label: _t('CmsPageApp.openInAdmin'), type: 'Boolean', fullWidth: true}
     }), [])

@@ -604,6 +604,10 @@ Hook.on('Types', ({types}) => {
             },
             {
                 name: 'hostrule',
+                // several sites of the user (e.g. statistics): one chip per domain, stored comma separated
+                uitype: 'autosuggest',
+                multipleSeparator: ',',
+                placeholder: 'Domain eingeben + Enter',
                 fullWidth: false,
                 required: false,
                 alwaysUpdate: false,

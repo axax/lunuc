@@ -880,17 +880,25 @@ const sumDocs = (docs) => {
 
 /**
  * @param host  '' = all hosts, otherwise a host (www. and without are combined)
+ *              or an array of hosts (e.g. all own sites of a user): summed up, paths in the
+ *              top lists get the host as prefix ('host/path' without www, like the summary over all hosts)
  * @param days  length of the range (ends today)
  * @param isAdmin  ips and host list are only returned for admins
  */
 export const buildDashboard = async (db, {host = '', days = 30, isAdmin = false, refresh = false}) => {
     await migrateStateIds(db)
     days = Math.min(Math.max(parseInt(days) || 30, 1), 731)
-    if (!host && !isAdmin) {
+    const hostList = [...new Set((Array.isArray(host) ? host : [host])
+        .map(h => String(h || '').trim().toLowerCase()).filter(Boolean))]
+    // several hosts: www and non www of the same site count as one
+    const multi = new Set(hostList.map(stripWww)).size > 1
+    if (!hostList.length && !isAdmin) {
         // the summary over all hosts is only for admins
         throw new Error('host unknown')
     }
-    const hosts = host ? hostVariants(host) : [ALL_HOSTS]
+    const hosts = hostList.length ? [...new Set(hostList.flatMap(hostVariants))] : [ALL_HOSTS]
+    // paths of several hosts are prefixed with the host (otherwise '/' of all sites would be one entry)
+    const prefixPaths = (doc, list) => multi && list ? list.map(item => ({...item, k: stripWww(doc.host || '') + item.k})) : list
     const today = dayFromDate(new Date())
     const todayKey = dateKey(today)
     const yesterday = addDays(today, -1)
@@ -909,7 +917,7 @@ export const buildDashboard = async (db, {host = '', days = 30, isAdmin = false,
 
         // the lists are merged to the top 30 of the range: longer ranges need fewer entries per day
         const listLimit = days > 31 ? 40 : 100
-        const topProjection = {date: 1, hours: 1, durBuckets: 1, pageEngagement: {$slice: listLimit}}
+        const topProjection = {date: 1, host: 1, hours: 1, durBuckets: 1, pageEngagement: {$slice: listLimit}}
         TOP_KEYS.forEach(k => {
             if (k === 'ips' && !isAdmin) return
             topProjection[k] = TOP[k] > 30 ? {$slice: k === 'pages' ? listLimit : 30} : 1
@@ -990,12 +998,12 @@ export const buildDashboard = async (db, {host = '', days = 30, isAdmin = false,
     TOP_KEYS.forEach(key => {
         if (key === 'ips' && !isAdmin) return
         const isPath = PATH_KEYS.indexOf(key) >= 0
-        top[key] = mergeTops(rangeTopDocs.map(doc => doc[key]), isPath ? 30 : 20,
+        top[key] = mergeTops(rangeTopDocs.map(doc => isPath ? prefixPaths(doc, doc[key]) : doc[key]), isPath ? 30 : 20,
             // www and non www of the same page are one entry
-            isPath && !host ? item => item.k.replace(/^www\./, '') : undefined)
+            isPath && !hostList.length ? item => item.k.replace(/^www\./, '') : undefined)
     })
-    top.pageEngagement = mergeEngagement(rangeTopDocs.map(doc => doc.pageEngagement), 30,
-        !host ? item => item.k.replace(/^www\./, '') : undefined)
+    top.pageEngagement = mergeEngagement(rangeTopDocs.map(doc => prefixPaths(doc, doc.pageEngagement)), 30,
+        !hostList.length ? item => item.k.replace(/^www\./, '') : undefined)
 
     const durBuckets = new Array(DURATION_LIMITS.length + 1).fill(0)
     rangeTopDocs.forEach(doc => (doc.durBuckets || []).forEach((n, i) => durBuckets[i] += n))
@@ -1016,7 +1024,8 @@ export const buildDashboard = async (db, {host = '', days = 30, isAdmin = false,
     }, zeroNumeric())
 
     return {
-        host,
+        host: multi ? hostList : (hostList[0] || ''),
+        multi,
         days,
         from: dateKey(rangeFrom),
         to: todayKey,
