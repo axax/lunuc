@@ -21,9 +21,7 @@ import {
     Typography,
     WebIcon,
     CircularProgress,
-    LinearProgress,
-    Paper,
-    Grid
+    LinearProgress
 } from 'ui/admin'
 import {translations} from './translations/admin'
 import Async from 'client/components/Async'
@@ -34,11 +32,31 @@ const TypesContainer = (props) => <Async {...props}
 import GenericForm from 'client/components/GenericForm'
 import {translations as adminTranslations} from 'client/translations/admin'
 import Expandable from '../../client/components/Expandable'
-import SimpleImageList from '../../client/components/ui/impl/material/SimpleImageList'
 import PreviewImage from './components/PreviewImage'
 import {client} from '../../client/middleware/graphql'
-import SimpleFileExplorer from '../../client/components/ui/impl/material/SimpleFileExplorer'
-import {parseOrElse} from "../../client/util/json.mjs";
+import ViewToggleButton from '../../client/components/types/ViewToggleButton'
+import {
+    CMS_VIEWS,
+    getCmsView,
+    isTreeView,
+    isTileFolderView,
+    getCmsAddActions,
+    toRelativeSlug,
+    CmsPageTiles,
+    TileGrid
+} from './components/CmsFolderView'
+import CmsPageTree from './components/CmsPageTree'
+import {PREVIEW_WIDTH, PREVIEW_HEIGHT, getImageFromCmsPageItem} from './util/cmsPagePreview'
+
+// url of a page in the editor
+const getPageUrl = (pageParams) => slug => cmsPageEditorUrl(toRelativeSlug(slug), pageParams._version)
+
+const renderPagePreview = page => <PreviewImage key={page._id} loading="lazy" alt=""
+                                                previewWidth={PREVIEW_WIDTH} previewHeight={PREVIEW_HEIGHT}
+                                                src={getImageFromCmsPageItem(page)}/>
+
+// folder of a new page (set by the dialog option slugPrefix, e.g. "new page in this folder" of the tree)
+let newPageSlugPrefix = ''
 import Util from '../../client/util/index.mjs'
 import {CAPABILITY_MANAGE_OTHER_USERS} from '../../util/capabilities.mjs'
 import {CAPABILITY_CMS_PAGE_FILES} from './constants/index.mjs'
@@ -73,17 +91,6 @@ const addAdminComponents = (components) => {
     components['DrawerLayout'] = ResponsiveDrawerLayout
     components['TypesContainer'] = (props) => <TypesContainer title={false} baseUrl={location.pathname} {...props}/>
 
-}
-
-// size of a generated page preview (rwidth / rheight)
-const PREVIEW_WIDTH = 240, PREVIEW_HEIGHT = 160
-
-const getImageFromCmsPageItem = (item) => {
-    if (item.public) {
-        return `/lunucapi/generate/png?url=/${item.slug}${encodeURI('?preview=true')}&width=1200&height=800&rwidth=${PREVIEW_WIDTH}&rheight=${PREVIEW_HEIGHT}&cache=true&cacheExpire=${new Date(item.modifiedAt).getTime()}`
-    } else {
-        return `/lunucapi/system/genimage?width=120&height=80&text=Kein Bild&fontsize=1em`
-    }
 }
 
 const setError = (meta, msg) => {
@@ -131,45 +138,6 @@ const convertHtmlAndSet = ({html, style, script, meta, typeEdit}) => {
         })
 }
 
-function CmsFileExplorer({_version,onClick,showFile,defaultExpandedItems}) {
-    return <SimpleFileExplorer defaultExpandedItems={defaultExpandedItems} onItemClick={(event, item, isExpanded) => {
-        if (item.fileType !== 'folder') {
-            _app_.history.push(cmsPageEditorUrl(item.path + item.name, _version))
-        } else {
-            onClick(item, isExpanded)
-        }
-    }}
-   onFetch={({id}) => {
-       return new Promise((resolve, reject) => {
-           client.query({
-               query: `query cmsPageGroups($path:String,$_version:String){cmsPageGroups(path:$path,_version:$_version){firstSlug firstPublic path name childrenCount}}`,
-               fetchPolicy: 'cache-and-network',
-               variables: {
-                   path: id,
-                   _version,
-                   limit: 1000,
-                   page: 1
-               }
-           }).then(response => {
-               if (response?.data?.cmsPageGroups) {
-                   resolve(response.data.cmsPageGroups.filter(item=>showFile || item.childrenCount > 0).map(item => ({
-                       ...item,
-                       id: item.path + item.name + '/',
-                       label: item.name,
-                       icon: item.childrenCount > 0 ? 'folder' : 'doc',
-                       fileType: item.childrenCount > 0 ? 'folder' : 'file'
-                   })))
-               } else {
-                   response([])
-               }
-           }).catch(error => {
-               reject(error)
-           })
-       })
-
-   }}></SimpleFileExplorer>
-}
-
 export default () => {
 
     Hook.on('JsonDom', ({components}) => {
@@ -211,7 +179,7 @@ export default () => {
                 if (d.slug) {
                     const item = data.results[i]
                     if( item ) {
-                        const slugWithoutSlugContext = Util.hasCapability({userData: _app_.user}, CAPABILITY_MANAGE_OTHER_USERS) ? item.slug :  Util.removeSlugContext('/'+item.slug).substring(1)
+                        const slugWithoutSlugContext = toRelativeSlug(item.slug)
 
                         d.preview =  <Link style={{display:'block', lineHeight: '0'}} to={cmsPageEditorUrl(slugWithoutSlugContext, container.pageParams._version)}>
                             <PreviewImage style={{borderRadius:'0.5rem',maxWidth:'20vw',height:'auto'}}
@@ -272,52 +240,22 @@ export default () => {
                 }
             }
 
-            actions.unshift({
-                name: _t('CmsMenu.addFromHtml'),
-                onClick: () => {
-                    this.setState({createEditDialog: true, createEditDialogOption: {key:'addFromHtml'}})
-                },
-                icon:'addQueue'
-            })
+            // new page from html / zip (the plain new page is the first action of the list)
+            actions.unshift(...getCmsAddActions(this).slice(1))
 
-            actions.unshift({
-                name: _t('CmsMenu.addFromZip'),
-                onClick: () => {
-                    this.setState({createEditDialog: true, createEditDialogOption: {key:'addFromZip'}})
-                },
-                icon:'folderZip'
-            })
-
-
-            const isImageView = pageParams.view==='image'
-            if(isImageView){
-                this.tableRenderer = ()=>{
-                    return <SimpleImageList items={data.results.map(ds=>({
-                        author: ds.createdBy.username,
-                        title: _t(ds.name),
-                        href:cmsPageEditorUrl(ds.slug, pageParams._version),
-                        img:getImageFromCmsPageItem(ds)}))}/>
-                }
+            // view switch above the list (TypesContainerBeforeRender)
+            if (getCmsView(pageParams) === 'image') {
+                // found pages (with search / filter, otherwise the tiles of a folder, see TypesContainerBeforeRender)
+                this.tableRenderer = () => <TileGrid
+                    pages={data.results.filter(item => item).map(item => ({
+                        _id: item._id, slug: item.slug, label: toRelativeSlug(item.slug), title: _t(item.name),
+                        public: item.public, modifiedAt: item.modifiedAt
+                    }))}
+                    getPageUrl={getPageUrl(pageParams)}
+                    renderPreview={renderPagePreview}/>
             }else{
                 delete this.tableRenderer
             }
-            actions.push({
-                    name: isImageView?_t('TypesContainers.listView'):_t('TypesContainers.imageView'),
-                    onClick: () => {
-                        this.goTo({view: isImageView?'':'image'})
-                    },
-                    icon:isImageView?'view':'image'
-                })
-
-            const typeSettings = this.getSettingsForType(type, this.pageParams.meta)
-
-            actions.push({
-                name: typeSettings.showFileExplorer?_t('TypesContainers.hideFileExplorer'):_t('TypesContainers.showFileExplorer'),
-                onClick: () => {
-                    this.setSettingsForType(type, {showFileExplorer: !typeSettings.showFileExplorer})
-                },
-                icon:typeSettings.showFileExplorer?'tree':'tree'
-            })
         }
     })
 
@@ -341,8 +279,8 @@ export default () => {
             const form = event.target.closest('form')
             const slugInput = form.querySelector('input[name=slug]')
 
-            if (slugInput && !slugInput.value) {
-                const value = event.target.value.trim().toLowerCase().replace(/[\W_]+/g, "_")
+            if (slugInput && (!slugInput.value || slugInput.value === newPageSlugPrefix)) {
+                const value = newPageSlugPrefix + event.target.value.trim().toLowerCase().replace(/[\W_]+/g, "_")
 
                 const lastValue = slugInput.value
 
@@ -366,9 +304,10 @@ export default () => {
     Hook.on('TypeCreateEdit', function ({type, props, formFields, dataToEdit, meta, parentRef}) {
         if (type === 'CmsPage') {
             const dialogKey = meta.TypeContainer.state?.createEditDialogOption?.key
+            newPageSlugPrefix = (!dataToEdit?._id && meta.TypeContainer.state?.createEditDialogOption?.slugPrefix) || ''
 
-            if(dataToEdit?.slug && !Util.hasCapability({userData: _app_.user}, CAPABILITY_MANAGE_OTHER_USERS)){
-                dataToEdit.slug = Util.removeSlugContext('/'+dataToEdit.slug).substring(1)
+            if (dataToEdit?.slug) {
+                dataToEdit.slug = toRelativeSlug(dataToEdit.slug)
             }
 
             if ( dialogKey === 'convertingHtml'){
@@ -518,51 +457,32 @@ export default () => {
     })
 
 
-    Hook.on('TypesContainerRender', function ({type, content, _version}) {
+    // folder views and view switch above the list
+    Hook.on('TypesContainerBeforeRender', function ({type, renderOptions, pageParams}) {
         if (type === 'CmsPage') {
-
-            const allPaths = []
-
-            if(this.pageParams.prettyFilter) {
-                const prettyFilter = parseOrElse(this.pageParams.prettyFilter,{})
-                if(prettyFilter.slug) {
-                    const parts = prettyFilter.slug.substring(2).split('/')
-                    let path = ''
-                    for (let i = 0; i < parts.length; i++) {
-
-                        path += parts[i] + '/'
-                        if (allPaths.indexOf(path) < 0) {
-                            allPaths.push(path)
-                        }
-                    }
-                }
+            // folder tree and tiles of a folder load their own data (see TypesContainerOwnDataView)
+            if (isTreeView(pageParams)) {
+                renderOptions.alternativeView = <CmsPageTree key="cmsPageTree" container={this}
+                                                             getPageUrl={getPageUrl(pageParams)}/>
+            } else if (isTileFolderView(pageParams)) {
+                renderOptions.alternativeView = <CmsPageTiles key="cmsPageTiles" container={this}
+                                                              getPageUrl={getPageUrl(pageParams)}
+                                                              renderPreview={renderPagePreview}/>
             }
-
-
-            const typeSettings = this.getSettingsForType(type, this.pageParams.meta)
-            if(typeSettings.showFileExplorer===true) {
-                content[3] = <Grid container alignItems="stretch" spacing={2}>
-                    <Grid style={{minHeight: '100%',display: 'flex'}} size={{ xs: 12, sm: 2 }}>
-                        <Paper sx={{width: '100%'}}><CmsFileExplorer
-                            defaultExpandedItems={allPaths}
-                            showFile={true} _version={_version} onClick={(item, isExpanded) => {
-                            const prettyFilter = parseOrElse(this.pageParams.prettyFilter,{})
-                            if(isExpanded) {
-
-                                prettyFilter.slug =  `~^${item.path + item.name}`
-                            }else {
-                                delete prettyFilter.slug
-                            }
-
-                            this.goTo({prettyFilter: JSON.stringify(prettyFilter), page: 1, filter: ''})
-                        }}/>
-                        </Paper>
-                    </Grid>
-                    <Grid style={{minHeight: '100%', display: 'flex'}} size={{ xs: 12, sm: 10 }}>
-                        {content[3]}
-                    </Grid>
-                </Grid>
-            }
+            renderOptions.stack.push(<div key="cmsViewToggle" style={{marginLeft: 'auto'}}>
+                <ViewToggleButton value={getCmsView(pageParams)} views={CMS_VIEWS()} onChange={(e, view) => {
+                    this.setSettingsForType(type, {view})
+                    this.goTo({view, page: 1})
+                }}/>
+            </div>)
         }
     })
+
+    // the folder tree and the tiles of a folder load their own data (no list query)
+    Hook.on('TypesContainerOwnDataView', ({type, pageParams, payload}) => {
+        if (type === 'CmsPage' && (isTreeView(pageParams) || isTileFolderView(pageParams))) {
+            payload.ownData = true
+        }
+    })
+
 }

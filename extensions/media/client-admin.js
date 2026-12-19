@@ -19,7 +19,7 @@ import GenericForm from '../../client/components/GenericForm'
 import Box from '@mui/material/Box'
 import ToggleButton from '@mui/material/ToggleButton'
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup'
-import {getIconByKey} from '../../client/components/ui/impl/material/icon'
+import ViewToggleButton from '../../client/components/types/ViewToggleButton'
 import MediaFileExplorer from './components/MediaFileExplorer'
 import MediaGridExplorer from './components/MediaGridExplorer'
 import {SEARCH_SCOPES, getSearchScope} from './components/mediaExplorerCommon'
@@ -39,34 +39,12 @@ const downloadLink = (url,name) => {
 }
 
 
-function ViewToggleButton({onChange, value}) {
-    const [view, setView] = React.useState(value || 'table')
-
-    const handleChange = (event, view) => {
-        // clicking the active button would deselect it
-        if (!view) return
-        setView(view);
-        onChange(event,view)
-    };
-
-    const ViewIcon=getIconByKey('view')
-    const TreeIcon=getIconByKey('tree')
-    const GridIcon=getIconByKey('grid')
-    return (
-        <ToggleButtonGroup
-            color="primary"
-            value={view}
-            exclusive
-            size="small"
-            onChange={handleChange}
-            aria-label="Platform"
-        >
-            <ToggleButton value="grid" title={_t('MediaFileExplorer.view.grid')}><GridIcon/></ToggleButton>
-            <ToggleButton value="tree" title={_t('MediaFileExplorer.view.tree')}><TreeIcon/></ToggleButton>
-            <ToggleButton value="table" title={_t('MediaFileExplorer.view.table')}><ViewIcon/></ToggleButton>
-        </ToggleButtonGroup>
-    )
-}
+// views of the media list (see client/components/types/ViewToggleButton)
+const MEDIA_VIEWS = () => [
+    {value: 'grid', icon: 'grid', title: _t('MediaFileExplorer.view.grid')},
+    {value: 'tree', icon: 'tree', title: _t('MediaFileExplorer.view.tree')},
+    {value: 'table', icon: 'view', title: _t('MediaFileExplorer.view.table')}
+]
 
 // search in the grid / tree view: files and folders, only folders or only files
 function SearchScopeToggle({onChange, value}) {
@@ -555,7 +533,7 @@ export default () => {
                 <MediaUploadBar settings={this.settings} view={typeSettings.view} container={this}/>
                 <ViewToggleButton onChange={(e,view)=>{
                     this.setSettingsForType(type, {view})
-                }} value={typeSettings.view} />
+                }} value={typeSettings.view} views={MEDIA_VIEWS()}/>
             </Box>)
 
             if( typeSettings.view === 'tree'){

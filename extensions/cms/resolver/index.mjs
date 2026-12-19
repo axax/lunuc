@@ -590,67 +590,77 @@ export default db => ({
                 match = await createMatchForCurrentUser({typeName:'CmsPage', db, context})
             }
 
-            match.slug = { $regex: `^${path}` } // Only include slugs containing at least one "/"
+            path = path || ''
+            // anchored prefix with escaped special chars: uses the index on slug, no regex injection
+            match.slug = {$regex: '^' + ClientUtil.escapeRegex(path)}
 
+            // code points (not bytes): slugs can contain umlauts
+            const pathLength = [...path].length
+
+            // one entry per direct child of path: a page (path/name), a folder (path/name/...) or both
             const data = await db.collection('CmsPage').aggregate([
                 {
                     $match: match
                 },
                 {
+                    // rest: slug after path, isPage: rest has no slash, name: first part of rest
                     $project: {
-                        name: {
-                            $substrBytes: [
-                                "$slug",
-                                path.length,
-                                { $subtract: [{$indexOfBytes: ["$slug", "/", path.length] }, path.length ] }
-
-                            ]
-                        },
-                        public:1,
-                        slug: 1, // Keep the original slug for reference
-                    }
-                },
-                {
-                    $sort: { name: 1, _id: 1 } // Ensure a consistent "first" entry by sorting
-                },
-                {
-                    $group: {
-                        _id: "$name",
-                        childrenCount: { $sum: 1 },
-                        firstPublic: { $first: "$public" },
-                        firstSlug: { $first: "$slug" } // Or use "$$ROOT" for the whole doc
-                    }
-                },
-                {
-                    $project: {
-                        name: "$_id",
-                        childrenCount: 1,
-                        firstSlug: 1,
-                        firstPublic: 1,
-                        _id: 0
-                    }
-                },
-                {
-                    $addFields: {
-                        path: path,
-                    }
-                },
-                {
-                    // set count to zero if there are no children
-                    $addFields: {
-                        childrenCount: {
-                            $cond: [
-                                { $eq: ["$firstSlug", { $concat: [ path, "$name" ] }] },
-                                0,
-                                "$childrenCount"
-                            ]
+                        public: 1,
+                        title: '$name',
+                        modifiedAt: 1,
+                        entry: {
+                            $let: {
+                                vars: {rest: {$substrCP: ['$slug', pathLength, {$strLenCP: '$slug'}]}},
+                                in: {
+                                    $let: {
+                                        vars: {slash: {$indexOfCP: ['$$rest', '/']}},
+                                        in: {
+                                            isPage: {$eq: ['$$slash', -1]},
+                                            name: {$cond: [{$eq: ['$$slash', -1]}, '$$rest', {$substrCP: ['$$rest', 0, '$$slash']}]}
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 },
                 {
-                    $sort: { childrenCount: -1,name: 1 } // 1 for ascending, -1 for descending
+                    // empty name: only the start page (empty slug) in the root
+                    $match: path ? {'entry.name': {$ne: ''}} : {}
+                },
+                {
+                    $group: {
+                        _id: '$entry.name',
+                        // pages below path/name (without the page path/name itself)
+                        childrenCount: {$sum: {$cond: ['$entry.isPage', 0, 1]}},
+                        hasPage: {$max: '$entry.isPage'},
+                        // the page path/name itself (if it exists)
+                        pagePublic: {$max: {$cond: ['$entry.isPage', '$public', false]}},
+                        pageId: {$max: {$cond: ['$entry.isPage', '$_id', null]}},
+                        pageName: {$max: {$cond: ['$entry.isPage', '$title', null]}},
+                        modifiedAt: {$max: {$cond: ['$entry.isPage', '$modifiedAt', null]}}
+                    }
+                },
+                {
+                    $project: {
+                        _id: 0,
+                        name: '$_id',
+                        childrenCount: 1,
+                        hasPage: 1,
+                        pagePublic: 1,
+                        pageId: 1,
+                        pageName: 1,
+                        modifiedAt: 1
+                    }
                 }
             ]).toArray()
+            // no sort: the client sorts (folders first, by name)
+            // name of the page as json ({"de":"..."}), the client picks the language
+            data.forEach(entry => {
+                if (entry.pageName) {
+                    entry.pageName = JSON.stringify(entry.pageName)
+                }
+            })
             return data
         },
         cmsServerMethod: async ({slug, methodName, args, query, props, dynamic, _version}, req) => {

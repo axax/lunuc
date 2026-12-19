@@ -25,12 +25,18 @@ type CmsPageChanged{
     fields: [String]
 }
 
+# a direct child of a folder (path): the folder path/name and / or the page path/name
 type CmsPageGroupResult{
     name: String,
-    path: String,
-    firstSlug: String,
-    firstPublic:Boolean,
-    childrenCount: Int
+    # number of pages below path/name (without the page path/name itself)
+    childrenCount: Int,
+    # a page with the slug path/name exists
+    hasPage: Boolean,
+    # the page path/name: id, public, name (json of the localized name) and last change
+    pageId: ID,
+    pagePublic: Boolean,
+    pageName: String,
+    modifiedAt: Float
 }
 
 type CmsPagesExport{

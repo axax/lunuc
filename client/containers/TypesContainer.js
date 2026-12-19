@@ -391,8 +391,7 @@ class TypesContainer extends React.Component {
             // the list, the filter chips and the view would keep the old params until a page reload.
             // The table re-renders when getData sets the data (no extra render with the old data).
             // (Not on a type change: the old data does not fit the new type.)
-            const view = this.getSettingsForType(pageParams.type, pageParams.meta).view
-            return !(typeChanged || metaChanged) && (view === 'grid' || view === 'tree')
+            return !(typeChanged || metaChanged) && this.hasOwnDataView(pageParams)
         }
 
         return this.state !== state ||
@@ -1486,6 +1485,14 @@ class TypesContainer extends React.Component {
         return finalFilter
     }
 
+    // alternative views that load their own data (grid / tree of media, folder tree of CmsPage): no list query
+    hasOwnDataView(pageParams) {
+        const view = pageParams.view || this.getSettingsForType(pageParams.type, pageParams.meta).view
+        const payload = {ownData: view === 'grid' || view === 'tree'}
+        Hook.call('TypesContainerOwnDataView', {type: pageParams.type, view, pageParams, payload}, this)
+        return payload.ownData
+    }
+
     extendSort(sort) {
         return (sort || '')
     }
@@ -1682,9 +1689,9 @@ class TypesContainer extends React.Component {
         return fields
     }
 
-    getData({type, page, limit, sort, filter, meta, _version}, cacheFirst, typeChanged) {
-        const typeSettings = this.getSettingsForType(type)
-        if (type && typeSettings.view!=='tree' && typeSettings.view!=='grid') {
+    getData(pageParams, cacheFirst, typeChanged) {
+        const {type, page, limit, sort, filter, meta, _version} = pageParams
+        if (type && !this.hasOwnDataView(pageParams)) {
             const queries = this.getTypeQueriesFiltered(type, {loadAll: false})
             if (queries) {
                 const storeKey = this.getStoreKey(type),
