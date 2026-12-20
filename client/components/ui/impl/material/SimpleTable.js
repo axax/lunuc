@@ -111,7 +111,7 @@ class SimpleTable extends React.Component {
                     <TableHead>
                         <TableRow>
                             {columns && columns.map(column => {
-                                return !column.hidden && <TableCell style={column.cellStyle} sx={{fontWeight:'bold'}} key={column.id}>
+                                return !column.hidden && <TableCell style={column.cellStyle} sx={{fontWeight:'bold', whiteSpace:'nowrap'}} key={column.id}>
 
                                         {column.sortable ?
                                             <Tooltip

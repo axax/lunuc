@@ -24,6 +24,18 @@ const CronExpressionField = (props) => <Async {...props}
 const RunningCronJobs = (props) => <Async {...props}
                                            load={() => import(/* webpackChunkName: "admin" */ './components/RunningCronJobs')}/>
 
+// compact cells for the list view (loaded with the admin chunk)
+const CronJobCell = (props) => <Async {...props} asyncKey="CronJobCell"
+                                       load={() => import(/* webpackChunkName: "admin" */ './components/CronJobCell')}/>
+
+// shorter column titles for the list
+const COLUMN_TITLES = {
+    expression: 'CronJob.list.col.expression',
+    execfilter: 'CronJob.list.col.execfilter',
+    lastRunAt: 'CronJob.list.col.lastRunAt',
+    active: 'CronJob.list.col.active'
+}
+
 const showRunningCronJobs = (container) => {
     container.setState({
         simpleDialog: {
@@ -46,7 +58,7 @@ const runCronJob = ({action, dataToEdit, fields, meta, metaValues}) => {
             meta.TypeContainer.setState({cronjobResponse: {...cronjobResponse, duration: Date.now() - startTime}})
         }
     }
-    client.query({
+    return client.query({
         fetchPolicy: 'network-only',
         timeout: 0,
         query: `query runCronJob($cronjobId:String,$script:String,$scriptLanguage:String,$sync:Boolean,$noEntry:Boolean,$workerThread:Boolean,$meta:String){runCronJob(cronjobId:$cronjobId,script:$script,scriptLanguage:$scriptLanguage,sync:$sync,noEntry:$noEntry,workerThread:$workerThread,meta:$meta){status result}}`,
@@ -178,21 +190,87 @@ const showMetaForm = ({container, cronjobId, params, run}) => {
 }
 
 
+// manual start: asks for the meta input parameters first if the script has some
+const startCronJob = ({action, dataToEdit, fields, meta}) => {
+    const params = parseMetaParams(fields.script)
+    const run = (metaValues) => runCronJob({action, dataToEdit, fields, meta, metaValues})
+
+    if (params.length === 0 || !meta || !meta.TypeContainer) {
+        return run()
+    }
+    showMetaForm({container: meta.TypeContainer, cronjobId: dataToEdit && dataToEdit._id, params, run})
+}
+
+// play button in the list: the script is not loaded in the list, so get it first
+const startCronJobFromList = (container, item) =>
+    client.query({
+        fetchPolicy: 'network-only',
+        query: 'query cronJobs($filter:String){cronJobs(filter:$filter,limit:1){results{_id script scriptLanguage workerThread noEntry}}}',
+        variables: {filter: `_id==${item._id}`}
+    }).then(response => {
+        const entry = response && response.data && response.data.cronJobs && response.data.cronJobs.results && response.data.cronJobs.results[0]
+        if (!entry) {
+            container.setState({cronjobResponse: {error: 'CronJob not found'}})
+            return
+        }
+        const started = startCronJob({action: {key: 'run'}, dataToEdit: entry, fields: entry, meta: {TypeContainer: container}})
+        // update "last run" in the list
+        return Promise.resolve(started).then(() => started && container.getData(container.pageParams, false))
+    }).catch(error => container.setState({cronjobResponse: {error: error.message}}))
+
+
 export default () => {
 
     Hook.on('TypeCreateEditAction', function ({type, action, dataToEdit, createEditForm, meta}) {
         if (type === 'CronJob' && action && action.key && action.key.startsWith('run')) {
-            const fields = createEditForm.state.fields
-            const params = parseMetaParams(fields.script)
-            const run = (metaValues) => runCronJob({action, dataToEdit, fields, meta, metaValues})
-
-            if (params.length === 0 || !meta || !meta.TypeContainer) {
-                run()
-            } else {
-                // manual start: let the user set the meta input parameters first
-                showMetaForm({container: meta.TypeContainer, cronjobId: dataToEdit && dataToEdit._id, params, run})
-            }
+            startCronJob({action, dataToEdit, fields: createEditForm.state.fields, meta})
         }
+    })
+
+
+    Hook.on('TypeTableColumns', function ({type, columns}) {
+        if (type === 'CronJob') {
+            columns.forEach(col => {
+                if (COLUMN_TITLES[col.id]) {
+                    col.title = _t(COLUMN_TITLES[col.id])
+                }
+            })
+        }
+    })
+
+
+    Hook.on('TypeTable', function ({type, dataSource, data, container}) {
+        if (type !== 'CronJob' || !data || !data.results) {
+            return
+        }
+        const canRun = Util.hasCapability({userData: _app_.user}, CAPABILITY_RUN_SCRIPT)
+        let index = 0
+        data.results.forEach(item => {
+            if (!item) return // same as in TypesContainer.renderTable
+            const row = dataSource[index++]
+            if (!row) return
+
+            if (row.name !== undefined && item.key && row.key === undefined) {
+                // key column is hidden by default -> show it below the name
+                row.name = <>{row.name}<CronJobCell kind="sub" value={item.key}/></>
+            }
+            if (row.expression !== undefined) {
+                row.expression = <>{row.expression}<CronJobCell kind="cron" value={item.expression}/></>
+            }
+            if (row.execfilter !== undefined) {
+                row.execfilter = <CronJobCell kind="execfilter" value={item.execfilter}/>
+            }
+            if (row.lastRunAt !== undefined) {
+                row.lastRunAt = <CronJobCell kind="lastRun" value={item.lastRunAt}
+                                             expression={item.expression} active={item.active}/>
+            }
+            if (canRun && row._action) {
+                row._action = <div style={{display: 'flex', alignItems: 'center', justifyContent: 'flex-end'}}>
+                    <CronJobCell kind="run" onRun={() => startCronJobFromList(container, item)}/>
+                    {row._action}
+                </div>
+            }
+        })
     })
 
 

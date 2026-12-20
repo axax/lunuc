@@ -52,19 +52,23 @@
           "tab": "Script",
           "name": "key",
           "label": "Key",
-          "clone": false
+          "clone": false,
+          "alwaysLoad": true,
+          "hideColumnInTypesByDefault": true
         },
         {
           "tab": "elements.generalTab",
           "name": "active",
           "type": "Boolean",
-          "index": 1
+          "index": 1,
+          "alwaysLoad": true
         },
         {
           "tab": "elements.generalTab",
           "name": "expression",
           "label": "Cron expression",
-          "index": 1
+          "index": 1,
+          "alwaysLoad": true
         },
         {
           "tab": "elements.generalTab",
@@ -100,7 +104,8 @@
           "name": "modifiedAt",
           "label": "Geändert am",
           "hidden": false,
-          "type": "Float"
+          "type": "Float",
+          "hideColumnInTypesByDefault": true
         },
         {
           "tab": "elements.generalTab",

@@ -20,6 +20,7 @@ import {_t} from 'util/i18n.mjs'
 import TypePicker from '../components/TypePicker'
 import {getImageSrc} from '../util/media'
 import Hook from '../../util/hook.cjs'
+import config from 'gen/config-client'
 
 const ThemeSelect = () => {
     const themeName = useThemeName()
@@ -31,6 +32,39 @@ const ThemeSelect = () => {
             saveUserTheme(e.target.value)
         }}
         items={THEMES.map(({value, name}) => ({value, name}))}
+    />
+}
+
+// name of a language in the language of the page, e.g. de -> Deutsch
+const languageName = (lang) => {
+    try {
+        const name = new Intl.DisplayNames([lang], {type: 'language'}).of(lang)
+        return name.charAt(0).toUpperCase() + name.slice(1)
+    } catch (e) {
+        return lang
+    }
+}
+
+// preferred language of the user (user.language), the admin texts are loaded in this language
+const LanguageSelect = ({me, updateMe}) => {
+    const [value, setValue] = React.useState(me.language || '')
+    return <SimpleSelect
+        label={_t('Profile.language')}
+        fullWidth={true}
+        value={value}
+        onChange={(e) => {
+            const language = e.target.value
+            setValue(language)
+            // username and email are needed for the "already taken" check of updateMe
+            updateMe({username: me.username, email: me.email, language}).then(() => {
+                // translations are registered once at startup -> load the user data again and reload
+                if (!_app_.noStorage) {
+                    localStorage.setItem('refreshUserData', 'true')
+                }
+                window.location.reload()
+            })
+        }}
+        items={[{value: '', name: _t('Profile.languageDefault')}].concat((config.LANGUAGES || []).map(lang => ({value: lang, name: languageName(lang)})))}
     />
 }
 
@@ -251,6 +285,7 @@ class UserProfileContainer extends React.Component {
                 <Box sx={{display: 'flex', flexDirection: 'column', gap: 3}}>
                     <Section title={_t('Profile.appearance')}>
                         <ThemeSelect/>
+                        <LanguageSelect me={me} updateMe={this.props.updateMe}/>
                     </Section>
 
                     <Section title={_t('Profile.roleCapabilities')} hint={_t('Profile.roleHint')}>
@@ -296,9 +331,9 @@ UserProfileContainer.propTypes = {
     loading: PropTypes.bool
 }
 
-const gqlQuery = 'query{me{username email picture{_id name mimeType} _id note{_id value}role{_id name capabilities}}}'
+const gqlQuery = 'query{me{username email language picture{_id name mimeType} _id note{_id value}role{_id name capabilities}}}'
 
-const gqlUpdate = 'mutation updateMe($username:String,$email:String,$password:String,$passwordConfirm:String,$picture:ID){updateMe(username:$username,email:$email,password:$password,passwordConfirm:$passwordConfirm,picture:$picture){_id username}}'
+const gqlUpdate = 'mutation updateMe($username:String,$email:String,$password:String,$passwordConfirm:String,$picture:ID,$language:String){updateMe(username:$username,email:$email,password:$password,passwordConfirm:$passwordConfirm,picture:$picture,language:$language){_id username language}}'
 
 const gqlUpdateNote = 'mutation updateNote($id: ID!, $value: String){updateNote(value:$value,_id:$id){_id value}}'
 

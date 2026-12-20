@@ -961,7 +961,11 @@ export const userResolver = (db) => ({
             }
 
             // TODO add domain check
-            let existingUser = (await userCollection.findOne({$or: [{'username': user.username}, {'email': user.email}]}))
+            // only check what is changed, an empty $or would match any user (e.g. when only the language is changed)
+            const takenQuery = []
+            if (user.username !== undefined) takenQuery.push({'username': user.username})
+            if (user.email !== undefined) takenQuery.push({'email': user.email})
+            let existingUser = takenQuery.length > 0 ? (await userCollection.findOne({$or: takenQuery})) : null
             if (existingUser != null && existingUser._id.toString() !== context.id) {
                 throw new ApiError(`Username or Email already taken`, 'username.taken')
             } else {

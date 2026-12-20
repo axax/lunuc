@@ -77,7 +77,20 @@ export const translations = {
         'CronJob.result.debug': 'Debug',
         'CronJob.result.error': 'Fehler',
         'CronJob.result.copy': 'Kopieren',
-        'CronJob.result.empty': 'Keine Ausgabe'
+        'CronJob.result.empty': 'Keine Ausgabe',
+        'CronJob.list.col.expression': 'Zeitplan',
+        'CronJob.list.col.execfilter': 'Läuft auf',
+        'CronJob.list.col.lastRunAt': 'Letzter Lauf',
+        'CronJob.list.col.active': 'Aktiv',
+        'CronJob.list.everywhere': 'überall',
+        'CronJob.list.runNow': 'Jetzt ausführen',
+        'CronJob.list.next': 'nächster: %time%',
+        'CronJob.list.justNow': 'gerade eben',
+        'CronJob.list.minutesAgo': 'vor %n% Min.',
+        'CronJob.list.hoursAgo': 'vor %n% Std.',
+        'CronJob.list.yesterday': 'gestern %time%',
+        'CronJob.list.daily': 'täglich %time%',
+        'CronJob.list.monthly': 'monatlich am %day%. %time%'
     },
     en: {
         'CronJob.cron.hint': 'Pick a schedule or enter a cron expression (minute hour day month weekday)',
@@ -155,6 +168,19 @@ export const translations = {
         'CronJob.result.debug': 'Debug',
         'CronJob.result.error': 'Error',
         'CronJob.result.copy': 'Copy',
-        'CronJob.result.empty': 'No output'
+        'CronJob.result.empty': 'No output',
+        'CronJob.list.col.expression': 'Schedule',
+        'CronJob.list.col.execfilter': 'Runs on',
+        'CronJob.list.col.lastRunAt': 'Last run',
+        'CronJob.list.col.active': 'Active',
+        'CronJob.list.everywhere': 'everywhere',
+        'CronJob.list.runNow': 'Run now',
+        'CronJob.list.next': 'next: %time%',
+        'CronJob.list.justNow': 'just now',
+        'CronJob.list.minutesAgo': '%n% min ago',
+        'CronJob.list.hoursAgo': '%n% h ago',
+        'CronJob.list.yesterday': 'yesterday %time%',
+        'CronJob.list.daily': 'daily %time%',
+        'CronJob.list.monthly': 'monthly on the %day%. %time%'
     }
 }

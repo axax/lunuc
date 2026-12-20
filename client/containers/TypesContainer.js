@@ -134,7 +134,9 @@ const StyledDebugJson = styled('div')({
 })
 
 function getFieldTitle(type, field) {
-    return _t(`${type}.field.${field.name}`, null, (field.label || field.name) + (field.localized ? ' [' + _app_.lang + ']' : ''));
+    // type specific translation -> generic translation (e.g. modifiedAt) -> label of the field
+    return _t(`${type}.field.${field.name}`, null,
+        _t(`TypesContainer.field.${field.name}`, null, field.label || field.name) + (field.localized ? ' [' + _app_.lang + ']' : ''))
 }
 
 const MAX_RECENT_TYPES = 8
@@ -1386,7 +1388,8 @@ class TypesContainer extends React.Component {
             {
                 title: _t('TypesContainer.actions'),
                 id: '_action',
-                cellStyle:{position:'sticky', right:0, boxShadow:'inset 1px 0 0 var(--table-sticky-divider, rgb(234,234,234))'}
+                // right aligned, so the menu in the header is above the menus of the rows
+                cellStyle:{position:'sticky', right:0, textAlign:'right', boxShadow:'inset 1px 0 0 var(--table-sticky-divider, rgb(234,234,234))'}
             })
 
         /* HOOK */
