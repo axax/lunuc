@@ -15,6 +15,10 @@ export const languageKey = (type) => {
     if (type === 'css' || type === 'json' || type === 'html') {
         return type
     }
+    // no own xml language installed: the html parser highlights xml / svg well enough
+    if (type === 'xml' || type === 'svg') {
+        return 'html'
+    }
     if (type === 'markdown' || type === 'text') {
         return type
     }

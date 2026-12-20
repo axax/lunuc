@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useState } from 'react'
-import { EditorView } from '@codemirror/view'
+import { EditorView, ViewPlugin } from '@codemirror/view'
 import { oneDark } from '@codemirror/theme-one-dark'
 import { useTheme } from '@mui/material/styles'
 import { EditorState, Annotation, Compartment, Transaction } from "@codemirror/state"
@@ -14,6 +14,35 @@ import {linter, lintGutter} from '@codemirror/lint'
 // marks transactions that were dispatched programmatically, so the update
 // listener can tell them apart from real user input
 const externalUpdate = Annotation.define()
+
+// Bottom panels (search) are position: sticky; bottom: 0. Inside a scroll container with
+// padding (e.g. MUI DialogContent) the browser sticks them at its content box, so the code
+// shows through the bottom padding below the panel. A negative bottom of the padding size
+// lets them stick at the visible edge. Measured once per panel container, not per update.
+const stickyPanelOffset = ViewPlugin.fromClass(class {
+    constructor(view) {
+        this.panel = null
+        this.update({view})
+    }
+
+    update({view}) {
+        const panel = view.dom.querySelector(':scope > .cm-panels-bottom')
+        if (!panel || panel === this.panel) {
+            return
+        }
+        this.panel = panel
+        for (let el = view.dom.parentElement; el && el !== document.body; el = el.parentElement) {
+            const style = getComputedStyle(el)
+            if (/auto|scroll|overlay|hidden/.test(style.overflowY)) {
+                const padding = parseFloat(style.paddingBottom) || 0
+                if (padding > 0) {
+                    panel.style.bottom = `-${padding}px`
+                }
+                return
+            }
+        }
+    }
+})
 
 
 const CodeMirrorWrapper = (props) => {
@@ -123,6 +152,7 @@ const CodeMirrorWrapper = (props) => {
         const extensions = [createThemeOption(),
             ...basicSetup({type,lineNumbers,readOnly,onToggleAiAssistent,languageCompartment}),
             isDark && oneDark,
+            stickyPanelOffset,
             lineWrappingCompartment.current.of(lineWrappingRef.current ? EditorView.lineWrapping : []),
             onFirstVisibleLineChange && EditorView.domEventHandlers({
                 scroll: (scollEvent, view) => {
