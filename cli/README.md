@@ -1,6 +1,6 @@
 # lunuc cli
 
-Pages, cronjobs, hooks and apis of a lunuc site as local files - edit them with any editor or an AI
+Pages, cronjobs, hooks, apis and the settings of the own domains (hostrules) of a lunuc site as local files - edit them with any editor or an AI
 coding agent (Claude Code, Codex, Cursor …) and push the changes back. Node 18+, no dependencies.
 
 ## Install
@@ -124,6 +124,10 @@ Rules for editing (also in `AGENTS.md` of the project, written by `pull`):
 - to delete an entry: keep the folder, set `"_delete": true` in its `page.json` / `meta.json` and push. The server deletes it
   (only if it was not changed in the admin since the pull, otherwise conflict; `--force` deletes anyway) and `push` removes
   the local folder. Deleting the folder itself deletes nothing on the server.
+- `hostrules/<domain>/meta.json`: redirects, sitemap, robots.txt, llms.txt and link preview of the domains
+  your user has rights on (only these fields). `null` = not set. Domains can't be created or deleted, and a
+  push is live at once (no staging) - every change is in the history of the domain (`system/hostrules`,
+  tab "Verlauf") and can be undone there.
 
 ## For AI agents
 

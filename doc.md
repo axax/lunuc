@@ -141,6 +141,7 @@ Hook.on('Routes.myroute', ({routes}) => {
 | typeUpdated_{typeName}      | result, db   |Is called when a type gets updated  |  
 | typeDeleted_{typeName}      | _id, db   |Is called when a type gets deleted  |  
 | typeBeforeCreate      | type, _version, data, db, context   |Is called before data gets inserted into type collection  |  
+| hostruleUpdated      | db, context, hostruleKey, keys, before, batchId   |Is called after fields of a hostrule were saved (api/util/hostruleEdit.mjs saveHostrule: system/hostrules, import of hostrules as files, restore). before = values before the change (null = not set). The history extension stores them  |  
 | pushSend      | db, userIds, topic, notification, ttl, urgency   |Sends a web push notification (extension push, see below). Called by other extensions, nothing happens if the push extension is not active  |  
 
 ## Web push (extension push)
@@ -516,7 +517,7 @@ LUNUC_ANONYMOUS_JSON_MAX_MB --> JSON body limit for anonymous requests and acces
 
 Hosts with a private version (staging host) get `Disallow: /` from the server, independent of the template.
 
-Editable in the admin page `system/hostrules` (tab with link preview and languages, card «Suchmaschinen (robots.txt)») by every user with rights on the domain; `saveHostrule` validates the rules (paths start with `/` or `*` without whitespace, extra lines only with known robots.txt fields or `#`).
+Editable in the admin page `system/hostrules` (tab with link preview and languages, card «Suchmaschinen (robots.txt)») by every user with rights on the domain, also as file `hostrules/<domain>/meta.json` in the export / import (admin > System > Export / Import, `lunuc pull` / `push`); `saveHostrule` (`api/util/hostruleEdit.mjs`) validates the rules (paths start with `/` or `*` without whitespace, extra lines only with known robots.txt fields or `#`).
 
 
 ### Prerendered pages for bots (hostrule `ssrQueryWhitelist`)

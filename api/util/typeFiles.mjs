@@ -32,6 +32,7 @@ import {CAPABILITY_RUN_SCRIPT, CAPABILITY_EXPORT_IMPORT_DATA} from '../../util/c
 import {filesToZip, zipToFiles} from './zipFiles.mjs'
 import {getTypeScriptTypes, typeItemsToFiles, typeItemsToExportStateFile, getTypeScriptItems, importTypeScriptFiles} from './typeScriptFiles.mjs'
 import {takeZipBaseline, ZIP_EXPORT_STATE_FILE} from './exportState.mjs'
+import {hostruleFilesHandler, HOSTRULE_FILES_TYPE} from './hostruleFiles.mjs'
 
 const handlers = {}
 
@@ -62,6 +63,9 @@ getTypeScriptTypes().forEach(type => {
             importTypeScriptFiles({db, context, type, files, dryRun, createMissing, baseline, force})
     })
 })
+
+// hostrules of the user (files on the server, not in the db): hostrules/<domain>/meta.json, see api/util/hostruleFiles.mjs
+registerTypeFiles(HOSTRULE_FILES_TYPE, hostruleFilesHandler)
 
 const handlerFor = async (db, context, type) => {
     const handler = handlers[type]

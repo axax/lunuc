@@ -105,6 +105,15 @@ talk about output, they do not apply here:**
    export, otherwise conflict) and \`lunuc push\` removes the folder afterwards. Deleting
    the folder itself deletes nothing on the server.
 
+## Hostrules (folder \`hostrules/\`)
+
+If the export has a folder \`hostrules/\`: one folder per domain, \`meta.json\` holds the settings
+of the domain the user may change (redirects, sitemap, robots.txt, llms.txt, link preview) - see
+\`hostrules/README.md\`. Keep \`_id\` (the domain) and the folder name, \`null\` = not set. Domains can't
+be created or deleted here. **Hostrules have no staging: a push is live at once** (every change is in
+the history of the domain in \`system/hostrules\` and can be undone there) - change them only when the
+user asked for exactly that, and check the dry run.
+
 ## Staging
 
 A website can have a staging host (e.g. \`staging.example.com\`). Everything pulled from and

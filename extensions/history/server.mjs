@@ -205,6 +205,32 @@ Hook.on('dataVersionApplied', async ({db, context, applied}) => {
     }
 })
 
+// a hostrule was changed (api/util/hostruleEdit.mjs saveHostrule: admin page system/hostrules, import as files,
+// restore). Hostrules are files, not a type: the entry has type "Hostrule" and the domain as data._id,
+// restoreHostrule / hostruleHistory read it. batchId groups the entries of one import
+Hook.on('hostruleUpdated', async ({db, context, hostruleKey, keys, before, batchId}) => {
+    if (!db || !hostruleKey || !keys || !keys.length) {
+        return
+    }
+    const data = {_id: hostruleKey}
+    keys.forEach(key => data[key] = before && before[key] !== undefined ? before[key] : null)
+    const meta = {keys, ...requestMeta(context)}
+    if (batchId) {
+        meta.batchId = batchId
+    }
+    try {
+        await db.collection('History').insertOne({
+            type: 'Hostrule',
+            action: 'update',
+            data,
+            meta,
+            createdBy: await Util.userOrAnonymousId(db, context)
+        })
+    } catch (e) {
+        logInsertError('Hostrule', 'update')(e)
+    }
+})
+
 // Hook when a type has been deleted
 Hook.on('typeDeleted', async ({db, type, deletedDocuments, context, ids}) => {
 
