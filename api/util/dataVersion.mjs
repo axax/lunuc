@@ -16,8 +16,9 @@ import Hook from '../../util/hook.cjs'
 import {CAPABILITY_ACCESS_ADMIN_PAGE, CAPABILITY_PUBLISH_STAGING, CAPABILITY_MANAGE_OTHER_USERS} from '../../util/capabilities.mjs'
 import {
     isValidVersion, listVersions, compareVersion, applyVersion, resetVersion, getVersionedCollections, runLive, changedFields,
-    versionEntryIdsMatching
+    versionEntryIdsMatching, versionEntry, resolveVersionConflict
 } from './versionOverlay.mjs'
+import {getType} from '../../util/types.mjs'
 import {createMatchForCurrentUser} from './dbquery.mjs'
 
 const checkVersion = version => {
@@ -189,4 +190,77 @@ export const resetDataVersion = async ({db, context, version, entries}) => {
         })
     }
     return removed.length
+}
+
+
+// ─── diff of one entry and resolving a conflict (admin /admin/staging) ─────────────────────────
+
+// "Collection:_id" -> {collection, _id} of a versioned collection, otherwise an error
+const parseEntry = entry => {
+    const i = String(entry || '').indexOf(':')
+    const collection = i > 0 ? entry.substring(0, i) : ''
+    const _id = i > 0 ? entry.substring(i + 1) : ''
+    if (!collection || !_id || getVersionedCollections().indexOf(collection) < 0) {
+        throw new Error(`invalid entry "${entry}"`)
+    }
+    return {collection, _id}
+}
+
+// only entries the user may read (same rule as the list)
+const checkReadable = async (db, context, collection, version, _id) => {
+    const readable = await readableEntryIds(db, context, collection, version)
+    if (readable !== 'all' && !readable.has(String(_id))) {
+        throw new Error('entry not found')
+    }
+}
+
+// fields that are never shown (hashes of passwords / tokens, see the field property "hash")
+const hiddenFields = collection => {
+    const type = getType(collection)
+    return new Set(['_v', ...((type && type.fields) || []).filter(f => f.hash).map(f => f.name)])
+}
+
+// value of a field for the diff: text as it is (code: line diff), everything else as formatted json
+const diffValue = value => value === undefined ? null :
+    typeof value === 'string' ? value : JSON.stringify(value, null, 2)
+
+/**
+ * the fields of one entry that differ between live and the version - loaded on demand (only this entry is read)
+ * @returns {entry, state, action, reason, fields: [{field, live, version, text}]} live / version: null = not set
+ */
+export const dataVersionEntryDiff = async ({db, context, version, entry}) => {
+    await Util.checkIfUserHasCapability(db, context, CAPABILITY_ACCESS_ADMIN_PAGE)
+    checkVersion(version)
+    const {collection, _id} = parseEntry(entry)
+    await checkReadable(db, context, collection, version, _id)
+    const e = await versionEntry(db, collection, version, _id)
+    if (!e) throw new Error('entry not found')
+    const hidden = hiddenFields(collection)
+    const live = e.live || {}, doc = e.doc || {}
+    const fields = changedFields(e.live, e.doc).filter(field => !hidden.has(field)).sort().map(field => ({
+        field,
+        live: diffValue(live[field]),
+        version: diffValue(doc[field]),
+        // both texts (or one missing): line diff in the admin
+        text: (live[field] === undefined || typeof live[field] === 'string') && (doc[field] === undefined || typeof doc[field] === 'string')
+    }))
+    return {entry, state: e.state, action: e.action || null, reason: e.reason || null, fields}
+}
+
+/**
+ * resolves the conflict of one entry: fromLive = fields that get the live value, the rest keeps the version.
+ * Only the version is written (live stays as it is), the entry can be applied afterwards
+ * @returns {entry, state}
+ */
+export const resolveDataVersionConflict = async ({db, context, version, entry, fromLive}) => {
+    await Util.checkIfUserHasCapability(db, context, CAPABILITY_PUBLISH_STAGING)
+    checkVersion(version)
+    const {collection, _id} = parseEntry(entry)
+    await checkReadable(db, context, collection, version, _id)
+    const hidden = hiddenFields(collection)
+    const after = await resolveVersionConflict(db, collection, version, _id, {
+        fromLive: (fromLive || []).filter(field => typeof field === 'string' && !hidden.has(field))
+    })
+    clearCaches([collection])
+    return {entry, state: after ? after.state : null}
 }

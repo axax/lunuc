@@ -19,7 +19,7 @@
  */
 import {AsyncLocalStorage} from 'async_hooks'
 import crypto from 'crypto'
-import {Collection, BSON} from 'mongodb'
+import {Collection, BSON, ObjectId} from 'mongodb'
 import Cache from '../../util/cache.mjs'
 
 const versionContext = new AsyncLocalStorage()
@@ -813,6 +813,58 @@ export const compareVersion = async (db, collectionName, version) => {
         const liveDoc = liveDocs.get(String(doc._id)) || null
         return {_id: doc._id, ...entryState(doc, liveDoc), doc: doc._v && doc._v.deleted ? null : stripMarker({...doc}), live: liveDoc}
     })
+}
+
+// the _id of an entry as the admin sends it (string): string or ObjectId in the collection
+const idCandidates = _id => {
+    const ids = [_id]
+    if (typeof _id === 'string' && /^[0-9a-f]{24}$/i.test(_id)) ids.push(new ObjectId(_id))
+    return ids
+}
+
+/**
+ * one entry of a version with its state against live - reads only this document (diff / resolve in the admin)
+ * @returns {_id, state, action, reason, doc, live, marker} or null
+ */
+export const versionEntry = async (db, collectionName, version, _id) => {
+    const ver = db.collection(versionCollectionName(collectionName, version))
+    const doc = await call('findOne', ver, {_id: {$in: idCandidates(_id)}})
+    if (!doc) return null
+    const liveDoc = await call('findOne', db.collection(collectionName), {_id: doc._id})
+    return {
+        _id: doc._id, ...entryState(doc, liveDoc),
+        doc: doc._v && doc._v.deleted ? null : stripMarker({...doc}), live: liveDoc, marker: {...(doc._v || {})}
+    }
+}
+
+/**
+ * Resolves the conflict of one entry: the fields in fromLive get the value of live, all other fields keep the
+ * value of the version. The base of the entry becomes the current live document, so it is no longer a conflict
+ * (changed / same, or new / deleted) and can be applied - a later change of live makes it a conflict again.
+ * A deleted entry stays deleted (to take live: discard the entry). Writes only the version, never live.
+ * @returns the entry after (versionEntry)
+ */
+export const resolveVersionConflict = async (db, collectionName, version, _id, {fromLive = []} = {}) => {
+    const entry = await versionEntry(db, collectionName, version, _id)
+    if (!entry) throw new Error('entry not found in the version')
+    if (entry.state !== 'conflict') throw new Error('the entry has no conflict')
+    const ver = db.collection(versionCollectionName(collectionName, version))
+    const live = entry.live
+    // base = live now (null: live is gone, the entry is inserted again)
+    const marker = {...entry.marker, hash: live ? documentHash(live) : null}
+    let next
+    if (marker.deleted) {
+        next = {_v: marker}
+    } else {
+        next = {...entry.doc}
+        fromLive.filter(field => field !== '_id' && field !== '_v').forEach(field => {
+            if (live && live[field] !== undefined) next[field] = live[field]
+            else delete next[field]
+        })
+        next._v = marker
+    }
+    await call('replaceOne', ver, {_id: entry._id}, next)
+    return versionEntry(db, collectionName, version, entry._id)
 }
 
 /**

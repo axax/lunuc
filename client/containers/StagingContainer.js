@@ -1,12 +1,13 @@
 import React from 'react'
 import {
-    Typography, Box, Button, Chip, Checkbox, Tooltip, Tabs, Tab, Paper, Divider,
+    Typography, Box, Button, ButtonGroup, Chip, Checkbox, Tooltip, Tabs, Tab, Paper, Divider,
     FormControlLabel, SimpleDialog, EmptyState, LoadingState
 } from 'ui/admin'
 import {client} from '../middleware/graphql'
 import Util from '../util/index.mjs'
 import {getDataVersionState, subscribeDataVersion, switchDataVersion, versionLink, copyText} from '../util/dataVersion.mjs'
 import {CAPABILITY_PUBLISH_STAGING} from '../../util/capabilities.mjs'
+import {diffLines, diffHunks} from '../util/lineDiff.mjs'
 import {_t} from 'util/i18n.mjs'
 
 /**
@@ -19,6 +20,9 @@ const VERSIONS_QUERY = 'query dataVersions{dataVersions{name total}}'
 const COMPARE_QUERY = 'query compareDataVersion($version:String!){compareDataVersion(version:$version){entry collection _id state action reason label fields modifiedAt url previewUrl}}'
 const APPLY_MUTATION = 'mutation applyDataVersion($version:String!,$entries:[String],$force:Boolean){applyDataVersion(version:$version,entries:$entries,force:$force){applied conflicts failed}}'
 const RESET_MUTATION = 'mutation resetDataVersion($version:String!,$entries:[String]){resetDataVersion(version:$version,entries:$entries){count}}'
+// diff of one entry: loaded only when it is opened
+const DIFF_QUERY = 'query dataVersionEntryDiff($version:String!,$entry:String!){dataVersionEntryDiff(version:$version,entry:$entry){entry state action reason fields{field live version text}}}'
+const RESOLVE_MUTATION = 'mutation resolveDataVersionConflict($version:String!,$entry:String!,$fromLive:[String]){resolveDataVersionConflict(version:$version,entry:$entry,fromLive:$fromLive){entry state}}'
 
 const DEFAULT_VERSION = 'staging'
 const STATE_COLORS = {new: 'success', changed: 'info', deleted: 'error', conflict: 'warning', same: 'default'}
@@ -169,8 +173,9 @@ const StagingContainer = () => {
                     </Typography>
                 </Box>}
                 <Divider/>
-                {open.map(e => <EntryRow key={e.entry} entry={e} canPublish={canPublish}
-                                         checked={selected.includes(e.entry)} onToggle={() => toggle(e.entry)}/>)}
+                {open.map(e => <EntryRow key={e.entry} entry={e} canPublish={canPublish} version={version}
+                                         checked={selected.includes(e.entry)} onToggle={() => toggle(e.entry)}
+                                         onResolved={reload}/>)}
             </Box>}
 
             {canPublish && same.length > 0 &&
@@ -198,12 +203,16 @@ const StagingContainer = () => {
     </>
 }
 
-const EntryRow = ({entry, canPublish, checked, onToggle}) => {
+const EntryRow = ({entry, canPublish, checked, onToggle, version, onResolved}) => {
+    const [showDiff, setShowDiff] = React.useState(false)
     const fields = (entry.fields || []).filter(f => !HIDDEN_FIELDS.includes(f))
     const details = [entry.collection]
     if (fields.length) details.push(tr('fields', {list: fields.join(', ')}))
     if (entry.modifiedAt) details.push(Util.formattedDatetime(entry.modifiedAt))
-    return <Box sx={{display: 'flex', alignItems: 'center', gap: 1, py: 1, borderBottom: 1, borderColor: 'divider'}}>
+    // new / deleted entries have nothing to compare field by field, conflicts always
+    const canDiff = entry.state === 'changed' || entry.state === 'conflict'
+    return <Box sx={{borderBottom: 1, borderColor: 'divider'}}>
+    <Box sx={{display: 'flex', alignItems: 'center', gap: 1, py: 1}}>
         {canPublish && <Checkbox checked={checked} onChange={onToggle}/>}
         <Tooltip title={entry.reason ? reasonText(entry.reason) : ''}>
             <Chip size="small" color={STATE_COLORS[entry.state] || 'default'} label={tr('state.' + entry.state)}
@@ -216,8 +225,96 @@ const EntryRow = ({entry, canPublish, checked, onToggle}) => {
             </Typography>
             {entry.reason && <Typography variant="body2" color="warning.main">{reasonText(entry.reason)}</Typography>}
         </Box>
+        {canDiff && <Button size="small" color={entry.state === 'conflict' ? 'warning' : 'primary'}
+                            variant={showDiff ? 'outlined' : 'text'} onClick={() => setShowDiff(v => !v)}>
+            {entry.state === 'conflict' ? tr('diffResolve') : tr('diff')}
+        </Button>}
         {entry.previewUrl && <Button size="small" href={entry.previewUrl} target="_blank">{tr('viewStaging')}</Button>}
         {entry.url && <Button size="small" color="inherit" href={entry.url} target="_blank">{tr('viewLive')}</Button>}
+    </Box>
+    {showDiff && <EntryDiff entry={entry} version={version} canPublish={canPublish} onResolved={onResolved}/>}
+    </Box>
+}
+
+// one field: line diff for text (code), otherwise the two json values
+const FieldDiff = ({field}) => {
+    const lines = React.useMemo(() => field.text ? diffHunks(diffLines(field.live, field.version)) : null, [field])
+    const mono = {fontFamily: 'monospace', fontSize: '0.8rem', whiteSpace: 'pre-wrap', wordBreak: 'break-word', m: 0}
+    if (!lines) {
+        return <Box sx={{display: 'grid', gridTemplateColumns: {xs: '1fr', md: '1fr 1fr'}, gap: 1}}>
+            {['live', 'version'].map(side => <Box key={side} sx={{minWidth: 0}}>
+                <Typography variant="caption" color="text.secondary">{tr(side === 'live' ? 'diffLive' : 'diffVersion')}</Typography>
+                <Box component="pre" sx={{...mono, p: 1, borderRadius: 1, bgcolor: 'action.hover', maxHeight: '20rem', overflow: 'auto'}}>
+                    {field[side] === null ? tr('diffNotSet') : field[side]}
+                </Box>
+            </Box>)}
+        </Box>
+    }
+    return <Box component="pre" sx={{...mono, p: 1, borderRadius: 1, bgcolor: 'action.hover', maxHeight: '28rem', overflow: 'auto'}}>
+        {lines.map((l, i) => l.type === 'skip' ?
+            <Box key={i} component="div" sx={{color: 'text.secondary', fontStyle: 'italic'}}>{tr('diffSkipped', {count: l.count})}</Box> :
+            <Box key={i} component="div" sx={{
+                bgcolor: l.type === 'del' ? 'rgba(244, 67, 54, 0.14)' : l.type === 'add' ? 'rgba(76, 175, 80, 0.16)' : 'transparent'
+            }}>{(l.type === 'del' ? '- ' : l.type === 'add' ? '+ ' : '  ') + l.text}</Box>)}
+    </Box>
+}
+
+/*
+ Differences of one entry between live and the version (- live, + version). For a conflict: per field keep the
+ version or take live, then "Konflikt auflösen" (api/util/dataVersion.mjs resolveDataVersionConflict) - only the
+ version is changed, afterwards the entry can be applied as usual.
+ */
+const EntryDiff = ({entry, version, canPublish, onResolved}) => {
+    const [diff, setDiff] = React.useState(null)
+    const [fromLive, setFromLive] = React.useState([])
+    const [busy, setBusy] = React.useState(false)
+    React.useEffect(() => {
+        client.query({query: DIFF_QUERY, variables: {version, entry: entry.entry}, fetchPolicy: 'network-only'})
+            .then(res => setDiff((res.data && res.data.dataVersionEntryDiff) || {fields: []}))
+            .catch(e => {
+                setDiff({fields: []})
+                showError(e)
+            })
+    }, [entry.entry, entry.state])
+
+    const conflict = diff && diff.state === 'conflict'
+    const resolve = () => {
+        setBusy(true)
+        client.mutate({mutation: RESOLVE_MUTATION, variables: {version, entry: entry.entry, fromLive}}).then(res => {
+            notify(tr('resolved', {state: tr('state.' + res.data.resolveDataVersionConflict.state)}))
+            onResolved()
+        }).catch(showError).finally(() => setBusy(false))
+    }
+    const fields = diff ? diff.fields.filter(f => !HIDDEN_FIELDS.includes(f.field)) : []
+    const choose = (field, live) => setFromLive(list => live ? [...list.filter(f => f !== field), field] : list.filter(f => f !== field))
+
+    return <Box sx={{pl: {xs: 0, sm: 6}, pb: 2}}>
+        {!diff && <LoadingState compact label={tr('loading')}/>}
+        {diff && <>
+            <Typography variant="body2" color="text.secondary" sx={{mb: 1}}>
+                {conflict ? (diff.action === 'replace' ? tr('diffConflictIntro') : tr('diffConflictWhole')) : tr('diffIntro')}
+            </Typography>
+            {fields.length === 0 && <Typography variant="body2">{tr('diffNone')}</Typography>}
+            {fields.map(f => <Box key={f.field} sx={{mb: 2}}>
+                <Box sx={{display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, mb: 0.5}}>
+                    <Typography variant="subtitle2" component="span">{f.field}</Typography>
+                    {conflict && canPublish && diff.action === 'replace' &&
+                    <ButtonGroup size="small">
+                        <Button variant={fromLive.includes(f.field) ? 'outlined' : 'contained'} onClick={() => choose(f.field, false)}>
+                            {tr('keepVersion')}
+                        </Button>
+                        <Button variant={fromLive.includes(f.field) ? 'contained' : 'outlined'} onClick={() => choose(f.field, true)}>
+                            {tr('takeLive')}
+                        </Button>
+                    </ButtonGroup>}
+                </Box>
+                <FieldDiff field={f}/>
+            </Box>)}
+            {conflict && canPublish && <Box sx={{display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1}}>
+                <Button variant="contained" color="warning" disabled={busy} onClick={resolve}>{tr('resolve')}</Button>
+                <Typography variant="body2" color="text.secondary">{tr('resolveHint')}</Typography>
+            </Box>}
+        </>}
     </Box>
 }
 
