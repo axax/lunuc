@@ -54,7 +54,20 @@ export const dataVersionSchemaRaw = `
         state: String
         action: String
         reason: String
+        # the live document from when the entry was copied into the version is known: automatic merge possible
+        hasBase: Boolean
         fields: [DataVersionFieldDiff]
+    }
+
+    type DataVersionMergeResult {
+        entry: String
+        state: String
+        hasBase: Boolean
+        # fields only changed live (taken over), changed on both sides and merged, still in conflict
+        fromLive: [String]
+        merged: [String]
+        conflicts: [String]
+        written: Boolean
     }
 
     type DataVersionResolveResult {
@@ -76,5 +89,7 @@ export const dataVersionSchemaRaw = `
         resetDataVersion(version: String!, entries: [String]): DataVersionResetResult
         # conflict of one entry: fromLive = fields that take the live value, the others keep the version
         resolveDataVersionConflict(version: String!, entry: String!, fromLive: [String]): DataVersionResolveResult
+        # three way merge with live (dryRun: only show); remaining conflicts only with resolveRemaining (fromLive: those taking live)
+        mergeDataVersionEntry(version: String!, entry: String!, fromLive: [String], dryRun: Boolean, resolveRemaining: Boolean): DataVersionMergeResult
     }
 `

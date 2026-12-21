@@ -133,6 +133,9 @@ export const assertLiveWritable = collectionName => {
 const versionCollectionOf = (live, version) => live.s.db.collection(versionCollectionName(live.collectionName, version))
 
 const call = (method, collection, ...args) => ORIGINAL[method].apply(collection, args)
+// the base of an entry (_v.base, copy of live when the entry was copied into the version) is large and only
+// needed for the merge: left out of every other read of a version collection
+const BASE_EXCLUDED = {projection: {'_v.base': 0}}
 
 /** top level fields that differ between two documents (without _id and the marker _v) */
 export const changedFields = (a, b) => [...new Set([...Object.keys(a || {}), ...Object.keys(b || {})])]
@@ -416,7 +419,10 @@ const ensureInVersion = async (live, ver, _id) => {
     if (inVersion) return inVersion._v && inVersion._v.deleted ? null : inVersion
     const liveDoc = await call('findOne', live, {_id})
     if (!liveDoc) return null
-    await call('updateOne', ver, {_id}, {$setOnInsert: {...liveDoc, _v: {hash: documentHash(liveDoc)}}}, {upsert: true})
+    // base: the live document at this moment, for the three way merge when live changes too (versionMerge.mjs).
+    // Read only by versionEntry - every other read of the version leaves it out (BASE_EXCLUDED)
+    const {_id: ignore, ...base} = liveDoc
+    await call('updateOne', ver, {_id}, {$setOnInsert: {...liveDoc, _v: {hash: documentHash(liveDoc), base}}}, {upsert: true})
     return call('findOne', ver, {_id})
 }
 
@@ -493,7 +499,7 @@ const upsertInVersion = async (live, version, filter, update, options, replace) 
         await call('updateOne', ver, {...filter, _id}, {...update, $setOnInsert: {...(update.$setOnInsert || {}), _v: {hash: null}}},
             {upsert: true, arrayFilters: options.arrayFilters})
     try {
-        await checkUnique(live, version, stripMarker(await call('findOne', ver, {_id})))
+        await checkUnique(live, version, stripMarker(await call('findOne', ver, {_id}, BASE_EXCLUDED)))
     } catch (e) {
         await call('deleteOne', ver, {_id})
         throw e
@@ -508,7 +514,7 @@ const modifyDocs = async (live, version, ids, apply) => {
         const before = await ensureInVersion(live, ver, _id)
         if (!before) continue
         const res = await apply(ver, _id, before)
-        const after = await call('findOne', ver, {_id})
+        const after = await call('findOne', ver, {_id}, BASE_EXCLUDED)
         try {
             await checkUnique(live, version, stripMarker({...after}))
         } catch (e) {
@@ -533,7 +539,7 @@ const idsOf = async (live, version, filter, options = {}, one = false) => {
 const deleteDocs = async (live, version, ids) => {
     const ver = versionCollectionOf(live, version)
     for (const _id of ids) {
-        const inVersion = await call('findOne', ver, {_id})
+        const inVersion = await call('findOne', ver, {_id}, BASE_EXCLUDED)
         if (inVersion && inVersion._v && inVersion._v.hash === null) {
             // created in the version: gone without a trace
             await call('deleteOne', ver, {_id})
@@ -549,7 +555,7 @@ const deleteDocs = async (live, version, ids) => {
 const OVERLAY = {
     async findOne(version, filter = {}, options = {}) {
         if (isIdOnlyFilter(filter) && !options.projection) {
-            const inVersion = await call('findOne', versionCollectionOf(this, version), filter)
+            const inVersion = await call('findOne', versionCollectionOf(this, version), filter, BASE_EXCLUDED)
             if (inVersion) return inVersion._v && inVersion._v.deleted ? null : stripMarker(inVersion)
             return call('findOne', this, filter)
         }
@@ -805,7 +811,7 @@ const entryState = (doc, liveDoc) => {
 export const compareVersion = async (db, collectionName, version) => {
     const live = db.collection(collectionName)
     const ver = db.collection(versionCollectionName(collectionName, version))
-    const docs = await call('find', ver, {}).toArray()
+    const docs = await call('find', ver, {}, BASE_EXCLUDED).toArray()
     if (!docs.length) return []
     const liveDocs = new Map((await call('find', live, {_id: {$in: docs.map(d => d._id)}}).toArray())
         .map(d => [String(d._id), d]))
@@ -833,7 +839,9 @@ export const versionEntry = async (db, collectionName, version, _id) => {
     const liveDoc = await call('findOne', db.collection(collectionName), {_id: doc._id})
     return {
         _id: doc._id, ...entryState(doc, liveDoc),
-        doc: doc._v && doc._v.deleted ? null : stripMarker({...doc}), live: liveDoc, marker: {...(doc._v || {})}
+        doc: doc._v && doc._v.deleted ? null : stripMarker({...doc}), live: liveDoc, marker: {...(doc._v || {})},
+        // live when the entry was copied into the version (null: unknown, e.g. copied before the base was stored)
+        base: doc._v && doc._v.base ? {_id: doc._id, ...doc._v.base} : null
     }
 }
 
@@ -852,6 +860,12 @@ export const resolveVersionConflict = async (db, collectionName, version, _id, {
     const live = entry.live
     // base = live now (null: live is gone, the entry is inserted again)
     const marker = {...entry.marker, hash: live ? documentHash(live) : null}
+    // the new base is live now: a later change of live can be merged automatically
+    delete marker.base
+    if (live) {
+        const {_id: ignore, ...base} = live
+        marker.base = base
+    }
     let next
     if (marker.deleted) {
         next = {_v: marker}
@@ -865,6 +879,42 @@ export const resolveVersionConflict = async (db, collectionName, version, _id, {
     }
     await call('replaceOne', ver, {_id: entry._id}, next)
     return versionEntry(db, collectionName, version, entry._id)
+}
+
+/**
+ * Three way merge of a conflict with live (base: live when the entry was copied into the version): fields changed
+ * only live are taken over, fields changed on both sides are merged where possible (versionMerge.mjs). Fields with
+ * a remaining conflict keep the version unless they are in fromLive. Writes nothing with dryRun or when a
+ * conflict remains and resolveRemaining is false.
+ * @returns {state, hasBase, fromLive, merged, conflicts, written}
+ */
+export const mergeVersionEntry = async (db, collectionName, version, _id, {fromLive = [], dryRun = false, resolveRemaining = false} = {}) => {
+    const entry = await versionEntry(db, collectionName, version, _id)
+    if (!entry) throw new Error('entry not found in the version')
+    const result = {state: entry.state, hasBase: !!entry.base, fromLive: [], merged: [], conflicts: [], written: false}
+    if (entry.state !== 'conflict' || !entry.base || !entry.live || !entry.doc || entry.action !== 'replace') {
+        return result
+    }
+    const {mergeDocuments} = await import('./versionMerge.mjs')
+    const merge = mergeDocuments(entry.base, entry.live, entry.doc)
+    result.fromLive = merge.fromLive
+    result.merged = merge.merged
+    result.conflicts = merge.conflicts
+    if (dryRun || (merge.conflicts.length && !resolveRemaining)) {
+        return result
+    }
+    const doc = {...merge.doc}
+    merge.conflicts.filter(field => fromLive.indexOf(field) >= 0).forEach(field => {
+        if (entry.live[field] === undefined) delete doc[field]
+        else doc[field] = entry.live[field]
+    })
+    const {_id: ignore, ...base} = entry.live
+    const ver = db.collection(versionCollectionName(collectionName, version))
+    await call('replaceOne', ver, {_id: entry._id}, {...doc, _id: entry._id, _v: {...entry.marker, hash: documentHash(entry.live), base}})
+    const after = await versionEntry(db, collectionName, version, entry._id)
+    result.state = after ? after.state : null
+    result.written = true
+    return result
 }
 
 /**
@@ -914,7 +964,7 @@ export const applyVersion = async (db, collectionName, version, {ids, force = fa
  */
 export const resetVersion = async (db, collectionName, version, {ids} = {}) => {
     const ver = db.collection(versionCollectionName(collectionName, version))
-    let docs = await call('find', ver, {}).toArray()
+    let docs = await call('find', ver, {}, BASE_EXCLUDED).toArray()
     if (ids) {
         const wanted = new Set(ids.map(String))
         docs = docs.filter(d => wanted.has(String(d._id)))

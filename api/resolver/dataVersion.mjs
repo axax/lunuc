@@ -1,6 +1,7 @@
 // versions of the data (staging), see api/util/dataVersion.mjs
 import {
-    listDataVersions, compareDataVersion, applyDataVersion, resetDataVersion, dataVersionEntryDiff, resolveDataVersionConflict
+    listDataVersions, compareDataVersion, applyDataVersion, resetDataVersion, dataVersionEntryDiff, resolveDataVersionConflict,
+    mergeDataVersionEntry
 } from '../util/dataVersion.mjs'
 
 export const dataVersionResolver = (db) => ({
@@ -13,6 +14,8 @@ export const dataVersionResolver = (db) => ({
         applyDataVersion: ({version, entries, force}, {context}) => applyDataVersion({db, context, version, entries, force: !!force}),
         resetDataVersion: async ({version, entries}, {context}) => ({count: await resetDataVersion({db, context, version, entries})}),
         resolveDataVersionConflict: ({version, entry, fromLive}, {context}) =>
-            resolveDataVersionConflict({db, context, version, entry, fromLive})
+            resolveDataVersionConflict({db, context, version, entry, fromLive}),
+        mergeDataVersionEntry: ({version, entry, fromLive, dryRun, resolveRemaining}, {context}) =>
+            mergeDataVersionEntry({db, context, version, entry, fromLive, dryRun, resolveRemaining})
     }
 })

@@ -21,7 +21,9 @@ const COMPARE_QUERY = 'query compareDataVersion($version:String!){compareDataVer
 const APPLY_MUTATION = 'mutation applyDataVersion($version:String!,$entries:[String],$force:Boolean){applyDataVersion(version:$version,entries:$entries,force:$force){applied conflicts failed}}'
 const RESET_MUTATION = 'mutation resetDataVersion($version:String!,$entries:[String]){resetDataVersion(version:$version,entries:$entries){count}}'
 // diff of one entry: loaded only when it is opened
-const DIFF_QUERY = 'query dataVersionEntryDiff($version:String!,$entry:String!){dataVersionEntryDiff(version:$version,entry:$entry){entry state action reason fields{field live version text}}}'
+const DIFF_QUERY = 'query dataVersionEntryDiff($version:String!,$entry:String!){dataVersionEntryDiff(version:$version,entry:$entry){entry state action reason hasBase fields{field live version text}}}'
+// three way merge with live (dryRun: preview), see api/util/versionMerge.mjs
+const MERGE_MUTATION = 'mutation mergeDataVersionEntry($version:String!,$entry:String!,$fromLive:[String],$dryRun:Boolean,$resolveRemaining:Boolean){mergeDataVersionEntry(version:$version,entry:$entry,fromLive:$fromLive,dryRun:$dryRun,resolveRemaining:$resolveRemaining){entry state hasBase fromLive merged conflicts written}}'
 const RESOLVE_MUTATION = 'mutation resolveDataVersionConflict($version:String!,$entry:String!,$fromLive:[String]){resolveDataVersionConflict(version:$version,entry:$entry,fromLive:$fromLive){entry state}}'
 
 const DEFAULT_VERSION = 'staging'
@@ -101,6 +103,25 @@ const StagingContainer = () => {
         }).catch(showError).finally(() => setBusy(false))
     }
 
+    // all conflicts with a known base: merged automatically, the others stay (one after the other, few entries)
+    const mergeAll = async () => {
+        setBusy(true)
+        let written = 0, remaining = 0
+        try {
+            for (const e of open.filter(e => e.state === 'conflict')) {
+                const res = await client.mutate({mutation: MERGE_MUTATION, variables: {version, entry: e.entry}})
+                const r = res.data.mergeDataVersionEntry
+                if (r.written) written++
+                else remaining++
+            }
+            notify(tr('mergedAll', {count: written}) + (remaining ? ' · ' + tr('mergeRemaining', {count: remaining}) : ''))
+        } catch (e) {
+            showError(e)
+        }
+        setBusy(false)
+        reload()
+    }
+
     const closeConfirm = action => {
         const what = confirm
         setConfirm(null)
@@ -150,6 +171,10 @@ const StagingContainer = () => {
                     }}>
                         {selected.length ? tr('applySelected', {count: selected.length}) : tr('applyAll', {count: open.length})}
                     </Button>
+                    {open.some(e => e.state === 'conflict') &&
+                    <Tooltip title={tr('mergeAllHint')}>
+                        <Button color="warning" variant="outlined" disabled={busy} onClick={mergeAll}>{tr('mergeAll')}</Button>
+                    </Tooltip>}
                     <Button color="error" disabled={busy} onClick={() => setConfirm('reset')}>
                         {selected.length ? tr('discardSelected', {count: selected.length}) : tr('discardAll')}
                     </Button>
@@ -237,8 +262,21 @@ const EntryRow = ({entry, canPublish, checked, onToggle, version, onResolved}) =
 }
 
 // one field: line diff for text (code), otherwise the two json values
+// one line json (template, dataResolver) formatted, so the line diff shows the changed keys
+const prettyJson = value => {
+    if (typeof value !== 'string') return value
+    const t = value.trim()
+    if (!t || (t[0] !== '{' && t[0] !== '[')) return value
+    try {
+        return JSON.stringify(JSON.parse(t), null, 2)
+    } catch (e) {
+        return value
+    }
+}
+
 const FieldDiff = ({field}) => {
-    const lines = React.useMemo(() => field.text ? diffHunks(diffLines(field.live, field.version)) : null, [field])
+    const lines = React.useMemo(() => field.text ?
+        diffHunks(diffLines(prettyJson(field.live), prettyJson(field.version))) : null, [field])
     const mono = {fontFamily: 'monospace', fontSize: '0.8rem', whiteSpace: 'pre-wrap', wordBreak: 'break-word', m: 0}
     if (!lines) {
         return <Box sx={{display: 'grid', gridTemplateColumns: {xs: '1fr', md: '1fr 1fr'}, gap: 1}}>
@@ -268,12 +306,18 @@ const EntryDiff = ({entry, version, canPublish, onResolved}) => {
     const [diff, setDiff] = React.useState(null)
     const [fromLive, setFromLive] = React.useState([])
     const [busy, setBusy] = React.useState(false)
+    // preview of the automatic merge (only with a known base)
+    const [merge, setMerge] = React.useState(null)
     React.useEffect(() => {
         client.query({query: DIFF_QUERY, variables: {version, entry: entry.entry}, fetchPolicy: 'no-cache'})
             .then(res => {
                 const result = res.data && res.data.dataVersionEntryDiff
                 // no result without an error: the api doesn't know the query yet (api not restarted / older version)
                 setDiff(result || {fields: [], error: tr('diffUnavailable')})
+                if (result && result.state === 'conflict' && result.hasBase && result.action === 'replace') {
+                    client.mutate({mutation: MERGE_MUTATION, variables: {version, entry: entry.entry, dryRun: true}})
+                        .then(r => setMerge(r.data.mergeDataVersionEntry)).catch(() => setMerge(null))
+                }
             })
             .catch(e => setDiff({fields: [], error: (e && e.error && e.error.message) || (e && e.message) || String(e)}))
     }, [entry.entry, entry.state])
@@ -286,6 +330,18 @@ const EntryDiff = ({entry, version, canPublish, onResolved}) => {
             onResolved()
         }).catch(showError).finally(() => setBusy(false))
     }
+    const runMerge = () => {
+        setBusy(true)
+        client.mutate({
+            mutation: MERGE_MUTATION,
+            variables: {version, entry: entry.entry, resolveRemaining: true, fromLive: fromLive.filter(f => merge.conflicts.includes(f))}
+        }).then(res => {
+            notify(tr('merged', {state: tr('state.' + res.data.mergeDataVersionEntry.state)}))
+            onResolved()
+        }).catch(showError).finally(() => setBusy(false))
+    }
+    // with a merge preview only the fields in conflict need a choice
+    const autoField = field => merge && (merge.fromLive.includes(field) || merge.merged.includes(field))
     const fields = diff ? diff.fields.filter(f => !HIDDEN_FIELDS.includes(f.field)) : []
     const choose = (field, live) => setFromLive(list => live ? [...list.filter(f => f !== field), field] : list.filter(f => f !== field))
 
@@ -300,21 +356,46 @@ const EntryDiff = ({entry, version, canPublish, onResolved}) => {
             {fields.map(f => <Box key={f.field} sx={{mb: 2}}>
                 <Box sx={{display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, mb: 0.5}}>
                     <Typography variant="subtitle2" component="span">{f.field}</Typography>
-                    {conflict && canPublish && diff.action === 'replace' &&
+                    {autoField(f.field) && <Chip size="small" color="success" variant="outlined"
+                                                  label={merge.fromLive.includes(f.field) ? tr('autoFromLive') : tr('autoMerged')}/>}
+                    {conflict && canPublish && diff.action === 'replace' && !autoField(f.field) &&
                     <ButtonGroup size="small">
-                        <Button variant={fromLive.includes(f.field) ? 'outlined' : 'contained'} onClick={() => choose(f.field, false)}>
-                            {tr('keepVersion')}
+                        {/* a choice, not an action: the selected one is filled and checked, "Konflikt auflösen" saves */}
+                        <Button variant={fromLive.includes(f.field) ? 'outlined' : 'contained'} aria-pressed={!fromLive.includes(f.field)}
+                                onClick={() => choose(f.field, false)}>
+                            {(fromLive.includes(f.field) ? '' : '✓ ') + tr('keepVersion')}
                         </Button>
-                        <Button variant={fromLive.includes(f.field) ? 'contained' : 'outlined'} onClick={() => choose(f.field, true)}>
-                            {tr('takeLive')}
+                        <Button variant={fromLive.includes(f.field) ? 'contained' : 'outlined'} aria-pressed={fromLive.includes(f.field)}
+                                onClick={() => choose(f.field, true)}>
+                            {(fromLive.includes(f.field) ? '✓ ' : '') + tr('takeLive')}
                         </Button>
                     </ButtonGroup>}
                 </Box>
                 <FieldDiff field={f}/>
             </Box>)}
-            {conflict && canPublish && <Box sx={{display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1}}>
+            {conflict && merge && <Box sx={{mb: 1.5, p: 1.5, borderRadius: 1, bgcolor: 'action.hover'}}>
+                <Typography variant="body2">{tr('mergePreview', {
+                    live: merge.fromLive.join(', ') || '–',
+                    merged: merge.merged.join(', ') || '–',
+                    conflicts: merge.conflicts.join(', ') || '–'
+                })}</Typography>
+                {canPublish && <Box sx={{display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, mt: 1}}>
+                    <Button variant="contained" color="warning" disabled={busy} onClick={runMerge}>
+                        {merge.conflicts.length ? tr('mergeWithChoice') : tr('mergeAuto')}
+                    </Button>
+                    <Typography variant="body2" color="text.secondary">{tr('resolveHint')}</Typography>
+                </Box>}
+            </Box>}
+            {conflict && diff.action === 'replace' && !diff.hasBase && !diff.error &&
+            <Typography variant="body2" color="text.secondary" sx={{mb: 1}}>{tr('noBase')}</Typography>}
+            {conflict && canPublish && !merge && <Box sx={{display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1}}>
                 <Button variant="contained" color="warning" disabled={busy} onClick={resolve}>{tr('resolve')}</Button>
-                <Typography variant="body2" color="text.secondary">{tr('resolveHint')}</Typography>
+                <Typography variant="body2" color="text.secondary">
+                    {diff.action === 'replace' && fields.length > 0 ? tr('resolveSummary', {
+                        version: fields.filter(f => !fromLive.includes(f.field)).map(f => f.field).join(', ') || '–',
+                        live: fields.filter(f => fromLive.includes(f.field)).map(f => f.field).join(', ') || '–'
+                    }) + ' ' : ''}{tr('resolveHint')}
+                </Typography>
             </Box>}
         </>}
     </Box>

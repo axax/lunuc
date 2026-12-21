@@ -16,7 +16,7 @@ import Hook from '../../util/hook.cjs'
 import {CAPABILITY_ACCESS_ADMIN_PAGE, CAPABILITY_PUBLISH_STAGING, CAPABILITY_MANAGE_OTHER_USERS} from '../../util/capabilities.mjs'
 import {
     isValidVersion, listVersions, compareVersion, applyVersion, resetVersion, getVersionedCollections, runLive, changedFields,
-    versionEntryIdsMatching, versionEntry, resolveVersionConflict
+    versionEntryIdsMatching, versionEntry, resolveVersionConflict, mergeVersionEntry
 } from './versionOverlay.mjs'
 import {getType} from '../../util/types.mjs'
 import {createMatchForCurrentUser} from './dbquery.mjs'
@@ -244,7 +244,7 @@ export const dataVersionEntryDiff = async ({db, context, version, entry}) => {
         // both texts (or one missing): line diff in the admin
         text: (live[field] === undefined || typeof live[field] === 'string') && (doc[field] === undefined || typeof doc[field] === 'string')
     }))
-    return {entry, state: e.state, action: e.action || null, reason: e.reason || null, fields}
+    return {entry, state: e.state, action: e.action || null, reason: e.reason || null, hasBase: !!e.base, fields}
 }
 
 /**
@@ -263,4 +263,28 @@ export const resolveDataVersionConflict = async ({db, context, version, entry, f
     })
     clearCaches([collection])
     return {entry, state: after ? after.state : null}
+}
+
+/**
+ * three way merge of a conflict (only entries with a stored base, see versionOverlay.mjs mergeVersionEntry):
+ * dryRun shows what would happen (needs only admin access), otherwise it is written into the version
+ * (publish_staging) - if conflicts remain only with resolveRemaining (fromLive: remaining fields that take live)
+ * @returns {entry, state, hasBase, fromLive, merged, conflicts, written}
+ */
+export const mergeDataVersionEntry = async ({db, context, version, entry, fromLive, dryRun = false, resolveRemaining = false}) => {
+    await Util.checkIfUserHasCapability(db, context, dryRun ? CAPABILITY_ACCESS_ADMIN_PAGE : CAPABILITY_PUBLISH_STAGING)
+    checkVersion(version)
+    const {collection, _id} = parseEntry(entry)
+    await checkReadable(db, context, collection, version, _id)
+    const hidden = hiddenFields(collection)
+    const result = await mergeVersionEntry(db, collection, version, _id, {
+        fromLive: (fromLive || []).filter(field => typeof field === 'string' && !hidden.has(field)),
+        dryRun: !!dryRun,
+        resolveRemaining: !!resolveRemaining
+    })
+    if (result.written) {
+        clearCaches([collection])
+    }
+    const visible = list => list.filter(field => !hidden.has(field))
+    return {entry, ...result, fromLive: visible(result.fromLive), merged: visible(result.merged), conflicts: visible(result.conflicts)}
 }
