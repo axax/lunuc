@@ -269,12 +269,13 @@ const EntryDiff = ({entry, version, canPublish, onResolved}) => {
     const [fromLive, setFromLive] = React.useState([])
     const [busy, setBusy] = React.useState(false)
     React.useEffect(() => {
-        client.query({query: DIFF_QUERY, variables: {version, entry: entry.entry}, fetchPolicy: 'network-only'})
-            .then(res => setDiff((res.data && res.data.dataVersionEntryDiff) || {fields: []}))
-            .catch(e => {
-                setDiff({fields: []})
-                showError(e)
+        client.query({query: DIFF_QUERY, variables: {version, entry: entry.entry}, fetchPolicy: 'no-cache'})
+            .then(res => {
+                const result = res.data && res.data.dataVersionEntryDiff
+                // no result without an error: the api doesn't know the query yet (api not restarted / older version)
+                setDiff(result || {fields: [], error: tr('diffUnavailable')})
             })
+            .catch(e => setDiff({fields: [], error: (e && e.error && e.error.message) || (e && e.message) || String(e)}))
     }, [entry.entry, entry.state])
 
     const conflict = diff && diff.state === 'conflict'
@@ -292,9 +293,10 @@ const EntryDiff = ({entry, version, canPublish, onResolved}) => {
         {!diff && <LoadingState compact label={tr('loading')}/>}
         {diff && <>
             <Typography variant="body2" color="text.secondary" sx={{mb: 1}}>
-                {conflict ? (diff.action === 'replace' ? tr('diffConflictIntro') : tr('diffConflictWhole')) : tr('diffIntro')}
+                {diff.error ? '' : conflict ? (diff.action === 'replace' ? tr('diffConflictIntro') : tr('diffConflictWhole')) : tr('diffIntro')}
             </Typography>
-            {fields.length === 0 && <Typography variant="body2">{tr('diffNone')}</Typography>}
+            {diff.error && <Typography variant="body2" color="error">{tr('diffError', {message: diff.error})}</Typography>}
+            {!diff.error && fields.length === 0 && <Typography variant="body2">{tr('diffNone')}</Typography>}
             {fields.map(f => <Box key={f.field} sx={{mb: 2}}>
                 <Box sx={{display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, mb: 0.5}}>
                     <Typography variant="subtitle2" component="span">{f.field}</Typography>
