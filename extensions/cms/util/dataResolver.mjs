@@ -14,7 +14,7 @@ import {fileURLToPath} from 'url'
 import {typeResolver} from './resolver/typeResolver.mjs'
 import {resolveFrom} from './resolver/resolveFrom.mjs'
 import {TRACK_USER_AGENT_HEADER} from '../../../api/constants/index.mjs'
-import {getBestMatchingHostRule, getHostRules} from '../../../util/hostrules.mjs'
+import {listAccessibleHostrules} from '../../../api/util/hostruleAccess.mjs'
 import Util from '../../../api/util/index.mjs'
 import {clientAddress} from '../../../util/host.mjs'
 import {
@@ -420,20 +420,10 @@ const resolveSystemData = async ({segment, req, resolvedData, context, db}) => {
         }
     }
     if (segment.system.hostrules) {
-        if(segment.system.hostrules?.restriction?.type==='user' && !await ApiUtil.userHasCapability(db, context, CAPABILITY_MANAGE_OTHER_USERS)){
-            const user = await Util.userById(db,context.id)
-            data.hostrules = {}
-            if(user?.hostrule) {
-                user.hostrule.split(',').forEach(rule=>{
-                    data.hostrules[rule] = getBestMatchingHostRule(rule,false,false)
-                    if(data.hostrules[rule]._subDomain) {
-                        delete data.hostrules[rule].subDomains
-                    }
-                })
-            }
-        }else {
-            data.hostrules = getHostRules()
-        }
+        // always limited to the hostrules of the user (api/util/hostruleAccess.mjs), also without
+        // restriction: administrators get all of them, everybody else only the own ones and without
+        // paths, certificates and the like. Before, a segment without restriction returned every hostrule
+        data.hostrules = await listAccessibleHostrules(db, context)
     }
     resolvedData._meta.system = segment.key || 'system'
     resolvedData[resolvedData._meta.system] = data

@@ -29,6 +29,7 @@ import {
 import HookAsync from '../../util/hookAsync.mjs'
 import {parseOrElse} from '../../client/util/json.mjs'
 import {getBestMatchingHostRule} from '../../util/hostrules.mjs'
+import {parseHostruleKeys} from '../util/hostruleAccess.mjs'
 import {isTemporarilyBlocked} from '../../server/util/requestBlocker.mjs'
 import {applyUserMetaWhitelist, getUserMetaWhitelist} from '../util/userMetaWhitelist.mjs'
 
@@ -194,7 +195,8 @@ export const createUser = async ({username, role, junior, group, setting, passwo
     }
 
     if (hostrule && await Util.userHasCapability(db, context, CAPABILITY_MANAGE_OTHER_USERS)) {
-        dataToInsert.hostrule = hostrule
+        // stored the way it is read (api/util/hostruleAccess.mjs): "a.ch,b.ch", trimmed, lower case
+        dataToInsert.hostrule = parseHostruleKeys(hostrule).join(',')
     }
 
     let insertResult
@@ -846,7 +848,8 @@ export const userResolver = (db) => ({
                 }
 
                 if (hostrule !== undefined) {
-                    user.hostrule = hostrule
+                    // stored the way it is read (api/util/hostruleAccess.mjs), null stays null
+                    user.hostrule = hostrule === null ? null : parseHostruleKeys(hostrule).join(',')
                 }
             }
 
