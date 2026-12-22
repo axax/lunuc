@@ -164,12 +164,12 @@ Hook.on('createUserRoles', ({userRoles}) => {
 /*
  Mail templates (sendMail with slug): every editor can change them and every visitor can trigger them, so
  their code should not run in the server process. LUNUC_ISOLATED_MAIL_RENDER:
-   off            renderReact in node only, as before
-   shadow (default) renderReact in node is sent; the isolated chrome renders as well and the difference is
+   off (default)  renderReact in node only
+   shadow         renderReact in node is sent; the isolated chrome renders as well and the difference is
                   logged ("isolatedRender <slug>: identical / DIFFERENT") - to check before switching on
    on             only the isolated chrome (util/isolatedRender.mjs), no fallback to node
  */
-const ISOLATED_MAIL_RENDER = process.env.LUNUC_ISOLATED_MAIL_RENDER || 'shadow'
+const ISOLATED_MAIL_RENDER = process.env.LUNUC_ISOLATED_MAIL_RENDER || 'off'
 
 Hook.on('cmsTemplateRenderer', async ({db, context, body, slug, req}) => {
     let cmsPages = await getCmsPage({db, context, slug, checkHostrules: false, ignorePublicState: true})
