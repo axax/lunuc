@@ -128,6 +128,13 @@ const safeGet = (reader, ip) => {
     }
 }
 
+/** organization of the network only (asn db, no country / city lookup), '' if unknown */
+export const lookupOrg = (ip) => {
+    if (!readers.asn || !net.isIP(ip)) return ''
+    const asn = safeGet(readers.asn, ip)
+    return (asn && asn.autonomous_system_organization) || ''
+}
+
 /**
  * @returns geodata in the shape of the former ip-api enhancement (country_code, country_name, org, ...)
  *          or null if no db is available

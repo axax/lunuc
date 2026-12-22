@@ -164,14 +164,15 @@ Hook.on('createUserRoles', ({userRoles}) => {
 /*
  Mail templates (sendMail with slug): every editor can change them and every visitor can trigger them, so
  their code should not run in the server process. LUNUC_ISOLATED_MAIL_RENDER:
-   off (default)  renderReact in node only
-   shadow         renderReact in node is sent; the isolated chrome renders as well and the difference is
+   off            renderReact in node only
+   shadow (default) renderReact in node is sent; the isolated chrome renders as well and the difference is
                   logged ("isolatedRender <slug>: identical / DIFFERENT") - to check before switching on
    on             only the isolated chrome (util/isolatedRender.mjs), no fallback to node
+ renderInfo.renderer tells sendMail which one was used (mail header X-Lunuc-Renderer)
  */
-const ISOLATED_MAIL_RENDER = process.env.LUNUC_ISOLATED_MAIL_RENDER || 'on'
+const ISOLATED_MAIL_RENDER = process.env.LUNUC_ISOLATED_MAIL_RENDER || 'shadow'
 
-Hook.on('cmsTemplateRenderer', async ({db, context, body, slug, req}) => {
+Hook.on('cmsTemplateRenderer', async ({db, context, body, slug, req, renderInfo = {}}) => {
     let cmsPages = await getCmsPage({db, context, slug, checkHostrules: false, ignorePublicState: true})
     if (!cmsPages.results || cmsPages.results.length === 0) {
         throw new Error(`Template ${slug} doesn't exist`)
@@ -195,12 +196,14 @@ Hook.on('cmsTemplateRenderer', async ({db, context, body, slug, req}) => {
 
     const renderProps = {req, template, script, style, slug, mailContext, resolvedData, context}
     if (ISOLATED_MAIL_RENDER === 'on') {
+        renderInfo.renderer = 'chrome'
         try {
             return await renderIsolated(renderProps)
         } catch (e) {
             throw new Error(`Error in template: ${e.message}`)
         }
     }
+    renderInfo.renderer = 'node'
     let html
     try {
         html = await renderReact(renderProps)

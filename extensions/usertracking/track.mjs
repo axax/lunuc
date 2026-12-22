@@ -29,7 +29,7 @@ import {isString, parseOrElse} from '../../client/util/json.mjs'
 import {dynamicSettings} from '../../api/util/settings.mjs'
 import {ObjectId} from 'mongodb'
 import GenericResolver from '../../api/resolver/generic/genericResolver.mjs'
-import {ensureGeo, lookupGeo, isDatacenterOrg, anonymizeIp} from './geo.mjs'
+import {ensureGeo, lookupGeo, lookupOrg, isDatacenterOrg, anonymizeIp} from './geo.mjs'
 
 const DEFAULT_SETTINGS = {
     anonymizeIp: false,         // true: store 1.2.3.0 instead of 1.2.3.4
@@ -536,7 +536,12 @@ const enrich = async (db, entries) => {
         const ip = entry.ip
         if (entry._c === BEACON_COLLECTION) {
             // beacons: only visitor id and bot flag, ip and user agent are not stored (they are in UserTracking)
-            if (!entry.isBot && RATE.offenders.has(ip)) entry.isBot = true
+            // same bot rules as for the page views below, otherwise headless browsers in hosting networks
+            // count as humans in the engagement data (time, bounce rate, js visitors)
+            if (!entry.isBot && (RATE.offenders.has(ip) ||
+                (settings.geo && settings.datacenterAsBot && isDatacenterOrg(lookupOrg(ip), settings.datacenterOrgs)))) {
+                entry.isBot = true
+            }
             if (settings.visitorId) entry.vid = visitorId(entry, ip)
             delete entry.ip
             delete entry.agent

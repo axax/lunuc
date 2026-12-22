@@ -38,9 +38,17 @@ export const sanitizeAttachments = async (db, context, attachments, trusted) => 
     })
 }
 
+// which renderer produced the html of a mail template: "chrome" (isolated) or "node"
+const RENDERER_HEADER = 'X-Lunuc-Renderer'
 
-
-
+// headers of nodemailer: object or array of {key, value}. An existing header with this name is replaced
+const setHeader = (headers, name, value) => {
+    const isOther = key => String(key).toLowerCase() !== name.toLowerCase()
+    if (Array.isArray(headers)) {
+        return [...headers.filter(header => isOther(header?.key)), {key: name, value}]
+    }
+    return {...Object.fromEntries(Object.entries(headers || {}).filter(([key]) => isOther(key))), [name]: value}
+}
 
 /*
  A very basic implementation for sending emails
@@ -93,6 +101,8 @@ export const sendMail = async (db, context, {settings, recipient, cc, from, from
             context.html = html
         }
 
+        // filled by the renderer: {renderer: 'chrome' | 'node'}
+        const renderInfo = {}
         try {
             finalHtml = await Hook.hooks['cmsTemplateRenderer'][0].callback({
                 context,
@@ -101,11 +111,21 @@ export const sendMail = async (db, context, {settings, recipient, cc, from, from
                 subject,
                 body,
                 slug,
-                req
+                req,
+                renderInfo
             })
         }catch (e){
             console.error(`sendMail: rendering template "${slug}" failed: ${e.message}`)
-            return {error: e.message}
+            // the mail is not sent -> Log entry (extensions/log). meta without the body: it can contain passwords / tokens
+            Hook.call('OnMailError', {
+                db, context, error: e, location: 'sendMail',
+                meta: {slug, to: recipients.join(', '), subject, renderError: true}
+            })
+            // renderError: not the fault of the recipient (newsletter: no bounce)
+            return {error: e.message, renderError: true}
+        }
+        if (renderInfo.renderer) {
+            headers = setHeader(headers, RENDERER_HEADER, renderInfo.renderer)
         }
 
         finalHtml = `<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">

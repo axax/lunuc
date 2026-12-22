@@ -492,7 +492,7 @@ LUNUC_GROUP --> Is used for execution rule
 AWS_SECRET --> Amason web service secret key
 GOOGLE_API_KEY --> Google cloud key
 LUNUC_ALPHA_VANTAGE_API_KEY --> Alpha vantage spi key
-LUNUC_ISOLATED_MAIL_RENDER --> off (default) / shadow (renders in both and logs differences) / on: render mail templates in an isolated headless Chrome instead of Node
+LUNUC_ISOLATED_MAIL_RENDER --> shadow (default): renders mail templates in Node and in an isolated headless Chrome, logs differences, sends the Node result / on: only the isolated Chrome, no fallback to Node / off: Node only
 LUNUC_MCP_OAUTH_REDIRECT_HOSTS --> comma list of hosts AI apps may connect to the MCP server with OAuth (e.g. claude.ai,claude.com), empty = every https host
 LUNUC_ANONYMOUS_JSON_MAX_MB --> JSON body limit for anonymous requests and access tokens (default 30)
 

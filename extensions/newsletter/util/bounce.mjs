@@ -15,6 +15,11 @@ export const getMailResult = (result) => {
         return {failed: true, responseCode: '', error: 'No response from sendMail'}
     }
 
+    // the mail template could not be rendered (api/util/mail.mjs): nothing was sent, the address is fine
+    if (result.renderError) {
+        return {failed: true, responseCode: '', error: String(result.error || ''), renderError: true}
+    }
+
     // validation error returned by api/util/mail.mjs (e.g. invalid recipient address)
     if (typeof result.error === 'string') {
         return {failed: true, responseCode: '', error: result.error, invalidAddress: true}
@@ -95,6 +100,12 @@ export const recordMailResult = async (db, {sentId, subscriberId, mailingId, res
     }
 
     if (!subscriberId) {
+        return mailResult
+    }
+
+    if (mailResult.renderError) {
+        // problem on our side -> the subscriber stays as he is (no bounce, not invalid)
+        mailResult.bounceType = 'render'
         return mailResult
     }
 

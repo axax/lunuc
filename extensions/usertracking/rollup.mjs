@@ -21,7 +21,8 @@
  *   views      page views of humans (event 'visit', isBot != true)
  *   botViews   all requests flagged as bot
  *   notFound   404 hits of humans
- *   uniq       distinct ips of humans on that day (a day sum is no exact unique count over a longer range)
+ *   uniq       distinct visitors of that day: visitor id (ip + user agent), older entries without id: ip
+ *              (a day sum is no exact unique count over a longer range)
  *
  * Top lists (pages, referrers, ...) are stored per day (top N) and merged for a range,
  * so they are exact per day and a close approximation over a range.
@@ -659,20 +660,112 @@ export const runRollupJob = async (db, {
 // ---------------------------------------------------------------- alerts
 
 export const ALERT_COLLECTION = 'UserTrackingAlert'
-// minimal average page views per day of a host, below that there are no alerts (too much noise)
+// minimal usual page views per day of a host, below that there are no alerts (too much noise)
 const ALERT_MIN_VIEWS = 50
 const ALERT_MAX_PER_DAY = 20
 const ALERT_HOURS = [7, 23]
+
+// days before the checked day: median of the last 14 days, and of the same weekday in the last 4 weeks
+const ALERT_BASE_DAYS = 14
+const ALERT_HISTORY_DAYS = 28
+const ALERT_MIN_DAYS = 7
+const ALERT_MIN_WEEKDAYS = 3
+
+const median = (values) => {
+    if (!values.length) return 0
+    const sorted = values.slice().sort((a, b) => a - b)
+    const mid = sorted.length >> 1
+    return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+}
+
+/**
+ * Anomalies of one finished day compared with the days before (no database access).
+ *
+ * The usual value is a median, so a single outlier (e.g. a bot peak) does not shift it for two weeks as
+ * an average does. A day must be unusual compared with the last 14 days and with the same weekdays
+ * (quiet weekends are no drop).
+ *
+ * @param docs  daily docs {date, host, views, botViews, notFound, tv} of the day and the ALERT_HISTORY_DAYS before
+ * @param day   {year, month, day}
+ * @returns [{type, host, date, value, baseline, message}]
+ */
+export const detectAnomalies = (docs, day) => {
+    const yKey = dateKey(day)
+    const byHost = {}
+    docs.forEach(doc => (byHost[doc.host] || (byHost[doc.host] = {}))[doc.date] = doc)
+    // the summary tells which days are rolled up: a host without a doc on such a day had no traffic
+    const summary = byHost[ALL_HOSTS] || {}
+    const history = []
+    for (let i = 1; i <= ALERT_HISTORY_DAYS; i++) {
+        const date = dateKey(addDays(day, -i))
+        if (summary[date]) history.push({date, ago: i, tv: summary[date].tv || 1})
+    }
+    const version = summary[yKey] ? summary[yKey].tv || 1 : history.length ? history[0].tv : 1
+    const [, month, dayOfMonth] = yKey.split('-').map(Number)
+    const dayLabel = `${dayOfMonth}.${month}.`
+    const empty = {views: 0, botViews: 0, notFound: 0}
+    const share = d => (d.views + d.botViews) > 0 ? d.botViews / (d.views + d.botViews) : 0
+
+    const alerts = []
+    for (const host of Object.keys(byHost)) {
+        const own = byHost[host]
+        const y = own[yKey] || empty
+        const firstDate = Object.keys(own).sort()[0]
+        const before = history.filter(h => h.date >= firstDate).map(h => ({...h, doc: own[h.date] || empty}))
+        if (before.length < ALERT_MIN_DAYS) continue
+
+        // usual range of a value: {low, high} of both medians
+        const usual = (days, value) => {
+            const values = [median(days.filter(d => d.ago <= ALERT_BASE_DAYS).map(d => value(d.doc)))]
+            const weekdays = days.filter(d => d.ago % 7 === 0)
+            if (weekdays.length >= ALERT_MIN_WEEKDAYS) values.push(median(weekdays.map(d => value(d.doc))))
+            return {low: Math.min(...values), high: Math.max(...values)}
+        }
+        const views = usual(before, d => d.views)
+        if (views.high < ALERT_MIN_VIEWS) continue
+
+        const label = host === ALL_HOSTS ? 'Alle Websites' : host
+        const add = (type, value, baseline, text) =>
+            alerts.push({host, date: yKey, type, value, baseline: Math.round(baseline), message: `${label}: ${text}`})
+
+        // the new bot detection moves page views to bots: bot share and drop are only compared
+        // with days of the same tracking version (no false alerts in the weeks after the switch)
+        const same = before.filter(d => d.tv === version)
+        const sameVersion = same.filter(d => d.ago <= ALERT_BASE_DAYS).length >= ALERT_MIN_DAYS
+        const sameViews = sameVersion ? usual(same, d => d.views) : null
+        if (sameVersion && y.views < sameViews.low * 0.3) {
+            add('traffic_drop', y.views, sameViews.low,
+                `nur ${y.views} Seitenaufrufe am ${dayLabel} (üblich ${Math.round(sameViews.low)}).`)
+        } else if (y.views > views.high * 3 && y.views - views.high > 500) {
+            add('traffic_spike', y.views, views.high,
+                `${y.views} Seitenaufrufe am ${dayLabel}, üblich sind ${Math.round(views.high)}. Unerkannte Bots?`)
+        }
+        const notFound = usual(before, d => d.notFound)
+        if (y.notFound > Math.max(30, notFound.high * 3)) {
+            add('notfound_spike', y.notFound, notFound.high,
+                `${y.notFound} Fehlerseiten (404) am ${dayLabel} (üblich ${Math.round(notFound.high)}). Kaputte Links?`)
+        }
+        if (sameVersion && y.botViews > 500) {
+            const botShare = usual(same, share)
+            if (share(y) > botShare.high + 0.25) {
+                add('bot_spike', Math.round(share(y) * 100), botShare.high * 100,
+                    `Bot-Anteil ${Math.round(share(y) * 100)}% am ${dayLabel} (üblich ${Math.round(botShare.high * 100)}%).`)
+            }
+        }
+    }
+    // most important first: all hosts, then by host
+    return alerts.sort((a, b) => (a.host === ALL_HOSTS ? -1 : 0) - (b.host === ALL_HOSTS ? -1 : 0))
+}
 
 /**
  * Checks for anomalies and stores them in UserTrackingAlert (shown in the dashboard).
  * writeLog(alert) creates the Log entry (passed in by the cronjob, it has the GenericResolver).
  *
  *   tracking_stopped  no tracking entry in the last 60 minutes (7-23 h, max. once per 6 hours)
- *   traffic_drop      views of yesterday < 30% of the average of the 14 days before
- *   traffic_spike     views > 3x the average (and at least 500 more)
- *   notfound_spike    404 > 3x the average (and at least 30)
- *   bot_spike         bot share 25 percent points above the average (and at least 500 bot requests)
+ *   traffic_drop      views of yesterday < 30% of the usual value (see detectAnomalies)
+ *   traffic_spike     views > 3x the usual value (and at least 500 more)
+ *   notfound_spike    404 > 3x the usual value (and at least 30)
+ *   bot_spike         bot share 25 percent points above the usual value (and at least 500 bot requests)
  */
 export const checkAlerts = async (db, {writeLog, now = new Date()} = {}) => {
     const alerts = []
@@ -706,49 +799,11 @@ export const checkAlerts = async (db, {writeLog, now = new Date()} = {}) => {
     const yKey = dateKey(yesterday)
     const state = await db.collection(STATE_COLLECTION).findOne({date: yKey})
     if (state && state.final && !state.alertsChecked) {
-        const fromKey = dateKey(addDays(yesterday, -14))
         const docs = await db.collection(DAILY_COLLECTION).find(
-            {date: {$gte: fromKey, $lte: yKey}},
-            {projection: {date: 1, host: 1, views: 1, botViews: 1, notFound: 1, tv: 1}}
+            {date: {$gte: dateKey(addDays(yesterday, -ALERT_HISTORY_DAYS)), $lte: yKey}},
+            {projection: {_id: 0, date: 1, host: 1, views: 1, botViews: 1, notFound: 1, tv: 1}}
         ).toArray()
-        const byHost = {}
-        docs.forEach(doc => (byHost[doc.host] || (byHost[doc.host] = [])).push(doc))
-        const daily = []
-        for (const host of Object.keys(byHost)) {
-            const list = byHost[host]
-            const y = list.find(d => d.date === yKey) || {views: 0, botViews: 0, notFound: 0}
-            const before = list.filter(d => d.date !== yKey)
-            // at least 7 days of history
-            if (before.length < 7) continue
-            const avg = f => before.reduce((s, d) => s + (d[f] || 0), 0) / 14
-            const avgViews = avg('views')
-            if (avgViews < ALERT_MIN_VIEWS) continue
-            const share = d => (d.views + d.botViews) > 0 ? d.botViews / (d.views + d.botViews) : 0
-            const avgShare = before.reduce((s, d) => s + share(d), 0) / before.length
-            const label = host === ALL_HOSTS ? 'Alle Websites' : host
-            const base = {host, date: yKey}
-            // the new bot detection moves page views to bots: bot share and drop are only compared
-            // with days of the same tracking version (no false alerts in the weeks after the switch)
-            const sameVersion = before.filter(d => (d.tv || 1) === (y.tv || 1)).length >= 7
-            if (sameVersion && y.views < avgViews * 0.3) {
-                daily.push({...base, type: 'traffic_drop', value: y.views, baseline: Math.round(avgViews),
-                    message: `${label}: nur ${y.views} Seitenaufrufe am ${yKey} (Durchschnitt ${Math.round(avgViews)}).`})
-            } else if (y.views > avgViews * 3 && y.views - avgViews > 500) {
-                daily.push({...base, type: 'traffic_spike', value: y.views, baseline: Math.round(avgViews),
-                    message: `${label}: ${y.views} Seitenaufrufe am ${yKey}, ${Math.round(y.views / avgViews)}x mehr als üblich (${Math.round(avgViews)}). Unerkannte Bots?`})
-            }
-            const avgNotFound = avg('notFound')
-            if (y.notFound > Math.max(30, avgNotFound * 3)) {
-                daily.push({...base, type: 'notfound_spike', value: y.notFound, baseline: Math.round(avgNotFound),
-                    message: `${label}: ${y.notFound} Fehlerseiten (404) am ${yKey} (Durchschnitt ${Math.round(avgNotFound)}). Kaputte Links?`})
-            }
-            if (sameVersion && share(y) > avgShare + 0.25 && y.botViews > 500) {
-                daily.push({...base, type: 'bot_spike', value: Math.round(share(y) * 100), baseline: Math.round(avgShare * 100),
-                    message: `${label}: Bot-Anteil ${Math.round(share(y) * 100)}% am ${yKey} (üblich ${Math.round(avgShare * 100)}%).`})
-            }
-        }
-        // most important first: all hosts, then by host
-        daily.sort((a, b) => (a.host === ALL_HOSTS ? -1 : 0) - (b.host === ALL_HOSTS ? -1 : 0))
+        const daily = detectAnomalies(docs, yesterday)
         alerts.push(...daily.slice(0, ALERT_MAX_PER_DAY))
         await db.collection(STATE_COLLECTION).updateOne({date: yKey}, {$set: {alertsChecked: true}})
     }
@@ -782,8 +837,8 @@ const listAlerts = async (db, {hosts, fromKey, isAdmin = false}) => {
     try {
         return (await db.collection(ALERT_COLLECTION).find(
             {date: {$gte: fromKey}, host: {$in: hostFilter}},
-            {projection: {_id: 0, type: 1, host: 1, date: 1, message: 1}}
-        ).sort({createdAt: -1}).limit(20).toArray())
+            {projection: {_id: 0, type: 1, host: 1, date: 1, message: 1, value: 1, baseline: 1}}
+        ).sort({createdAt: -1}).limit(100).toArray())
     } catch (e) {
         return []
     }
