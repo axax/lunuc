@@ -6,6 +6,7 @@
  * - startNodeUpdate:  shell/update-node.sh (nvm install, npm rebuild, PATH in the lunuc-*.service files, restart)
  * - startMongoUpdate: shell/update-mongodb.sh (apt, one release series at a time, optional mongodump before)
  * - setMongoFeatureCompatibility: after a major upgrade of MongoDB
+ * - startCertbotUpdate: shell/update-certbot.sh (apt, snap or pip), button in the cms page system/hostrules
  *
  * The scripts run like the system update (api/util/systemUpdate.mjs -> launchTask): own systemd unit,
  * same log and status, only one task at a time.
@@ -251,6 +252,9 @@ export const startMongoUpdate = async ({db, series, backup}) => {
         throw e
     }
 }
+
+/** the script decides itself how to install it and does nothing if certbot is new enough. Rights: checked by the caller */
+export const startCertbotUpdate = () => launchTask('certbot')
 
 /** only to the release series of the running server (the step after a major upgrade) */
 export const setMongoFeatureCompatibility = async ({db, version}) => {

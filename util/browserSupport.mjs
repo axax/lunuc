@@ -95,6 +95,10 @@ export const needsInsecureHttp = (ua = {}) => isBelow(MIN_TLS_VERSION, ua.browse
 
 const SSR_FALLBACK_COOKIE_REGEX = new RegExp('(?:^|;\\s*)' + SSR_FALLBACK_COOKIE + '=1(?:;|$)')
 
+// true for the admin, with or without language (/admin, /en/admin/types)
+export const isAdminPath = (pathname, adminBaseUrl) =>
+    ((pathname || '').replace(/^\/[a-z]{2}(?=\/)/, '') + '/').startsWith(adminBaseUrl + '/')
+
 // true if the browser asked for the server side rendered page itself (cookie of the index html script)
 export const hasSsrFallbackCookie = (req) => {
     const cookie = req.headers && req.headers.cookie

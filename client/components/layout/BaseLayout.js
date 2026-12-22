@@ -25,6 +25,7 @@ import {UIProvider, THEME_KEY, setThemeName, useThemeName} from 'ui/admin'
 import 'gen/extensions-client-admin'
 import {Link} from '../../util/route'
 import {useKeyValues, setKeyValue} from '../../util/keyvalue'
+import {getBaseLayoutVariables} from '../../util/keyvalueBase'
 import {
     CAPABILITY_MANAGE_TYPES,
     CAPABILITY_MANAGE_BACKUPS,
@@ -136,21 +137,7 @@ const BaseLayout = props => {
 
     const user = _app_.user
 
-    const keys = []
-    let useKeySettings = {}
-    if (user?.setting?.length > 0) {
-        user.setting.forEach(k => {
-            keys.push('BaseLayoutSettings-' + k._id)
-        })
-    }
-    if(user?.role?.setting?.length>0){
-        user.role.setting.forEach(k => {
-            keys.push('BaseLayoutSettings-' + k._id)
-        })
-        useKeySettings.global = true
-    }
-
-    keys.push('BaseLayoutSettings')
+    const {keys, ...useKeySettings} = getBaseLayoutVariables(user)
 
     const userKeys = useKeyValues(keys, useKeySettings)
 

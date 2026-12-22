@@ -1,5 +1,5 @@
 import {parseUserAgent} from '../../util/userAgent.mjs'
-import {needsInsecureHttp, needsServerSideRendering, hasSsrFallbackCookie} from '../../util/browserSupport.mjs'
+import {needsInsecureHttp, needsServerSideRendering, hasSsrFallbackCookie, isAdminPath} from '../../util/browserSupport.mjs'
 
 const UA = {
     ie6: 'Mozilla/4.0 (compatible; MSIE 6.0; Windows NT 5.1; SV1)',
@@ -96,5 +96,14 @@ describe('browserSupport', () => {
         expect(hasSsrFallbackCookie({headers: {cookie: 'lunucSsr=1; a=b'}})).toBe(true)
         expect(hasSsrFallbackCookie({headers: {cookie: 'xlunucSsr=1'}})).toBe(false)
         expect(hasSsrFallbackCookie({headers: {}})).toBe(false)
+    })
+
+    it('detects the admin with and without language', () => {
+        for (const path of ['/admin', '/admin/', '/admin/types/User', '/en/admin', '/en/admin/cms']) {
+            expect([path, isAdminPath(path, '/admin')]).toEqual([path, true])
+        }
+        for (const path of ['/', '', undefined, '/administration', '/en', '/en/administration', '/shop/admin', '/engadmin']) {
+            expect([path, isAdminPath(path, '/admin')]).toEqual([path, false])
+        }
     })
 })

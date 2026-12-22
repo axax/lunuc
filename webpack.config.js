@@ -46,6 +46,8 @@ const PACKAGE_JSON = require('./package.json')
 const readSsrFallbackScript = () => {
     const html = fs.readFileSync(path.join(__dirname, 'util/ssrFallbackScript.html'), 'utf8')
         .replace(/^<!--[\s\S]*?-->\s*/, '').trim()
+        // part of a regular expression: escape the slashes
+        .replace(/__ADMIN_BASE_URL__/g, () => ((APP_CONFIG.options || {}).ADMIN_BASE_URL || '/admin').replace(/\//g, '\\/'))
     try {
         const code = /^<script>([\s\S]*)<\/script>$/.exec(html)[1]
         const result = require('terser').minify_sync(code, {ie8: true, ecma: 5, format: {comments: false}})
@@ -176,9 +178,11 @@ const config = {
     output: {
         path: path.resolve(__dirname, 'build'),
         filename: '[name].bundle.js',
+        // production: [id] instead of [name], otherwise the runtime in main.bundle.js contains a map with the
+        // names of all chunks (~300 bytes brotli)
         chunkFilename: DEV_MODE
             ? '[name].bundle.js?v=' + BUILD_NUMBER
-            : '[name].[contenthash:8].bundle.js',
+            : '[id].[contenthash:8].bundle.js',
 
         publicPath: '/'
     },

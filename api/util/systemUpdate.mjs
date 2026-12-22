@@ -13,7 +13,7 @@
  * (systemd-run --unit=lunuc-update). The fixed unit name also guarantees that only one update runs at a time.
  * Without systemd (docker, dev machine) start.sh is spawned as detached process.
  *
- * launchTask is also used for the node / mongodb update (api/util/systemRuntime.mjs): same unit, log and
+ * launchTask is also used for the node / mongodb / certbot update (api/util/systemRuntime.mjs): same unit, log and
  * status file, so there is always only one of them running and the admin ui shows all of them the same way.
  *
  * Root / sudo is detected automatically:
@@ -35,7 +35,8 @@ export const UPDATE_DIR = path.join(ROOT_DIR, 'local_tmp', 'update')
 const TASK_SCRIPTS = {
     update: {file: path.join(ROOT_DIR, 'shell', 'start.sh'), shell: '/bin/sh'},
     node: {file: path.join(ROOT_DIR, 'shell', 'update-node.sh'), shell: '/bin/bash'},
-    mongodb: {file: path.join(ROOT_DIR, 'shell', 'update-mongodb.sh'), shell: '/bin/bash'}
+    mongodb: {file: path.join(ROOT_DIR, 'shell', 'update-mongodb.sh'), shell: '/bin/bash'},
+    certbot: {file: path.join(ROOT_DIR, 'shell', 'update-certbot.sh'), shell: '/bin/bash'}
 }
 const LOG_FILE = path.join(UPDATE_DIR, 'update.log')
 const STATUS_FILE = path.join(UPDATE_DIR, 'status.json')

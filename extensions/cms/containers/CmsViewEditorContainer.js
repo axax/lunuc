@@ -57,9 +57,9 @@ import {
 } from '../constants/index.mjs'
 import {
     setPropertyByPath,
-    findSegmentByKeyOrPath,
     findObjectsByAttributeValue, isTrue, isString
 } from '../../../client/util/json.mjs'
+import {findSegmentByKeyOrPath} from '../../../client/util/jsonEditor.mjs'
 import {_t} from '../../../util/i18n.mjs'
 import config from 'gen/config-client'
 import {getFormFieldsByType} from '../../../util/typesAdmin.mjs'

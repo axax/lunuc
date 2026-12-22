@@ -6,12 +6,39 @@ const {ADMIN_BASE_URL} = config
 import {lazy} from 'client/components/Async'
 import {
     CAPABILITY_ACCESS_ADMIN_PAGE
-} from 'util/capabilities.mjs'
+} from 'util/capabilitiesMain.mjs'
 import {scrollByHash} from '../../../extensions/cms/util/urlUtil'
 import {RouteHistory} from '../../util/route'
 import Util from '../../util/index.mjs'
+import {client} from '../../middleware/graphql'
+import {QUERY_KEY_VALUES, getBaseLayoutVariables} from '../../util/keyvalueBase'
 
-const BaseLayout = lazy(() => import(/* webpackChunkName: "admin" */ '../../components/layout/BaseLayout'), {asyncKey: 'BaseLayout'})
+const loadBaseLayout = () => import(/* webpackChunkName: "admin" */ '../../components/layout/BaseLayout')
+const BaseLayout = lazy(loadBaseLayout, {asyncKey: 'BaseLayout'})
+
+// start to load the admin chunk while the user data is still loading (UserDataContainer.js)
+export const preloadAdminChunk = () => {
+    if ((location.pathname + '/').indexOf(_app_.contextPath + ADMIN_BASE_URL + '/') === 0) {
+        loadBaseLayout().catch(() => {
+            // Async.js loads it again (with retries) when the layout is rendered
+        })
+    }
+}
+
+// load the key values of a route while the admin chunk is still loading, instead of one after the other
+// once the components are mounted. route.keyValues: keys that the component of the route requests with withKeyValues
+const preloadKeyValues = (route, hasBaseLayout) => {
+    const preload = variables => client.preload({query: QUERY_KEY_VALUES, variables})
+    // not during the render: a request changes the state of the app (network status)
+    Promise.resolve().then(() => {
+        if (hasBaseLayout) {
+            preload(getBaseLayoutVariables(_app_.user))
+        }
+        if (route.keyValues) {
+            preload({keys: route.keyValues})
+        }
+    })
+}
 
 const BlankLayout = lazy(() => import(/* webpackChunkName: "admin" */ '../../components/layout/BlankLayout'), {asyncKey: 'BlankLayout'})
 
@@ -41,9 +68,10 @@ class Routes extends React.Component {
         {path: ADMIN_BASE_URL + '/login', component: LoginContainer, layout: BlankLayout},
         {path: ADMIN_BASE_URL + '/logout', component: LogoutContainer, layout: BlankLayout},
         {path: ADMIN_BASE_URL + '/signup', component: SignUpContainer, layout: BlankLayout},
-        {exact: true, private: true, path: ADMIN_BASE_URL + '/typesblank/:type*', component: TypesContainer,
+        {exact: true, private: true, path: ADMIN_BASE_URL + '/typesblank/:type*', component: TypesContainer, keyValues: ['TypesContainerSettings'],
             layout: BlankLayout, layoutProps: {style:{margin:'1rem'}}},
-        {exact: true, private: true, path: ADMIN_BASE_URL + '/types/:type*', component: TypesContainer, layout: BaseLayout},
+        {exact: true, private: true, path: ADMIN_BASE_URL + '/types/:type*', component: TypesContainer, layout: BaseLayout,
+            keyValues: ['TypesContainerSettings']},
         {private: true, path: ADMIN_BASE_URL + '/profile', component: UserProfileContainer, layout: BaseLayout},
         {private: true, path: ADMIN_BASE_URL + '/system', component: SystemContainer, layout: BaseLayout},
         // the backups are a tab of the system page now (/system/backup), the old url still works
@@ -150,8 +178,11 @@ class Routes extends React.Component {
                     }
 
                     if(comp){
-                        if(route.layout){
-                            let Layout = route.layout === 'base' ? BaseLayout : route.layout
+                        const Layout = route.layout === 'base' ? BaseLayout : route.layout
+                        if (user.isAuthenticated && (route.keyValues || Layout === BaseLayout)) {
+                            preloadKeyValues(route, Layout === BaseLayout)
+                        }
+                        if(Layout){
                             return <Layout {...route.layoutProps}>{comp}</Layout>
                         }
                         return comp

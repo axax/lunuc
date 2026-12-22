@@ -1,12 +1,20 @@
-import {NO_SESSION_KEY_VALUES} from 'client/constants/index.mjs'
 import {useMemo} from 'react'
 import {client, useQuery} from '../middleware/graphql'
 import {parseOrElse} from './json.mjs'
+import {
+    QUERY_KEY_VALUES,
+    QUERY_SET_KEY_VALUE,
+    QUERY_KEY_VALUES_GLOBAL,
+    QUERY_SET_KEY_VALUE_GLOBAL
+} from './keyvalueBase'
 
-export const QUERY_KEY_VALUES = 'query keyValues($keys:[String],$global:Boolean){keyValues(keys:$keys,global:$global){limit offset total results{key value status createdBy{_id username}}}}'
-export const QUERY_SET_KEY_VALUE = 'mutation setKeyValue($key:String!,$value:String){setKeyValue(key:$key,value:$value){key value status createdBy{_id username}}}'
-export const QUERY_KEY_VALUES_GLOBAL = 'query keyValueGlobals($keys:[String]){keyValueGlobals(keys:$keys){limit offset total results{key value status}}}'
-export const QUERY_SET_KEY_VALUE_GLOBAL = 'mutation setKeyValueGlobal($key:String!,$value:String){setKeyValueGlobal(key:$key,value:$value){key value status}}'
+export {
+    QUERY_KEY_VALUES,
+    QUERY_SET_KEY_VALUE,
+    QUERY_KEY_VALUES_GLOBAL,
+    QUERY_SET_KEY_VALUE_GLOBAL
+}
+export {getKeyValueFromLS, getKeyValuesFromLS, setKeyValueToLS} from './keyvalueBase'
 
 export const useKeyValues = (keys, options, keyName = 'keyValues') => {
     const {data, loading} = useQuery(keyName === 'keyValues' ? QUERY_KEY_VALUES : QUERY_KEY_VALUES_GLOBAL, {variables: {keys,...options}})
@@ -84,39 +92,4 @@ export const setKeyValue = ({key, value, clearCache, global, cacheVariables}) =>
         mutation: global?QUERY_SET_KEY_VALUE_GLOBAL:QUERY_SET_KEY_VALUE,
         variables
     })
-}
-
-export const getKeyValueFromLS = (key) => {
-    const kv = getKeyValuesFromLS()
-
-    return parseOrElse(kv[key])
-}
-
-export const getKeyValuesFromLS = () => {
-    const kvServer = getValuesFromLocalStorageAsJson(NO_SESSION_KEY_VALUES + '_SERVER'),
-        kvClient = getValuesFromLocalStorageAsJson(NO_SESSION_KEY_VALUES)
-    return Object.assign({}, kvClient, kvServer)
-}
-
-export const setKeyValueToLS = ({key, value, server}) => {
-    if (!_app_.noStorage) {
-        const localStorageKey = NO_SESSION_KEY_VALUES + (server ? '_SERVER' : '')
-
-        const kv = getValuesFromLocalStorageAsJson(localStorageKey)
-        kv[key] = value
-
-        localStorage.setItem(localStorageKey, JSON.stringify(kv))
-    }
-}
-
-const getValuesFromLocalStorageAsJson = (localStorageKey) => {
-    let json = {}
-    if (!_app_.noStorage) {
-        const kv = localStorage.getItem(localStorageKey)
-        if (kv) {
-            json = parseOrElse(kv,{})
-        }
-    }
-
-    return json
 }

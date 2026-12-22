@@ -95,8 +95,13 @@ Hook.on('appready', ({app, db}) => {
     // {slug: pwa} of all pages with app settings, for the html of the web server. Few entries
     app.get(PAGE_APPS_PATH, async (req, res) => {
         try {
+            // the html of editors waits for this list: entries without app (e.g. only seo) are filtered by the
+            // database instead of loading all values. Same condition as in getPageApp (string without "pwa")
             const entries = await db.collection('KeyValueGlobal').find(
-                {key: {$regex: '^' + PAGE_APP_KEY_PREFIX}},
+                {
+                    key: {$regex: '^' + PAGE_APP_KEY_PREFIX},
+                    $or: [{value: {$regex: '"pwa"'}}, {value: {$not: {$type: 'string'}}}]
+                },
                 {projection: {key: 1, value: 1}}).toArray()
             const pageApps = {}
             for (const entry of entries) {

@@ -8,7 +8,8 @@ import {
     CAPABILITY_MANAGE_USER_ROLE,
     getAllCapabilites
 } from './capabilities.mjs'
-import {getTypes, resetTypes, getBulkEditSubPathConfig} from './types.mjs'
+import {getTypes, resetTypes} from './types.mjs'
+import {getBulkEditSubPathConfig} from './bulkEditSubPath.mjs'
 import {_t} from './i18n.mjs'
 import extensionsPrivate from '../gensrc/extensions-private.mjs'
 import extensions from '../gensrc/extensions.mjs'

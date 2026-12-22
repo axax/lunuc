@@ -1,5 +1,6 @@
 import React from 'react'
 import {client} from '../middleware/graphql'
+import {preloadAdminChunk} from '../components/routing/Routes'
 
 class UserDataContainer extends React.Component {
 
@@ -50,6 +51,9 @@ class UserDataContainer extends React.Component {
     }
 
     componentDidMount() {
+        if (this.state.hasAuth) {
+            preloadAdminChunk()
+        }
         this.getUserData()
     }
 

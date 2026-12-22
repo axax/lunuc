@@ -26,9 +26,9 @@ import {
     findObjectsByAttributeValue,
     isString,
     propertyByPath,
-    setPropertyByPath,
-    sortJsonKeysDesc
+    setPropertyByPath
 } from '../../../client/util/json.mjs'
+import {sortJsonKeysDesc} from '../../../client/util/jsonEditor.mjs'
 import {
     getComponentByKey,
     addComponent,

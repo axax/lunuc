@@ -14,7 +14,7 @@ import {
     QUERY_SET_KEY_VALUE_GLOBAL,
     setKeyValueToLS,
     getKeyValueFromLS, QUERY_KEY_VALUES_GLOBAL
-} from '../../../client/util/keyvalue'
+} from '../../../client/util/keyvalueBase'
 import {NO_SESSION_KEY_VALUES} from '../../../client/constants/index.mjs'
 
 

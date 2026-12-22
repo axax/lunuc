@@ -6,12 +6,16 @@
     /* Fallback to the server side rendered page for browsers that can't run the ES5 bundle:
        ES5 basics missing or an error in the bundle / polyfills before the app has started.
        Sets the cookie util/browserSupport.mjs SSR_FALLBACK_COOKIE and reloads.
+       ES5 basics missing: for the whole session. Error at the start: in a current browser this is a
+       broken build, so only for 10 minutes - the browser gets the app again once it is fixed.
+       Never in the admin after an error: it is of no use without javascript, and the error would be hidden.
+       __ADMIN_BASE_URL__ is replaced at build time (webpack.config.js).
        ES3 syntax only: this has to run in every browser that runs javascript at all */
     (function (w, d) {
         var c = 'lunucSsr=1', ok
-        function ssr() {
+        function ssr(maxAge) {
             if (w.__lunucAppStarted || navigator.webdriver || d.cookie.indexOf(c) >= 0) return
-            d.cookie = c + ';path=/'
+            d.cookie = c + ';path=/' + (maxAge ? ';max-age=' + maxAge : '')
             // cookies disabled: no reload, otherwise it would loop
             if (d.cookie.indexOf(c) >= 0) w.location.reload(true)
         }
@@ -27,10 +31,12 @@
             ssr()
             return
         }
+        // with or without language (/en/admin)
+        if (/^(\/[a-z]{2})?__ADMIN_BASE_URL__(\/|$)/.test(w.location.pathname)) return
         var prev = w.onerror
         w.onerror = function (msg, src) {
             /* only errors of our own scripts (not analytics etc., cross origin errors have no src) */
-            if (src && (src.indexOf('.bundle.js') >= 0 || src.indexOf('/polyfill/') >= 0 || src.indexOf('/legacyjs') >= 0)) ssr()
+            if (src && (src.indexOf('.bundle.js') >= 0 || src.indexOf('/polyfill/') >= 0 || src.indexOf('/legacyjs') >= 0)) ssr(600)
             return prev ? prev.apply(this, arguments) : false
         }
     })(window, document)

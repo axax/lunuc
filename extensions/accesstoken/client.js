@@ -1,7 +1,7 @@
 import Hook from 'util/hook.cjs'
 import config from 'gen/config-client'
 import {lazy} from 'client/components/Async'
-import {CLI_LOGIN_PATH, MCP_LOGIN_PATH} from './constants.mjs'
+import {CLI_LOGIN_PATH, MCP_LOGIN_PATH} from './loginPaths.mjs'
 
 const {ADMIN_BASE_URL} = config
 const CliLoginContainer = lazy(() => import(/* webpackChunkName: "admin" */ './containers/CliLoginContainer'))

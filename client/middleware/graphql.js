@@ -241,6 +241,8 @@ export const clearFetchById = (id) => {
 }
 
 const FETCHING_BY_CACHEKEY = {}
+// data loaded with client.preload that no component has used yet, see useQuery
+const PRELOADED = {}
 
 // silent: errors are only passed to the caller (rejected), no global error message (e.g. polling while the api restarts)
 export const finalFetch = ({type = RequestType.query, cacheKey, id, timeout, query, variables, hiddenVariables, fetchPolicy = CACHE_FIRST, lang, headersExtra, retries = 1, silent = false}) => {
@@ -612,6 +614,23 @@ export const client = {
     query: ({query, variables, fetchPolicy, timeout, id, silent}) => {
         return finalFetch({id, timeout, query, variables, fetchPolicy, silent})
     },
+    // load a query into the cache before the component that needs it is mounted (e.g. while its chunk is loading).
+    // The variables must be the same as in the component, otherwise the cache key does not match
+    preload: ({query, variables}) => {
+        const cacheKey = getCacheKey({query, variables})
+        if (FETCHING_BY_CACHEKEY[cacheKey] || client.readQuery({cacheKey})) {
+            return
+        }
+        const promise = finalFetch({cacheKey, query, variables})
+        promise.then(res => {
+            // if a component already shares the request, there is nothing left to hand over
+            if (promise._refCount === 1) {
+                PRELOADED[cacheKey] = res.data
+            }
+        }).catch(() => {
+            // already reported by finalFetch, the component requests the data itself
+        })
+    },
     clearCacheWith: ({start}) => {
         const clearedKeys = []
         Object.keys(CACHE_QUERIES).forEach(key => {
@@ -974,7 +993,9 @@ export const useQuery = (query, {variables, hiddenVariables, fetchPolicy = CACHE
         currentData = client.readQuery({cacheKey})
         setUpWsIfNeeded(currentData)
     }
-    const initialLoading = (_app_.ssr || skip || (fetchPolicy === 'cache-first' && currentData)) ? false : true
+    // just preloaded and unchanged since then: cache-and-network does not need to request it again
+    const isPreloaded = currentData && PRELOADED[cacheKey] === currentData
+    const initialLoading = (_app_.ssr || skip || isPreloaded || (fetchPolicy === 'cache-first' && currentData)) ? false : true
     const initialData = {
         cacheKey,
         data: currentData,
@@ -1011,6 +1032,9 @@ export const useQuery = (query, {variables, hiddenVariables, fetchPolicy = CACHE
     useEffect(() => {
         // the shared in-flight promise, released (not aborted) on cleanup
         let pending
+
+        // only the first component uses the preloaded data without a request
+        delete PRELOADED[cacheKey]
 
         // FIX: Funktionales Update verhindert das Einfrieren von veralteten State-Closures (Stale Closures) im Watcher
         // The callback is kept in a variable so exactly THIS watcher can be removed

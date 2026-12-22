@@ -34,7 +34,7 @@ const isValidAdminRequest = async (req) => {
     return !!validated.id
 }
 import {isLetsEncryptAgent, parseUserAgent} from '../util/userAgent.mjs'
-import {hasSsrFallbackCookie, needsInsecureHttp} from '../util/browserSupport.mjs'
+import {hasSsrFallbackCookie, isAdminPath, needsInsecureHttp} from '../util/browserSupport.mjs'
 import {TRACK_IP_HEADER, WEB_PARSER_HEADER} from '../api/constants/index.mjs'
 import {parseCookies} from '../api/util/parseCookies.mjs'
 import {isValidVersion} from '../api/util/versionOverlay.mjs'
@@ -520,6 +520,18 @@ const sendVersionFromUrl = ({req, res, parsedUrl, urlPathname, hostrule}) => {
     return true
 }
 
+// A browser that should be able to run the client bundle asked for the server side rendered page: the
+// bundle probably fails at the start (broken build) and visitors only see the page without javascript.
+// At most one warning per minute, every page view of these browsers ends up here
+let lastSsrFallbackWarning = 0
+const warnSsrFallback = (req, agent) => {
+    const now = Date.now()
+    if (now - lastSsrFallbackWarning > 60000) {
+        lastSsrFallbackWarning = now
+        console.warn(`SSR fallback: client bundle did not start in a supported browser - broken build? http${req.isHttps ? 's' : ''}://${req.headers.host}${req.url} - ${agent}`)
+    }
+}
+
 const sendIndexFile = async ({req, res, urlPathname, remoteAddress, hostrule, host, parsedUrl, geoResult}) => {
 
     const agent = req.headers['user-agent']
@@ -582,9 +594,11 @@ const sendIndexFile = async ({req, res, urlPathname, remoteAddress, hostrule, ho
 
     // the browser couldn't run the client bundle and asked for the server side rendered page
     // (inline script of index.html / index.min.html, see util/browserSupport.mjs).
-    // Never for the prerendering itself - it would render itself again
-    if (!noJsRendering && !req.headers[WEB_PARSER_HEADER] && hasSsrFallbackCookie(req)) {
+    // Never for the prerendering itself - it would render itself again. Never for the admin: it is of no
+    // use without javascript (browsers known to be too old have noJsRendering already)
+    if (!noJsRendering && !req.headers[WEB_PARSER_HEADER] && hasSsrFallbackCookie(req) && !isAdminPath(urlPathname, config.ADMIN_BASE_URL)) {
         noJsRendering = true
+        warnSsrFallback(req, agent)
     }
 
     if (noJsRendering || parsedUrl.query.__ssr === '1') {

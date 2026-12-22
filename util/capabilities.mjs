@@ -1,4 +1,5 @@
 import Hook from './hook.cjs'
+import {CAPABILITY_ACCESS_ADMIN_PAGE} from './capabilitiesMain.mjs'
 
 
 /*
@@ -6,7 +7,7 @@ import Hook from './hook.cjs'
  */
 
 export const CAPABILITY_VIEW_APP = 'view_app'
-export const CAPABILITY_ACCESS_ADMIN_PAGE = 'access_admin_page'
+export {CAPABILITY_ACCESS_ADMIN_PAGE}
 export const CAPABILITY_MANAGE_TYPES = 'manage_types'
 export const CAPABILITY_MANAGE_KEYVALUES = 'manage_keyvalues'
 export const CAPABILITY_MANAGE_OTHER_USERS = 'manage_other_users'

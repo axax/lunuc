@@ -2,7 +2,8 @@ import React from 'react'
 import styled from '@emotion/styled'
 import {alpha} from '@mui/material/styles'
 import {
-    SimpleAutosuggest
+    SimpleAutosuggest,
+    TextField
 } from 'ui/admin'
 import {_t} from '../../../util/i18n.mjs'
 
@@ -112,9 +113,45 @@ export const loadOptions = async (input) => {
     return options
 }
 
-const GlobalSearch = props => {
+// same size as the input of the Autocomplete (MuiAutocomplete.inputRoot in themeBuilder.js)
+const placeholderSx = {
+    margin: 0,
+    width: '100%',
+    '& .MuiInputBase-root': {padding: '4px 9px'},
+    '& .MuiInputBase-input': {lineHeight: 1.5, flexGrow: 1}
+}
 
-    return <SearchWrapper><SimpleAutosuggest
+// touch devices have no hover before the tap -> the real input right away
+const hasHover = () => !!window.matchMedia && window.matchMedia('(hover: hover)').matches
+
+const GlobalSearch = props => {
+    // The Autocomplete reads the width of its input in every render, also when it is closed (forced layout).
+    // So only a plain input is rendered until the mouse is over it or it gets the focus
+    const [active, setActive] = React.useState(() => !hasHover())
+    const wrapperRef = React.useRef()
+    const takeFocus = React.useRef(false)
+
+    React.useLayoutEffect(() => {
+        if (active && takeFocus.current) {
+            takeFocus.current = false
+            const input = wrapperRef.current && wrapperRef.current.querySelector('input')
+            if (input) {
+                input.focus()
+            }
+        }
+    }, [active])
+
+    if (!active) {
+        return <SearchWrapper key="placeholder" onMouseEnter={() => setActive(true)}>
+            <TextField fullWidth sx={placeholderSx} placeholder={_t('GlobalSearch.placeholder')}
+                       onFocus={() => {
+                           takeFocus.current = true
+                           setActive(true)
+                       }}/>
+        </SearchWrapper>
+    }
+
+    return <SearchWrapper key="search" ref={wrapperRef}><SimpleAutosuggest
         freeSolo
         search
         fullWidth
