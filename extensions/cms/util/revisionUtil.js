@@ -1,5 +1,6 @@
 import {client} from '../../../client/middleware/graphql'
 import Util from '../../../client/util/index.mjs'
+import {diffTexts} from './revisionTexts.mjs'
 
 /*
  * Helpers for the revision view of a cms page.
@@ -240,9 +241,9 @@ const toPlainText = (value, tr) => {
     return text.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim()
 }
 
-// text content of the template by path, and the number of elements
+// text contents of the template in document order, and the number of elements
 const extractTexts = (template, tr) => {
-    const texts = {}
+    const texts = []
     let elements = 0
     let json
     try {
@@ -250,12 +251,12 @@ const extractTexts = (template, tr) => {
     } catch (e) {
         return null
     }
-    const walk = (node, path) => {
+    const walk = (node) => {
         if (!node || typeof node !== 'object') {
             return
         }
         if (Array.isArray(node)) {
-            node.forEach((child, i) => walk(child, path + '.' + i))
+            node.forEach(walk)
             return
         }
         if (node.t !== undefined) {
@@ -266,18 +267,18 @@ const extractTexts = (template, tr) => {
             if (typeof value === 'string') {
                 const text = toPlainText(value, tr)
                 if (text) {
-                    texts[path + '.' + key] = text
+                    texts.push(text)
                 }
             } else if (value && typeof value === 'object') {
-                walk(value, path + '.' + key)
+                walk(value)
             }
         })
     }
-    walk(json, '')
+    walk(json)
     return {texts, elements}
 }
 
-    // every element of a template with its path (same paths = same position in both versions)
+// every element of a template with its path (same paths = same position in both versions)
 const walkElements = (template, callback) => {
     let json
     try {
@@ -387,9 +388,12 @@ const shortenChange = (from, to, max = 40) => {
     return {from: cut(from), to: cut(to)}
 }
 
+const shorten = (text, max = 60) => text.length > max ? text.substring(0, max) + '…' : text
+
 /**
  * what changed from prev to state, as short lines for the list and the dialog.
  * returns {texts: [{from,to}], lines: [string], fields: [field]}
+ * texts: a new text has no from, a removed one no to
  */
 export const summarizeChange = (prev, state, labels, onlyFields = REVISION_FIELDS) => {
     const result = {texts: [], lines: [], fields: []}
@@ -406,34 +410,26 @@ export const summarizeChange = (prev, state, labels, onlyFields = REVISION_FIELD
             result.fields.push(field)
         }
     })
-    let textsChanged = false
     const withTexts = (onlyFields.indexOf('template') >= 0 || onlyFields.indexOf('dataResolver') >= 0) &&
         !unknownBefore('template') && !unknownBefore('dataResolver')
     if (withTexts && (prev.template !== state.template || prev.dataResolver !== state.dataResolver)) {
         const a = extractTexts(prev.template, extractTranslations(prev.dataResolver)),
             b = extractTexts(state.template, extractTranslations(state.dataResolver))
         if (a && b) {
-            let added = 0, removed = 0
-            Object.keys(b.texts).forEach(path => {
-                if (a.texts[path] === undefined) {
-                    added++
-                } else if (a.texts[path] !== b.texts[path]) {
-                    result.texts.push(shortenChange(a.texts[path], b.texts[path]))
-                }
-            })
-            Object.keys(a.texts).forEach(path => {
-                if (b.texts[path] === undefined) removed++
+            const {changes: textChanges, moved} = diffTexts(a.texts, b.texts)
+            textChanges.forEach(({from, to}) => {
+                result.texts.push(from !== undefined && to !== undefined ? shortenChange(from, to) :
+                    {from: from && shorten(from), to: to && shorten(to)})
             })
             const elementDiff = b.elements - a.elements
             if (elementDiff > 0) {
                 result.lines.push(labels.elementsAdded(elementDiff))
             } else if (elementDiff < 0) {
                 result.lines.push(labels.elementsRemoved(-elementDiff))
-            } else if (added || removed) {
+            } else if (moved) {
                 result.lines.push(labels.textsMoved)
             }
-            textsChanged = result.texts.length > 0 || result.lines.length > 0
-            if (!textsChanged && prev.template !== state.template && onlyFields.indexOf('template') >= 0) {
+            if (result.texts.length === 0 && result.lines.length === 0 && prev.template !== state.template && onlyFields.indexOf('template') >= 0) {
                 // same structure and texts: which elements got other properties (link, image, css class ...)
                 const changes = elementDiff === 0 ? findPropertyChanges(prev.template, state.template, extractTranslations(state.dataResolver)) : []
                 if (changes.length > 0 && labels.propertyChanged) {
@@ -444,21 +440,16 @@ export const summarizeChange = (prev, state, labels, onlyFields = REVISION_FIELD
                 } else {
                     result.lines.push(labels.properties)
                 }
-                textsChanged = true
             }
         }
     }
-    result.fields.forEach(field => {
-        if (unknownBefore(field) || field === 'template' || (field === 'dataResolver' && textsChanged)) {
-            return
-        }
-        result.lines.push(labels.fieldChanged(field))
-    })
     return result
 }
 
 // language of the admin ui (the user setting), not the language of the page
-export const relativeTime = (time, lang = (_app_.user && _app_.user.language) || _app_.lang) => {
+export const uiLang = () => (_app_.user && _app_.user.language) || _app_.lang
+
+export const relativeTime = (time, lang = uiLang()) => {
     const diff = (time - Date.now()) / 1000
     const abs = Math.abs(diff)
     let rtf

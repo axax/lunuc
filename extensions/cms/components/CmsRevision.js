@@ -2,26 +2,20 @@ import {client} from '../../../client/middleware/graphql'
 import Util from '../../../client/util/index.mjs'
 import React from 'react'
 import {
-    Typography,
     SimpleSelect,
     SimpleDialog,
     Pagination,
     Stack,
     SimpleTab,
-    SimpleTabPanel,
     SimpleTabs,
-    Slider,
     Chip,
     Box,
-    Button,
-    LinearProgress,
-    SimpleSwitch
+    LinearProgress
 } from 'ui/admin'
 import Async from '../../../client/components/Async'
 import {alpha} from '@mui/material/styles'
 import {_t} from '../../../util/i18n.mjs'
 import JsonDomIFrame from './JsonDomIFrame'
-import RevisionCalendar from './RevisionCalendar'
 import {
     REVISION_FIELDS,
     CONTENT_FIELDS,
@@ -30,7 +24,8 @@ import {
     loadStates,
     summarizeChange,
     resolvedDataForState,
-    relativeTime
+    relativeTime,
+    uiLang
 } from '../util/revisionUtil'
 
 const CodeEditor = (props) => <Async {...props}
@@ -38,17 +33,21 @@ const CodeEditor = (props) => <Async {...props}
 
 // newest entries that are loaded for one page (only the meta data, the content is loaded on demand)
 const ENTRY_LIMIT = 1000
+// versions that are rendered in the list of the dialog, more when scrolling
+const LIST_STEP = 50
+// stepping quickly through the versions (key held down) only loads the one where it stops
+const LOAD_DELAY = 120
 
 const CODE_TYPES = {template: 'json', dataResolver: 'json', style: 'css', script: 'js', serverScript: 'js'}
 
 const fieldLabel = (field) => _t('CmsRevision.field.' + field)
+const fieldLabels = (fields) => fields.map(fieldLabel).join(', ')
 
 const summaryLabels = () => ({
     elementsAdded: (count) => _t('CmsRevision.elementsAdded', {count}),
     elementsRemoved: (count) => _t('CmsRevision.elementsRemoved', {count}),
     textsMoved: _t('CmsRevision.textsMoved'),
     properties: _t('CmsRevision.properties'),
-    fieldChanged: (field) => _t('CmsRevision.fieldChanged', {field: fieldLabel(field)}),
     firstRecorded: (field) => _t('CmsRevision.firstRecorded', {field: fieldLabel(field)}),
     // "Button «eine Stelle»: Link, CSS class changed"
     propertyChanged: (element, props) => {
@@ -62,103 +61,17 @@ const summaryLabels = () => ({
     moreElements: (count) => _t('CmsRevision.moreElements', {count})
 })
 
-const formatTime = (time, options) => Util.getDateTimeFormat(options).format(new Date(time))
+// in the language of the admin ui, like the texts around it
+const formatTime = (time, options) => Util.getDateTimeFormat({lang: uiLang(), ...options}).format(new Date(time))
 
 const isSameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString()
 
-// at most this many labels on the timeline, period changes in between are shown as ticks without label
-const MAX_TIMELINE_LABELS = 10
-const DAY_MS = 864e5
 const NO_TIME = {hour: undefined, minute: undefined, second: undefined}
-const TIMELINE_UNITS = {
-    year: {
-        key: (d) => d.getFullYear(),
-        format: {...NO_TIME, year: 'numeric', month: undefined, day: undefined}
-    },
-    month: {
-        key: (d) => d.getFullYear() * 12 + d.getMonth(),
-        format: {...NO_TIME, year: '2-digit', month: 'short', day: undefined}
-    },
-    day: {
-        key: (d) => d.getFullYear() * 400 + d.getMonth() * 32 + d.getDate(),
-        format: NO_TIME
-    }
-}
+const timeOnly = (time) => formatTime(time, {
+    year: undefined, month: undefined, day: undefined, second: undefined, hour: '2-digit', minute: '2-digit'
+})
 
-// slider marks: the label granularity depends on the time span, labels keep a minimum distance to each other
-const timelineMarks = (entries) => {
-    const n = entries.length
-    if (n < 2) return []
-    const spanDays = (entries[n - 1].time - entries[0].time) / DAY_MS
-    const unit = TIMELINE_UNITS[spanDays > 730 ? 'year' : spanDays > 60 ? 'month' : 'day']
-    const minGap = n / MAX_TIMELINE_LABELS
-    const marks = []
-    let lastKey, lastLabelIndex = -Infinity
-    for (let i = 0; i < n; i++) {
-        const key = unit.key(new Date(entries[i].time))
-        if (key === lastKey) continue
-        lastKey = key
-        if (i - lastLabelIndex >= minGap) {
-            marks.push({value: i, label: formatTime(entries[i].time, unit.format)})
-            lastLabelIndex = i
-        } else {
-            marks.push({value: i})
-        }
-    }
-    return marks
-}
-
-// "heute 14:05-14:32" / "12.10.2026 14:05-14:32"
-const formatSpan = (start, end) => {
-    const from = formatTime(start)
-    if (start === end) {
-        return from
-    }
-    if (isSameDay(start, end)) {
-        return from + '–' + formatTime(end, {year: undefined, month: undefined, day: undefined})
-    }
-    return from + ' – ' + formatTime(end)
-}
-
-// reverted: several saves that end with the state they started with
-const TextChanges = ({summary, max = 2, reverted, emptyLabel, onMore}) => {
-    if (!summary) {
-        return null
-    }
-    const items = summary.texts.slice(0, max).map((t, i) =>
-        <Box key={'t' + i} component="span" sx={{display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>
-            <Box component="span" sx={{textDecoration: 'line-through', opacity: 0.6}}>„{t.from}“</Box>
-            {' → '}„{t.to}“
-        </Box>)
-    if (summary.texts.length > max) {
-        items.push(<Box key="more" component="span" onClick={onMore}
-                        sx={{display: 'block', opacity: 0.6, ...(onMore && {cursor: 'pointer', textDecoration: 'underline'})}}>
-            {_t('CmsRevision.moreTexts', {count: summary.texts.length - max})}</Box>)
-    }
-    summary.lines.forEach((line, i) => items.push(<Box key={'l' + i} component="span" sx={{display: 'block'}}>{line}</Box>))
-    if (items.length === 0) {
-        items.push(<Box key="none" component="span" sx={{display: 'block', opacity: 0.6}}>
-            {emptyLabel || _t(reverted ? 'CmsRevision.reverted' : 'CmsRevision.noChange')}</Box>)
-    }
-    return items
-}
-
-const sameSummary = (a, b) => !!a && !!b && JSON.stringify([a.texts, a.lines]) === JSON.stringify([b.texts, b.lines])
-
-// compact list of changes with a small caption: max. 3 texts, the rest on click
-const ChangeList = ({label, summary, emptyLabel, children}) => {
-    const [all, setAll] = React.useState(false)
-    return <Box sx={{flex: '1 1 18rem', minWidth: 0}}>
-        <Box sx={{color: 'text.secondary', fontSize: '0.75rem', mb: 0.25}}>{label}</Box>
-        {children || <TextChanges summary={summary} max={all ? 1000 : 3} emptyLabel={emptyLabel} onMore={() => setAll(true)}/>}
-    </Box>
-}
-
-const FieldChips = ({fields, small}) => fields.map(field => <Chip key={field} size="small" label={fieldLabel(field)}
-                                                           sx={small ? {height: '1rem', fontSize: '0.625rem', ml: 0.5, '.MuiChip-label': {px: 0.75}} :
-                                                               {height: '1.25rem', fontSize: '0.7rem', mr: 0.5}}/>)
-
-// day header of the history list: today / yesterday / date
+// day header of the lists: today / yesterday / date
 const dayLabel = (time) => {
     const d = new Date(time), now = new Date()
     if (isSameDay(d, now)) return _t('CmsRevision.today')
@@ -168,163 +81,314 @@ const dayLabel = (time) => {
         year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric'
     })
 }
-const timeOnly = (time) => formatTime(time, {year: undefined, month: undefined, day: undefined, second: undefined})
 
+const dateAndTime = (time) => dayLabel(time) + ', ' + timeOnly(time)
+
+const hasSeveralUsers = (entries) => entries.some(entry => entry.username !== entries[0].username)
+
+const DAY_SX = {fontSize: '0.75rem', fontWeight: 600, color: 'text.secondary', px: 1, pt: 1.5, pb: 0.5}
+
+// one text: "old" -> "new", + "new text", - "removed text"
+const TextChange = ({from, to}) => {
+    if (from === undefined) return <>+ „{to}“</>
+    if (to === undefined) return <>− <Box component="span" sx={{textDecoration: 'line-through', opacity: 0.6}}>„{from}“</Box></>
+    return <><Box component="span" sx={{textDecoration: 'line-through', opacity: 0.6}}>„{from}“</Box>{' → '}„{to}“</>
+}
+
+// the first detail of a summary, for the list in the sidebar
+const SummaryLine = ({summary, reverted}) => {
+    if (!summary) return null
+    if (summary.texts.length > 0) return <TextChange {...summary.texts[0]}/>
+    if (summary.lines.length > 0) return summary.lines[0]
+    // style / script: the names of the changed areas say it all
+    return summary.fields.length > 0 ? null : _t(reverted ? 'CmsRevision.reverted' : 'CmsRevision.noChange')
+}
+
+const MAX_TEXTS = 5
+
+const SummaryDetails = ({summary}) => {
+    const [all, setAll] = React.useState(false)
+    if (summary.texts.length === 0 && summary.lines.length === 0) {
+        return null
+    }
+    const texts = all ? summary.texts : summary.texts.slice(0, MAX_TEXTS)
+    return <Box sx={{fontSize: '0.8125rem', lineHeight: 1.6, mb: 1.5}}>
+        {texts.map((text, i) => <Box key={'t' + i} sx={{overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>
+            <TextChange {...text}/></Box>)}
+        {summary.texts.length > texts.length && <Box component="button" type="button" onClick={() => setAll(true)}
+             sx={{border: 0, p: 0, bgcolor: 'transparent', font: 'inherit', color: 'primary.main', cursor: 'pointer'}}>
+            {_t('CmsRevision.moreTexts', {count: summary.texts.length - texts.length})}</Box>}
+        {summary.lines.map((line, i) => <Box key={'l' + i} sx={{color: 'text.secondary'}}>{line}</Box>)}
+    </Box>
+}
+
+// small switch between a few options
+const Segmented = ({value, options, onChange, label}) =>
+    <Box role="group" aria-label={label} sx={{
+        display: 'inline-flex', flexWrap: 'wrap', gap: '2px', p: '2px', borderRadius: 1, bgcolor: 'action.hover', flexShrink: 0,
+        '& button': {
+            border: 0, borderRadius: 1, px: 1.25, py: 0.5, font: 'inherit', fontSize: '0.8125rem', cursor: 'pointer',
+            color: 'text.secondary', bgcolor: 'transparent'
+        },
+        '& button[aria-pressed="true"]': {bgcolor: 'background.paper', color: 'text.primary', boxShadow: 1}
+    }}>
+        {options.map(option => <button key={option.value} type="button" aria-pressed={option.value === value}
+                                       onClick={() => onChange(option.value)}>{option.name}</button>)}
+    </Box>
+
+// plain elements with the style of the list (no styled component per row), only changed rows render again
+const VersionRow = React.memo(({pos, active, time, fields, username, isCurrent, onSelect}) => {
+    const ref = React.useRef(null)
+    React.useEffect(() => {
+        if (active && ref.current) ref.current.scrollIntoView({block: 'nearest'})
+    }, [active])
+    return <button ref={ref} type="button" className="rev-row" aria-current={active ? 'true' : undefined}
+                   onClick={() => onSelect(pos)}>
+        <span className="rev-time">{time}</span>
+        <span className="rev-text">{fields}{username && <small>{username}</small>}</span>
+        {isCurrent && <small>{_t('CmsRevision.isCurrent')}</small>}
+    </button>
+})
+
+const LIST_SX = {
+    '& .rev-row': {
+        display: 'flex', alignItems: 'baseline', gap: 1, width: '100%', px: 1, py: 0.75, border: 0, borderRadius: 1,
+        bgcolor: 'transparent', color: 'text.primary', font: 'inherit', fontSize: '0.8125rem', textAlign: 'left', cursor: 'pointer'
+    },
+    '& .rev-row:hover': {bgcolor: 'action.hover'},
+    '& .rev-row[aria-current]': {bgcolor: theme => alpha(theme.palette.primary.main, 0.12)},
+    '& .rev-time': {fontWeight: 600, fontVariantNumeric: 'tabular-nums', flexShrink: 0},
+    '& .rev-text': {flex: 1, minWidth: 0},
+    '& .rev-text small': {display: 'block'},
+    '& small': {color: 'text.secondary', fontSize: '0.75rem'}
+}
+
+// all versions, newest first
+const VersionList = React.memo(({versions, position, currentIndex, onSelect}) => {
+    const count = versions.length
+    const [limit, setLimit] = React.useState(LIST_STEP)
+    // the selected version is always part of the list
+    const shown = Math.min(count, Math.max(limit, count - position + 5))
+    const showUser = React.useMemo(() => hasSeveralUsers(versions), [versions])
+    const rows = React.useMemo(() => {
+        const result = []
+        for (let pos = count - 1; pos >= count - shown; pos--) {
+            const version = versions[pos], newer = versions[pos + 1]
+            result.push({
+                pos,
+                day: !newer || !isSameDay(newer.time, version.time) ? dayLabel(version.time) : null,
+                time: timeOnly(version.time),
+                fields: fieldLabels(version.fields),
+                username: showUser ? version.username : null,
+                isCurrent: version.index === currentIndex
+            })
+        }
+        return result
+    }, [versions, shown, showUser, currentIndex])
+
+    return <Box component="nav" aria-label={_t('CmsRevision.versions')}
+                onScroll={(e) => {
+                    const el = e.currentTarget
+                    if (shown < count && el.scrollHeight - el.scrollTop - el.clientHeight < 200) {
+                        setLimit(shown + LIST_STEP)
+                    }
+                }}
+                sx={{
+                    width: {xs: '100%', md: '17rem'}, height: {xs: '9rem', md: 'auto'}, flexShrink: 0, overflowY: 'auto', px: 1, pb: 1,
+                    borderRight: {md: '1px solid'}, borderBottom: {xs: '1px solid', md: 0}, borderColor: {xs: 'divider', md: 'divider'},
+                    ...LIST_SX
+                }}>
+        {rows.map(({day, ...row}) => <React.Fragment key={row.pos}>
+            {day && <Box sx={DAY_SX}>{day}</Box>}
+            <VersionRow {...row} active={row.pos === position} onSelect={onSelect}/>
+        </React.Fragment>)}
+    </Box>
+})
+
+// json on one line can't be compared line by line
+const formatForDiff = (field, values) => {
+    if (CODE_TYPES[field] !== 'json' || values.every(value => !value || value.indexOf('\n') >= 0)) {
+        return values.map(value => value || '')
+    }
+    return values.map(value => {
+        try {
+            return value ? JSON.stringify(JSON.parse(value), null, 2) : ''
+        } catch (e) {
+            return value
+        }
+    })
+}
+
+// differences to another version, only mounted (and computed) while the tab is open
+const ChangesPanel = ({id, state, base, baseLabel, time, fields, showCode, field, setField}) => {
+    const summary = React.useMemo(() => summarizeChange(base, state, summaryLabels(), fields), [base, state])
+    const changed = React.useMemo(() => fields.filter(f => (state[f] || '') !== (base[f] || '')), [base, state])
+    const active = changed.indexOf(field) >= 0 ? field : changed[0]
+    const [before, after] = React.useMemo(() => showCode && active ? formatForDiff(active, [base[active], state[active]]) : [],
+        [base, state, active])
+
+    if (changed.length === 0) {
+        return <Box sx={{color: 'text.secondary', fontSize: '0.875rem'}}>{_t('CmsRevision.noDifference')}</Box>
+    }
+    const hasDetails = summary.texts.length > 0 || summary.lines.length > 0
+    return <>
+        <SummaryDetails key={id} summary={summary}/>
+        {!showCode && !hasDetails && <Box sx={{color: 'text.secondary', fontSize: '0.875rem'}}>{_t('CmsRevision.onlyTechnical')}</Box>}
+        {showCode && <>
+            <Box sx={{mb: 1}}>
+                <Segmented value={active} onChange={setField} options={changed.map(f => ({value: f, name: fieldLabel(f)}))}/>
+            </Box>
+            <CodeEditor key={id + active}
+                        identifier={'revision-' + id + active}
+                        mergeView={true}
+                        mergeValue={after}
+                        mergeLabels={[baseLabel, _t('CmsRevision.side.version', {date: dateAndTime(time)})]}
+                        style={{border: 0, width: '100%', margin: 0}}
+                        lineNumbers type={CODE_TYPES[active]}
+                        readOnly={true}>{before}</CodeEditor>
+        </>}
+    </>
+}
+
+const noop = () => {
+}
+const never = () => new Promise(noop)
+
+// the script of an old version runs in the preview: it must not change or load anything on the server. The requests
+// stay open, so the page keeps its initial state instead of failing
+const PREVIEW_PROPS = {
+    history: {listen: noop, push: noop, replace: noop},
+    location: {},
+    serverMethod: never,
+    clientQuery: never,
+    setKeyValue: noop,
+    getKeyValue: noop,
+    updateResolvedData: noop,
+    setUpSubscriptions: noop,
+    onFetchMore: noop,
+    // the editor has the style as it was written
+    ssrStyle: false,
+    dynamic: true,
+    editMode: false,
+    inEditor: false
+}
 
 function CmsRevisionDialog(props) {
     const {
-        entries, filtered, position, setPosition, cmsPage, canMangeCmsTemplate, allowedFields, shownFields,
+        entries, filtered, position, setPosition, cmsPage, canMangeCmsTemplate, allowedFields,
         getCurrentValues, onRestore, onClose, ...rest
     } = props
 
     const [tab, setTab] = React.useState(0)
+    // the preview shows this version or the current page
+    const [previewOf, setPreviewOf] = React.useState('version')
     const [compareMode, setCompareMode] = React.useState('previous')
     const [codeField, setCodeField] = React.useState(null)
     const [loaded, setLoaded] = React.useState(null)
     const [error, setError] = React.useState(null)
     const [confirm, setConfirm] = React.useState(false)
-    // simple view (default): differences to the current page and a preview; developer view (only with the right
-    // to manage templates): timeline, summary against the previous version and the code comparison
-    const [advanced, setAdvanced] = React.useState(() => {
-        try {
-            return !!canMangeCmsTemplate && localStorage.getItem('lunuc_revision_advanced') === '1'
-        } catch (e) {
-            return false
-        }
-    })
-    const toggleAdvanced = (value) => {
-        setAdvanced(value)
-        if (!value) setTab(0)
-        try {
-            localStorage.setItem('lunuc_revision_advanced', value ? '1' : '0')
-        } catch (e) {
-        }
-    }
-    // simple view: the preview shows this version or the current page
-    const [previewOf, setPreviewOf] = React.useState('version')
-    // view before "restore" (tab, comparison, area), back to it when the restore is cancelled
+    // tab and comparison before "restore", back to it when the restore is cancelled
     const viewBeforeConfirm = React.useRef(null)
-    // the slider moves freely while dragging, the version is only loaded when it is released
-    const [sliderValue, setSliderValue] = React.useState(position)
-    React.useEffect(() => setSliderValue(position), [position])
 
     const item = filtered[position]
     const fullIndex = item.index
 
+    const hasLoaded = React.useRef(false)
     React.useEffect(() => {
         let cancelled = false
         setError(null)
-        const indices = [fullIndex, fullIndex - 1]
-        loadStates(entries, indices, cmsPage).then(states => {
+        const load = () => loadStates(entries, [fullIndex, fullIndex - 1], cmsPage).then(([state, prev]) => {
             if (!cancelled) {
-                setLoaded({fullIndex, state: states[0], prev: states[1] || null})
+                hasLoaded.current = true
+                setLoaded({fullIndex, state, prev})
             }
         }).catch(e => {
             if (!cancelled) setError(e.message)
         })
+        const timer = setTimeout(load, hasLoaded.current ? LOAD_DELAY : 0)
         return () => {
             cancelled = true
+            clearTimeout(timer)
         }
     }, [fullIndex, entries])
 
-    // arrow keys step through the versions (not while typing or inside the code editor / slider)
+    const select = React.useCallback((pos) => {
+        setConfirm(false)
+        setPosition(pos)
+    }, [])
+
+    // arrow keys step through the versions (not while typing or inside the code editor)
     React.useEffect(() => {
         const onKeyDown = (e) => {
-            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+            const step = {ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1}[e.key]
+            if (!step || e.metaKey || e.ctrlKey || e.altKey) return
             const target = e.target
-            if (target && target.closest && target.closest('input,textarea,[contenteditable],.cm-editor,.MuiSlider-root')) return
+            if (target && target.closest && target.closest('input,textarea,[contenteditable],.cm-editor,[role=tablist]')) return
             e.preventDefault()
             setConfirm(false)
-            setPosition(p => Math.max(0, Math.min(filtered.length - 1, p + (e.key === 'ArrowLeft' ? -1 : 1))))
+            setPosition(p => Math.max(0, Math.min(filtered.length - 1, p + step)))
         }
         window.addEventListener('keydown', onKeyDown)
         return () => window.removeEventListener('keydown', onKeyDown)
     }, [filtered.length])
 
-    const ready = loaded && loaded.fullIndex === fullIndex
-    const state = ready ? loaded.state : (loaded ? loaded.state : null)
-    const prev = ready ? loaded.prev : null
+    // while another version is loading the last one stays visible
+    const ready = !!loaded && loaded.fullIndex === fullIndex
+    const state = loaded && loaded.state
 
-    const current = React.useMemo(() => getCurrentValues(), [ready, fullIndex])
-
-    const summary = React.useMemo(() => ready && prev ? summarizeChange(prev, state, summaryLabels(), shownFields) : null, [ready, fullIndex])
+    const current = React.useMemo(() => getCurrentValues(), [loaded])
 
     const restoreFields = state ? allowedFields.filter(field => state[field] !== undefined && state[field] !== current[field]) : []
-
-    // what restoring changes: from the current state to this version (only the restored areas)
-    const restoreSummary = React.useMemo(() => {
-        if (!ready || restoreFields.length === 0) return null
-        const from = {...state}
-        restoreFields.forEach(field => from[field] = current[field])
-        return summarizeChange(from, state, summaryLabels(), restoreFields)
-    }, [ready, fullIndex, current])
+    const isCurrent = ready && restoreFields.length === 0
 
     const startConfirm = () => {
+        viewBeforeConfirm.current = {tab, compareMode}
+        // what the restore changes
+        setTab(1)
+        setCompareMode('current')
         setConfirm(true)
-        if (canMangeCmsTemplate && advanced) {
-            viewBeforeConfirm.current = {tab, compareMode, codeField}
-            // the code diff against the current state, first restored area
-            setTab(1)
-            setCompareMode('current')
-            setCodeField(restoreFields[0])
-        }
     }
     const cancelConfirm = () => {
         setConfirm(false)
-        const view = viewBeforeConfirm.current
-        if (view) {
-            viewBeforeConfirm.current = null
-            setTab(view.tab)
-            setCompareMode(view.compareMode)
-            setCodeField(view.codeField)
-        }
+        setTab(viewBeforeConfirm.current.tab)
+        setCompareMode(viewBeforeConfirm.current.compareMode)
     }
 
-    const makeJsonDom = (values) => values ? {
-        history: {
-            listen: () => {
-            },
-            push: () => {
-            }
-        },
-        location: {},
-        template: values.template,
-        script: values.script,
-        style: values.style,
-        ssrStyle: cmsPage.ssrStyle,
-        resolvedData: resolvedDataForState(values, cmsPage),
-        parseResolvedData: cmsPage.parseResolvedData,
-        resources: cmsPage.resources,
-        title: cmsPage.name,
-        dynamic: true,
-        editMode: false,
-        inEditor: false,
-        ...rest
-    } : null
-    const jsonDom = React.useMemo(() => makeJsonDom(state), [state])
-    // the current page, only built when it is shown
-    const jsonDomCurrent = React.useMemo(() => previewOf === 'current' && state ? makeJsonDom({...state, ...current}) : null, [previewOf, current, state])
-    const showCode = canMangeCmsTemplate && advanced
+    // the preview is created when it is shown first and stays (hidden) when the tab changes: the iframe loads only once
+    const showCurrent = previewOf === 'current' && !isCurrent
+    const lastJsonDom = React.useRef(null)
+    const jsonDom = React.useMemo(() => {
+        if (tab !== 0 || !state) {
+            return lastJsonDom.current
+        }
+        const values = showCurrent ? {...state, ...current} : state
+        return lastJsonDom.current = {
+            ...PREVIEW_PROPS,
+            template: values.template,
+            script: values.script,
+            style: values.style,
+            uniqueStyle: cmsPage.uniqueStyle,
+            meta: cmsPage.meta,
+            resolvedData: resolvedDataForState(values, cmsPage),
+            parseResolvedData: cmsPage.parseResolvedData,
+            resources: cmsPage.resources,
+            title: cmsPage.name,
+            ...rest
+        }
+    }, [state, current, tab === 0, showCurrent])
 
-    const compareState = compareMode === 'current' ? current : prev
-    const codeFields = state && compareState ? allowedFields.filter(f => state[f] !== compareState[f]) : []
-    const activeCodeField = codeFields.indexOf(codeField) >= 0 ? codeField : (codeFields[0] || allowedFields[0])
-
+    const showUser = React.useMemo(() => hasSeveralUsers(filtered), [filtered])
     const time = item.time
-    const marks = React.useMemo(() => timelineMarks(filtered), [filtered])
 
     const actions = confirm ? [
         {key: 'cancelRestore', label: _t('CmsRevision.cancel')},
         {key: 'confirmRestore', label: _t('CmsRevision.confirmYes'), type: 'secondary', variant: 'contained', autoFocus: true}
     ] : [
-        {key: 'restore', label: _t('CmsRevisionDialog.restore'), type: 'secondary', disabled: !ready || restoreFields.length === 0},
+        restoreFields.length > 0 && {key: 'restore', label: _t('CmsRevisionDialog.restore'), type: 'secondary', disabled: !ready},
         {key: 'ok', label: _t('CmsRevisionDialog.close'), type: 'primary'}
     ]
 
-    // content as column: the preview / code takes the remaining height and scrolls itself (no second scrollbar)
-    return <SimpleDialog contentSx={{display: 'flex', flexDirection: 'column'}}
-                         fullWidth={true}
-                         maxWidth="lg"
+    return <SimpleDialog contentSx={{display: 'flex', flexDirection: {xs: 'column', md: 'row'}, p: 0, overflow: 'hidden'}}
                          fullScreen={true}
                          key="revisionDialog"
                          open={true}
@@ -344,133 +408,58 @@ function CmsRevisionDialog(props) {
                              }
                          }}
                          actions={actions}
-                         title={_t('CmsRevisionDialog.title', {username: item.username, date: formatTime(time)})}>
+                         title={<Box component="span" sx={{display: 'flex', alignItems: 'center', flexWrap: 'wrap', columnGap: 1.5}}>
+                             {dateAndTime(time)}
+                             {isCurrent && <Chip size="small" color="success" variant="outlined" sx={{m: 0}} label={_t('CmsRevision.isCurrent')}/>}
+                             <Box component="span" sx={{fontSize: '0.8125rem', fontWeight: 400, color: 'text.secondary'}}>
+                                 {[showUser && item.username, Date.now() - time < 864e5 && relativeTime(time)].filter(Boolean).join(' · ')}
+                             </Box>
+                         </Box>}>
 
-        <Box sx={{display: 'flex', alignItems: 'center', gap: 2, mb: 1.5, flexWrap: 'wrap'}}>
-            <Box sx={{flex: '1 1 16rem', minWidth: 0, display: 'flex', alignItems: 'center', flexWrap: 'wrap', rowGap: 0.5}}>
-                {showCode && <FieldChips fields={summary ? summary.fields : item.fields}/>}
-                <Typography component="span" variant="body2" sx={{color: 'text.secondary', lineHeight: '1.25rem'}}>
-                    {relativeTime(time)}
-                    {showCode ? ' · ' + _t('CmsRevision.version', {index: position + 1, total: filtered.length}) : ''}
-                </Typography>
-            </Box>
-            <Stack direction="row" spacing={1} alignItems="center">
-                {canMangeCmsTemplate && <SimpleSwitch label={_t('CmsRevision.developerView')} size="small"
-                                                      checked={advanced}
-                                                      onChange={e => toggleAdvanced(e.target.checked)}/>}
-                {filtered.length > 1 && <RevisionCalendar entries={filtered} position={position}
-                                                          onSelect={(pos) => {
-                                                              setConfirm(false)
-                                                              setPosition(pos)
-                                                          }}/>}
-                <Button size="small" variant="outlined" disabled={position === 0}
-                        onClick={() => {
-                            setConfirm(false)
-                            setPosition(position - 1)
-                        }}>‹ {_t('CmsRevision.older')}</Button>
-                <Button size="small" variant="outlined" disabled={position === filtered.length - 1}
-                        onClick={() => {
-                            setConfirm(false)
-                            setPosition(position + 1)
-                        }}>{_t('CmsRevision.newer')} ›</Button>
-            </Stack>
-        </Box>
+        {filtered.length > 1 && <VersionList versions={filtered} position={position} currentIndex={entries.length - 1} onSelect={select}/>}
 
-        {/* the essential: what is different from the page as it is now (developer view: also to the previous version) */}
-        <Box sx={{
-            mb: 1, px: 1.5, py: 1, borderRadius: 1, fontSize: '0.8125rem', lineHeight: 1.5, border: '1px solid',
-            borderColor: confirm ? 'warning.main' : 'divider', borderLeftWidth: confirm ? 4 : 1,
-            bgcolor: theme => confirm ? alpha(theme.palette.warning.main, 0.08) : 'transparent'
-        }}>
-            {confirm && <Box sx={{fontWeight: 600, mb: 0.5}}>{_t('CmsRevision.confirmTitle', {date: formatTime(time)})}</Box>}
-            <Box sx={{display: 'flex', gap: 3, flexWrap: 'wrap'}}>
-                {!ready ? <Box sx={{color: 'text.secondary'}}>{_t('CmsRevision.loading')}</Box> :
-                    restoreFields.length === 0 ? <Box sx={{color: 'success.main'}}>✓ {_t('CmsRevision.sameAsCurrentPage')}</Box> :
-                        <ChangeList key={'c' + fullIndex}
-                                    label={showCode && fullIndex > 0 && sameSummary(summary, restoreSummary) ?
-                                        _t('CmsRevision.differencesToCurrentAndPrevious') : _t('CmsRevision.differencesToCurrent')}
-                                    summary={restoreSummary} emptyLabel={_t('CmsRevision.onlyTechnical')}/>}
-                {showCode && ready && !(restoreFields.length > 0 && sameSummary(summary, restoreSummary)) &&
-                    <ChangeList key={'p' + fullIndex} label={_t('CmsRevision.changesToPrevious')} summary={summary}>
-                        {fullIndex === 0 ? <Box sx={{opacity: 0.6}}>{_t('CmsRevision.oldest')}</Box> : null}
-                    </ChangeList>}
+        <Box sx={{flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', position: 'relative'}}>
+            {!ready && !error && <LinearProgress sx={{position: 'absolute', top: 0, left: 0, right: 0, height: 2, zIndex: 1}}/>}
+
+            {confirm && <Box role="alert" sx={{
+                px: 2, py: 1, fontSize: '0.875rem', bgcolor: theme => alpha(theme.palette.warning.main, 0.1)
+            }}>
+                <strong>{_t('CmsRevision.confirmTitle', {date: formatTime(time, {second: undefined})})}</strong> {_t('CmsRevision.undoHint')}
+            </Box>}
+
+            <Box sx={{display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, px: 2, borderBottom: '1px solid', borderColor: 'divider'}}>
+                <SimpleTabs style={{flex: '1 1 auto', borderBottom: 0}} value={tab} onChange={(e, value) => setTab(value)}>
+                    <SimpleTab key="tabView" label={_t('CmsRevision.view')}/>
+                    <SimpleTab key="tabChanges" label={_t('CmsRevision.changes')}/>
+                </SimpleTabs>
+                {tab === 0 && !isCurrent && <Segmented value={previewOf} onChange={setPreviewOf} label={_t('CmsRevision.view')} options={[
+                    {value: 'version', name: _t('CmsRevision.previewVersion')},
+                    {value: 'current', name: _t('CmsRevision.previewCurrent')}]}/>}
+                {tab === 1 && !confirm && <Segmented value={compareMode} onChange={setCompareMode} label={_t('CmsRevision.changes')} options={[
+                    {value: 'previous', name: _t('CmsRevision.toPrevious')},
+                    {value: 'current', name: _t('CmsRevision.toCurrent')}]}/>}
             </Box>
-            {confirm && <Box sx={{mt: 0.5, color: 'text.secondary', fontSize: '0.75rem'}}>
-                {_t('CmsRevision.undoHint')}{showCode ? ' ' + _t('CmsRevision.restoreDiffHint') : ''}
+
+            {error && <Box sx={{color: 'error.main', px: 2, py: 1}}>{_t('CmsRevision.error', {message: error})}</Box>}
+
+            {jsonDom && <Box sx={{flex: 1, minHeight: 0, display: tab === 0 ? 'block' : 'none'}}>
+                <JsonDomIFrame title={_t('CmsRevision.view')}
+                               style={{border: 0, width: '100%', height: '100%', display: 'block'}}
+                               jsonDom={jsonDom}/>
+            </Box>}
+
+            {tab === 1 && state && <Box sx={{flex: 1, minHeight: 0, overflow: 'auto', px: 2, py: 1.5}}>
+                <ChangesPanel id={loaded.fullIndex + compareMode}
+                              state={state}
+                              base={compareMode === 'current' ? current : loaded.prev}
+                              baseLabel={_t(compareMode === 'current' ? 'CmsRevision.side.current' : 'CmsRevision.side.previous')}
+                              time={entries[loaded.fullIndex] ? entries[loaded.fullIndex].time : time}
+                              fields={allowedFields}
+                              showCode={canMangeCmsTemplate}
+                              field={codeField}
+                              setField={setCodeField}/>
             </Box>}
         </Box>
-
-        {showCode && <>
-            {filtered.length > 1 && <Box sx={{px: 2, mb: 1}}>
-                <Slider value={sliderValue}
-                        min={0}
-                        max={filtered.length - 1}
-                        step={1}
-                        marks={marks}
-                        valueLabelDisplay="auto"
-                        valueLabelFormat={(value) => filtered[value] ? formatTime(filtered[value].time) + ' · ' + filtered[value].username : ''}
-                        onChange={(e, value) => setSliderValue(value)}
-                        onChangeCommitted={(e, value) => {
-                            setConfirm(false)
-                            setPosition(value)
-                        }}/>
-            </Box>}
-            <SimpleTabs style={{width: '100%'}} value={tab} onChange={(e, value) => setTab(value)}>
-                <SimpleTab key="tabView" label={_t('CmsRevision.view')}/>
-                <SimpleTab key="tabCode" label={_t('CmsRevision.code')}/>
-            </SimpleTabs>
-        </>}
-
-        {!showCode && <Stack direction="row" spacing={1} sx={{mb: 1}}>
-            <Button size="small" variant={previewOf === 'version' ? 'contained' : 'outlined'}
-                    onClick={() => setPreviewOf('version')}>{_t('CmsRevision.previewVersion')}</Button>
-            <Button size="small" variant={previewOf === 'current' ? 'contained' : 'outlined'}
-                    onClick={() => setPreviewOf('current')}>{_t('CmsRevision.previewCurrent')}</Button>
-        </Stack>}
-
-        <Box sx={{height: '0.25rem'}}>{(!ready && !error) && <LinearProgress/>}</Box>
-        {error && <Typography color="error">{_t('CmsRevision.error', {message: error})}</Typography>}
-
-        <SimpleTabPanel style={{
-            border: 'solid 1px rgba(234,234,234)', flex: '1 1 0', minHeight: '20rem', flexDirection: 'column',
-            display: (showCode ? tab : 0) === 0 ? 'flex' : 'none'
-        }} contentSx={{flex: 1, minHeight: 0, display: 'flex'}}
-                        key="tabPanelView" value={showCode ? tab : 0} index={0}>
-            {(showCode || previewOf === 'version') ? jsonDom &&
-                <JsonDomIFrame key="version" style={{border: 0, width: '100%', height: '100%', display: 'block'}}
-                               jsonDom={jsonDom}/> : jsonDomCurrent &&
-                <JsonDomIFrame key="current" style={{border: 0, width: '100%', height: '100%', display: 'block'}}
-                               jsonDom={jsonDomCurrent}/>}
-        </SimpleTabPanel>
-
-        {showCode && <SimpleTabPanel key="tabPanelCode" value={tab} index={1}
-                                     style={{flex: '1 1 0', minHeight: '20rem', flexDirection: 'column', display: tab === 1 ? 'flex' : 'none'}}
-                                     contentSx={{flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column'}}>
-            <Stack direction="row" spacing={2} sx={{mb: 1, mt: 1, flexShrink: 0}}>
-                <SimpleSelect label={_t('CmsRevision.area')}
-                              value={activeCodeField}
-                              style={{marginTop: 0, marginBottom: 0, minWidth: '12rem'}}
-                              onChange={(e) => setCodeField(e.target.value)}
-                              items={allowedFields.map(f => ({
-                                  value: f,
-                                  name: fieldLabel(f) + (codeFields.indexOf(f) >= 0 ? ' •' : '')
-                              }))}/>
-                <SimpleSelect label={_t('CmsRevision.compareWith')}
-                              value={compareMode}
-                              style={{marginTop: 0, marginBottom: 0, minWidth: '12rem'}}
-                              onChange={(e) => setCompareMode(e.target.value)}
-                              items={[{value: 'previous', name: _t('CmsRevision.compare.previous')},
-                                  {value: 'current', name: _t('CmsRevision.compare.current')}]}/>
-            </Stack>
-            {state && <Box sx={{flex: 1, minHeight: 0, overflow: 'auto'}}><CodeEditor key={activeCodeField + compareMode + fullIndex}
-                                  mergeView={true}
-                                  style={{border: 0, width: '100%'}}
-                                  mergeValue={(compareState && compareState[activeCodeField]) || ''}
-                                  mergeLabels={[_t('CmsRevision.side.version', {date: formatTime(time)}),
-                                      _t(compareMode === 'current' ? 'CmsRevision.side.current' : 'CmsRevision.side.previous')]}
-                                  lineNumbers type={CODE_TYPES[activeCodeField]}
-                                  readOnly={true}>{state[activeCodeField] || ''}</CodeEditor></Box>}
-        </SimpleTabPanel>}
     </SimpleDialog>
 }
 
@@ -529,6 +518,7 @@ export default function CmsRevision(props) {
             .filter(entry => entry.fields.length > 0)
     }, [entries, typeFilter, canMangeCmsTemplate])
 
+    const showUser = React.useMemo(() => hasSeveralUsers(filtered), [filtered])
     const sessions = React.useMemo(() => groupSessions(filtered), [filtered])
     const pageCount = Math.ceil(sessions.length / historyLimit)
     const pageSessions = sessions.slice((page - 1) * historyLimit, page * historyLimit)
@@ -582,16 +572,15 @@ export default function CmsRevision(props) {
                     const prevSession = pageSessions[i - 1]
                     const newDay = !prevSession || !isSameDay(prevSession.end, session.end)
                     const open = () => setDialogPosition(session.last)
+                    const info = [showUser && session.username,
+                        session.count > 1 && _t('CmsRevision.savedTimes', {count: session.count})].filter(Boolean).map(text => text + ' ·').join(' ')
                     return <React.Fragment key={key}>
-                        {newDay && <Box sx={{
-                            fontSize: '0.6875rem', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em',
-                            color: 'text.secondary', px: 1, pt: i === 0 ? 0 : 1.25, pb: 0.5
-                        }}>{dayLabel(session.end)}</Box>}
+                        {newDay && <Box sx={{...DAY_SX, pt: i === 0 ? 0 : 1.5}}>{dayLabel(session.end)}</Box>}
                         <Box role="button"
                              tabIndex={0}
                              onClick={open}
                              onKeyDown={(e) => e.key === 'Enter' && open()}
-                             title={formatSpan(session.start, session.end)}
+                             title={relativeTime(session.end)}
                              sx={{
                                  display: 'grid', gridTemplateColumns: '2.75rem 1fr', columnGap: 1,
                                  px: 1, py: 0.75, borderRadius: 1, cursor: 'pointer', fontSize: '0.8125rem', lineHeight: 1.45,
@@ -599,18 +588,13 @@ export default function CmsRevision(props) {
                              }}>
                             <Box sx={{fontWeight: 600, fontVariantNumeric: 'tabular-nums'}}>{timeOnly(session.end)}</Box>
                             <Box sx={{minWidth: 0}}>
-                                <Box sx={{display: 'flex', alignItems: 'center', fontSize: '0.75rem', color: 'text.secondary'}}>
-                                    <Box component="span" sx={{overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>
-                                        {session.username}
-                                        {session.count > 1 ? ' · ' + _t('CmsRevision.savedTimes', {count: session.count}) : ''}
-                                    </Box>
-                                    <Box sx={{ml: 'auto', display: 'flex', flexShrink: 0}}>
-                                        <FieldChips small fields={summary ? summary.fields : session.fields}/>
-                                    </Box>
-                                </Box>
-                                <Box sx={{mt: 0.25}}>
-                                    {first.index === 0 ? <Box component="span" sx={{opacity: 0.6}}>{_t('CmsRevision.oldest')}</Box> :
-                                        <TextChanges summary={summary} reverted={session.count > 1}/>}
+                                <Box>{fieldLabels(summary && summary.fields.length > 0 ? summary.fields : session.fields)}</Box>
+                                <Box sx={{
+                                    fontSize: '0.75rem', color: 'text.secondary',
+                                    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'
+                                }}>
+                                    {info && <>{info} </>}
+                                    <SummaryLine summary={summary} reverted={session.count > 1}/>
                                 </Box>
                             </Box>
                         </Box>
@@ -649,7 +633,6 @@ export default function CmsRevision(props) {
                                cmsPage={cmsPage}
                                canMangeCmsTemplate={canMangeCmsTemplate}
                                allowedFields={allowedFields}
-                               shownFields={shownFields}
                                getCurrentValues={getCurrentValues}
                                onRestore={onRestore}
                                onClose={() => setDialogPosition(null)}

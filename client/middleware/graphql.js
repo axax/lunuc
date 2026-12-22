@@ -1,4 +1,4 @@
-import React, {useState, useEffect} from 'react'
+import React, {useState, useLayoutEffect} from 'react'
 import Util from '../util/index.mjs'
 import Hook from '../../util/hook.cjs'
 import {deepMerge} from "../../util/deepMerge.mjs";
@@ -1029,7 +1029,9 @@ export const useQuery = (query, {variables, hiddenVariables, fetchPolicy = CACHE
 
     const cacheDeletedAt = checkCache && response.data && !response.errors && !currentData ? Date.now() : response.cacheDeletedAt
 
-    useEffect(() => {
+    // layout effect: the request starts right after the render. With useEffect it waited until the browser had
+    // painted (~30ms), on every level of embedded cms components again
+    useLayoutEffect(() => {
         // the shared in-flight promise, released (not aborted) on cleanup
         let pending
 

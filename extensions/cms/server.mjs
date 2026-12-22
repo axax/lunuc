@@ -169,7 +169,7 @@ Hook.on('createUserRoles', ({userRoles}) => {
                   logged ("isolatedRender <slug>: identical / DIFFERENT") - to check before switching on
    on             only the isolated chrome (util/isolatedRender.mjs), no fallback to node
  */
-const ISOLATED_MAIL_RENDER = process.env.LUNUC_ISOLATED_MAIL_RENDER || 'off'
+const ISOLATED_MAIL_RENDER = process.env.LUNUC_ISOLATED_MAIL_RENDER || 'on'
 
 Hook.on('cmsTemplateRenderer', async ({db, context, body, slug, req}) => {
     let cmsPages = await getCmsPage({db, context, slug, checkHostrules: false, ignorePublicState: true})

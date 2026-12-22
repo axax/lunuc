@@ -17,6 +17,8 @@ import {removePrettyUrlPart} from './util/cmsView.mjs'
 
 const TypesContainer = lazy(() => import(/* webpackChunkName: "admin" */ '../../client/containers/TypesContainer'))
 
+// only for previews (JsonDomIFrame) of pages that use admin components
+const PreviewLayout = lazy(() => import(/* webpackChunkName: "admin" */ './components/PreviewLayout'), {asyncKey: 'PreviewLayout'})
 
 // Extend Util to use in template
 /*Util.xx = () => {
@@ -33,9 +35,11 @@ export default () => {
     // systems where the client was built without it)
     _app_.JsonDom.hasGenericDataContent = true
 
-    _app_.JsonDom.render = (props) =>{
+    // adminComponents: the page uses components of the admin (loaded before the page is rendered)
+    _app_.JsonDom.render = ({adminComponents, ...props}) =>{
+        const content = <JsonDom {...props}/>
         render(
-            <JsonDom {...props}/>,
+            adminComponents ? <PreviewLayout>{content}</PreviewLayout> : content,
             document.body
         )
     }
