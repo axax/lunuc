@@ -1,4 +1,4 @@
-import React from 'react'
+import React, {memo} from 'react'
 import {tr, splitPath, formatAgo, tabKey} from './util'
 import {StyledRows, StyledSearchRow, StyledEmpty} from './styles'
 import styled from '@emotion/styled'
@@ -51,4 +51,4 @@ const RecentPanel = ({edited, opened, spaces, activeKey, onOpen}) => {
     </StyledRows>
 }
 
-export default RecentPanel
+export default memo(RecentPanel)

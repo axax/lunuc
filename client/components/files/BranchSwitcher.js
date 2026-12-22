@@ -1,4 +1,4 @@
-import React, {useState} from 'react'
+import React, {memo, useState} from 'react'
 import {SimpleMenu, SimpleDialog, TextField} from 'ui/admin'
 import ArrowDropDownIcon from '@mui/icons-material/ArrowDropDown'
 import {_t} from 'util/i18n.mjs'
@@ -67,4 +67,4 @@ const BranchSwitcher = ({space, status, disabled, icon, onSwitched}) => {
     </>
 }
 
-export default BranchSwitcher
+export default memo(BranchSwitcher)

@@ -41,6 +41,11 @@ export const SHORTCUT_GROUPS = [
     ]},
     {key: 'list', items: [
         ['enter', 'searchInFiles'],
+        ['up+down', 'moveCursor'],
+        ['left+right', 'toggleFolder'],
+        ['enter', 'openEntry'],
+        ['Space', 'toggleSelectionKey'],
+        ['F2', 'renameEntry'],
         ['mod+click', 'toggleSelection'],
         ['shift+click', 'selectRange'],
         ['Backspace', 'deleteSelected'],

@@ -94,9 +94,10 @@ const storeDiffLayout = (layout) => {
  * gitDiff: the space is a git repository -> button to show the changes against HEAD (read only, unified)
  * diff / onToggleDiff: controlled by the container (the git panel opens files in diff mode)
  * diffBase: path of the file in HEAD (old path of a renamed file)
+ * goTo: {line, text} line to show (hit of the content search), text is selected in it. A new object jumps again
  * changedFiles: {index, total, onPrevious, onNext} navigation to the other changed files of the repository (diff)
  */
-const FileEditor = ({space, spaceRoot, explicitSave, filePath, editOnly, onClose, onSaved, gitDiff, diff, diffBase, onToggleDiff, onStatus, changedFiles}) => {
+const FileEditor = ({space, spaceRoot, explicitSave, filePath, editOnly, onClose, onSaved, gitDiff, diff, diffBase, onToggleDiff, onStatus, changedFiles, goTo}) => {
     const {name} = splitPath(filePath)
     const [info, setInfo] = useState(null)
     const [loadError, setLoadError] = useState(null)
@@ -225,6 +226,35 @@ const FileEditor = ({space, spaceRoot, explicitSave, filePath, editOnly, onClose
             active = false
         }
     }, [showDiff, space, filePath, diffBase, version])
+
+    const canGoTo = !!(goTo && info && !info.binary && !info.tooLarge && !showDiff)
+    useEffect(() => {
+        if (!canGoTo) return
+        setPreview(false)
+        let timer, tries = 0
+        const jump = () => {
+            const view = editorView()
+            // the code editor is loaded on demand; after the preview the ref still has the removed editor
+            if (!view || !view.dom.isConnected) {
+                if (tries++ < 100) timer = setTimeout(jump, 50)
+                return
+            }
+            const {doc} = view.state
+            const line = doc.line(Math.max(1, Math.min(goTo.line, doc.lines)))
+            const text = goTo.text || ''
+            let found = text ? line.text.indexOf(text) : -1
+            if (found < 0 && text) found = line.text.toLowerCase().indexOf(text.toLowerCase())
+            const from = line.from + Math.max(0, found)
+            view.dispatch({
+                selection: {anchor: from, head: found < 0 ? from : from + text.length},
+                // static method of EditorView, without loading CodeMirror here
+                effects: view.constructor.scrollIntoView(from, {y: 'center'})
+            })
+            view.focus()
+        }
+        jump()
+        return () => clearTimeout(timer)
+    }, [goTo, canGoTo])
 
     const image = isImage(name)
     const showImage = !!(info && image && (info.binary || info.tooLarge || preview))

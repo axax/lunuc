@@ -1,4 +1,4 @@
-import React from 'react'
+import React, {memo} from 'react'
 import {IconButton, Tooltip} from 'ui/admin'
 import CloseIcon from '@mui/icons-material/Close'
 import TerminalIcon from '@mui/icons-material/Terminal'
@@ -48,4 +48,4 @@ const TerminalPanel = ({cwd, onClose}) => <StyledPanel data-terminal>
                  src={'/system/console?preview=true&embedded=true&fill=true&cwd=' + encodeURIComponent(cwd)}/>
 </StyledPanel>
 
-export default TerminalPanel
+export default memo(TerminalPanel)

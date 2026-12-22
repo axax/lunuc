@@ -50,6 +50,7 @@ export const StyledLayout = styled('div')(({theme}) => ({
     // spaces row and a gap of 0.75rem. The negative margin takes the rest of the page padding (no scrollbar)
     '&[data-page="true"]': {height: 'calc(100dvh - 9.25rem)', marginBottom: '-0.75rem'},
     '& .MuiChip-root': {margin: 0},
+    '& > [data-panel="list"]': {containerType: 'inline-size', containerName: 'files-list'},
     [theme.breakpoints.down('md')]: {
         gridTemplateColumns: 'minmax(0, 1fr)',
         gap: '1.5rem',
@@ -80,9 +81,9 @@ export const StyledToolbar = styled('div')(({theme}) => ({
     display: 'flex',
     alignItems: 'center',
     gap: '0.25rem',
-    padding: '0.5rem 0.5rem 0.5rem 0.75rem',
+    padding: '0.125rem 0.5rem 0.125rem 0.75rem',
     borderBottom: `1px solid ${theme.palette.divider}`,
-    minHeight: '3rem'
+    minHeight: '2.25rem'
 }))
 
 export const StyledBreadcrumb = styled('div')(({theme}) => ({
@@ -116,7 +117,7 @@ export const StyledHeader = styled('div')(({theme}) => ({
     display: 'grid',
     gridTemplateColumns: GRID_COLUMNS,
     alignItems: 'center',
-    padding: '0.25rem 0.25rem 0.25rem 0.75rem',
+    padding: '0.125rem 0.25rem 0.25rem 0.75rem',
     borderBottom: `1px solid ${theme.palette.divider}`,
     fontSize: '0.75rem',
     color: theme.palette.text.secondary,
@@ -132,16 +133,35 @@ export const StyledHeader = styled('div')(({theme}) => ({
         padding: 0
     },
     '& button:nth-of-type(n+2)': {justifySelf: 'end'},
-    '& svg': {fontSize: '0.875rem'}
+    '& svg': {fontSize: '0.875rem'},
+    ...narrowColumns('&')
 }))
 
 export const StyledRows = styled('div')(({theme}) => ({
     flex: 1,
     overflow: 'auto',
     minHeight: 0,
+    outline: 'none',
+    // row of the keyboard (arrow keys), only while the tree has the focus
+    '&:focus > [data-cursor="true"]': {boxShadow: `inset 0 0 0 1px ${theme.palette.primary.main}`},
     // files dragged over the empty part of the list: they go to the root of the list
     '&[data-drop-root="true"]': {boxShadow: `inset 0 0 0 2px ${theme.palette.primary.main}`}
 }))
+
+// columns of the tree while the list is narrow (container query on the width of the list panel):
+// first the size disappears, then the date too - both are in the tooltip of the row
+const NARROW = '@container files-list (max-width: 24rem)'
+const VERY_NARROW = '@container files-list (max-width: 17rem)'
+const narrowColumns = (selector) => ({
+    [NARROW]: {
+        [selector]: {gridTemplateColumns: 'minmax(0, 1fr) 4.75rem 2rem'},
+        [selector + ' > [data-col="size"]']: {display: 'none'}
+    },
+    [VERY_NARROW]: {
+        [selector]: {gridTemplateColumns: 'minmax(0, 1fr) 2rem'},
+        [selector + ' > [data-col="mtime"]']: {display: 'none'}
+    }
+})
 
 export const StyledRow = styled('div')(({theme}) => ({
     display: 'grid',
@@ -175,6 +195,14 @@ export const StyledRow = styled('div')(({theme}) => ({
         display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
         fontSize: '0.75rem', color: theme.palette.text.secondary
     },
+    // tree: all rows have the same height (set by TreeList), everything on one line (rows of search results are higher)
+    '&[data-path]': {height: 'var(--files-row-height)', minHeight: 0, boxSizing: 'border-box', overflow: 'hidden'},
+    '&[data-path] [data-text]': {display: 'flex', alignItems: 'baseline', gap: '0.5rem', flex: 1},
+    // target of a link, folder of a file found by the filter: takes the space the name leaves
+    '&[data-path] [data-text] > small': {flex: '1 1 0', minWidth: 0},
+    '&[data-path] > [data-more]': {padding: '0.125rem'},
+    '&[data-hit="true"]': {gridTemplateColumns: 'minmax(0, 1fr) 2rem'},
+    ...narrowColumns('&[data-path]:not([data-hit])'),
     '& small[data-broken]': {color: theme.palette.error.main},
     ...gitMarkStyles(theme),
     '& > [data-meta]': {
@@ -281,9 +309,51 @@ export const StyledSystemdBar = styled('div')(({theme}) => ({
 }))
 
 export const StyledTabs = styled(Tabs)(({theme}) => ({
-    minHeight: '2.5rem',
+    minHeight: '2.25rem',
     borderBottom: `1px solid ${theme.palette.divider}`,
-    '& .MuiTab-root': {minHeight: '2.5rem', padding: '0.5rem', textTransform: 'none', fontSize: '0.875rem'}
+    '& .MuiTab-root': {
+        minHeight: '2.25rem', minWidth: 0, flex: '1 1 auto', padding: '0.25rem 0.5rem', textTransform: 'none',
+        fontSize: '0.875rem', whiteSpace: 'nowrap', flexDirection: 'row'
+    },
+    // number of changed files
+    '& [data-count]': {
+        marginLeft: '0.375rem', padding: '0 0.375rem', borderRadius: '1rem', fontSize: '0.6875rem', lineHeight: 1.6,
+        fontVariantNumeric: 'tabular-nums', background: theme.palette.action.selected
+    },
+    [VERY_NARROW]: {
+        '& .MuiTab-root': {fontSize: '0.75rem', padding: '0.25rem', letterSpacing: 0},
+        '& [data-count]': {marginLeft: '0.125rem', padding: '0 0.25rem'}
+    }
+}))
+
+// filter above the tree
+export const StyledFilter = styled('div')(({theme}) => ({
+    padding: '0.375rem 0.5rem',
+    '& .MuiInputBase-root': {height: '2rem', paddingLeft: '0.5rem', paddingRight: '0.25rem', fontSize: '0.875rem'},
+    '& .MuiInputBase-input': {padding: '0 0.25rem', fontSize: '0.875rem'},
+    '& .MuiInputAdornment-root': {margin: 0},
+    '& .MuiChip-root': {maxWidth: '100%', height: '2rem'},
+    // starts the search in the file contents (like enter)
+    '& [data-content-search]': {
+        border: 0, background: theme.palette.action.selected, color: theme.palette.text.secondary, font: 'inherit',
+        fontSize: '0.75rem', padding: '0.125rem 0.5rem', borderRadius: '4px', cursor: 'pointer', whiteSpace: 'nowrap'
+    },
+    '& [data-content-search]:hover': {color: theme.palette.text.primary}
+}))
+
+// heading between the tree and the files found in folders that are not open
+export const StyledRowsHeading = styled('div')(({theme}) => ({
+    height: 'var(--files-row-height)',
+    boxSizing: 'border-box',
+    display: 'flex',
+    alignItems: 'center',
+    padding: '0 0.75rem',
+    fontSize: '0.75rem',
+    fontWeight: 600,
+    color: theme.palette.text.secondary,
+    background: theme.palette.action.hover,
+    whiteSpace: 'nowrap',
+    overflow: 'hidden'
 }))
 
 // column between list and editor with the drag handle (width of the list)

@@ -280,6 +280,64 @@ export const fuzzyMatch = (query, filePath) => {
     return score < 0 ? -1 : score - p.length * 0.02
 }
 
+/*
+ * handlers with a fixed identity that call the function of the latest render (latestRef.current[name]).
+ * Memoized children (rows, editors, panels) are not rendered again because of new closures.
+ */
+export const createStableHandlers = (latestRef, names) => names.reduce((handlers, name) => {
+    handlers[name] = (...args) => latestRef.current[name](...args)
+    return handlers
+}, {})
+
+// index (paths of all files) per space for the quick open and the filter, kept while the page is open
+const INDEX_CACHE_MS = 60000
+const indexCache = new Map()
+export const loadIndex = (space) => {
+    const cached = indexCache.get(space)
+    if (cached && Date.now() - cached.time < INDEX_CACHE_MS) {
+        return cached.promise
+    }
+    const promise = client.query({query: INDEX_QUERY, fetchPolicy: 'no-cache', variables: {space}})
+        .then(response => response.data.fileIndex)
+    promise.catch(() => indexCache.delete(space))
+    indexCache.set(space, {time: Date.now(), promise})
+    return promise
+}
+// files were created, moved or deleted
+export const clearIndex = (space) => indexCache.delete(space)
+
+/*
+ * files of the index matching the filter, also those in folders that are not loaded in the tree.
+ * text (lower case) is searched in the file name, with a slash in the whole path (e.g. "files/util").
+ * dir: only below this folder, shown: Set of paths that are in the list already
+ * -> {hits: [entry of the list], count}, names starting with the text first
+ */
+const MAX_FILTER_HITS = 200
+const lowerPaths = new WeakMap()
+export const filterIndex = (paths, text, dir, shown) => {
+    let lower = lowerPaths.get(paths)
+    if (!lower) {
+        lower = paths.map(p => p.toLowerCase())
+        lowerPaths.set(paths, lower)
+    }
+    const prefix = dir ? dir.substring(1) + '/' : '', inPath = text.indexOf('/') >= 0
+    const first = [], others = []
+    for (let i = 0; i < lower.length; i++) {
+        const nameStart = lower[i].lastIndexOf('/') + 1
+        const found = lower[i].indexOf(text, inPath ? 0 : nameStart)
+        if (found < 0 || (prefix && paths[i].indexOf(prefix) !== 0) || shown.has('/' + paths[i])) continue
+        (found === nameStart ? first : others).push(paths[i])
+    }
+    const all = first.concat(others)
+    return {
+        count: all.length,
+        hits: all.slice(0, MAX_FILTER_HITS).map(p => {
+            const {dir: parent, name} = splitPath(p)
+            return {name, path: '/' + p, parent, type: 'file', depth: 0, hint: parent || '/'}
+        })
+    }
+}
+
 // expanded folders of the tree per space
 const EXPANDED_KEY = 'lunucFilesExpanded:'
 export const readExpanded = (space) => new Set(readJson(EXPANDED_KEY + space, []))

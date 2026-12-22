@@ -1,4 +1,4 @@
-import React, {useEffect, useRef, useState} from 'react'
+import React, {memo, useEffect, useRef, useState} from 'react'
 import CloseIcon from '@mui/icons-material/Close'
 import ClearAllIcon from '@mui/icons-material/ClearAll'
 import {tr, tabKey, splitPath, shortcut, HISTORY_PATH} from './util'
@@ -76,4 +76,4 @@ const EditorTabs = ({tabs, activeKey, spaces, statusStore, gitMark, onSelect, on
     </StyledTabBar>
 }
 
-export default EditorTabs
+export default memo(EditorTabs)

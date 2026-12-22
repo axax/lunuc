@@ -1,4 +1,4 @@
-import React, {useState, useMemo, useRef, useEffect} from 'react'
+import React, {memo, useState, useMemo, useRef, useEffect} from 'react'
 import Popover from '@mui/material/Popover'
 import ArrowDropDownIcon from '@mui/icons-material/ArrowDropDown'
 import SearchIcon from '@mui/icons-material/Search'
@@ -188,4 +188,4 @@ const ProjectSwitcher = ({spaces, current, recentSpaces, onSelect, onAdd, onRemo
     </>
 }
 
-export default ProjectSwitcher
+export default memo(ProjectSwitcher)

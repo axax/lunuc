@@ -1,4 +1,4 @@
-import React, {useState, useEffect, useMemo, useRef} from 'react'
+import React, {memo, useState, useEffect, useMemo, useRef} from 'react'
 import {
     TextField,
     SimpleButton,
@@ -604,4 +604,4 @@ const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, o
     </>
 }
 
-export default GitPanel
+export default memo(GitPanel)

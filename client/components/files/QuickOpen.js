@@ -2,8 +2,7 @@ import React, {useState, useEffect, useMemo, useRef} from 'react'
 import {CircularProgress} from 'ui/admin'
 import SearchIcon from '@mui/icons-material/Search'
 import styled from '@emotion/styled'
-import {client} from '../../middleware/graphql'
-import {INDEX_QUERY, tr, splitPath, fuzzyMatch, errorMessage, shortcut} from './util'
+import {loadIndex, tr, splitPath, fuzzyMatch, errorMessage, shortcut} from './util'
 
 /*
  * Quick open (⌘P): files of the current space by fuzzy search (index: fileIndex in api/resolver/files.mjs,
@@ -11,21 +10,6 @@ import {INDEX_QUERY, tr, splitPath, fuzzyMatch, errorMessage, shortcut} from './
  */
 
 const MAX_RESULTS = 60
-const INDEX_CACHE_MS = 60000
-// index per space, kept while the page is open
-const indexCache = new Map()
-
-const loadIndex = (space) => {
-    const cached = indexCache.get(space)
-    if (cached && Date.now() - cached.time < INDEX_CACHE_MS) {
-        return cached.promise
-    }
-    const promise = client.query({query: INDEX_QUERY, fetchPolicy: 'no-cache', variables: {space}})
-        .then(response => response.data.fileIndex)
-    promise.catch(() => indexCache.delete(space))
-    indexCache.set(space, {time: Date.now(), promise})
-    return promise
-}
 
 const StyledBackdrop = styled('div')(() => ({
     position: 'fixed',
