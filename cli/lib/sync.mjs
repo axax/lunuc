@@ -5,11 +5,11 @@ import fs from 'fs'
 import path from 'path'
 import {readZip, createZip} from './zip.mjs'
 import {exportAll, importAll} from './api.mjs'
-import {hashContent, readState, saveState} from './config.mjs'
+import {hashContent, readState, saveState, removeState} from './config.mjs'
 import {noProgress} from './progress.mjs'
 import {
     ZIP_STATE_FILE, dirOf, baseName, typeOf, entryDirsOf, entryOf, entryLabel, entryId, isMarkedForDeletion, localChanges, entryMatcher,
-    writeFile, removeFile
+    writeFile, removeFile, removeEmptyFolders
 } from './files.mjs'
 
 const isEntryFolder = name => !name.startsWith('_') && !name.includes('.')
@@ -124,35 +124,47 @@ const readLocalFilesOfEntries = (root, dirs) => {
 
 /**
  * AGENTS.md, CLAUDE.md, README.md, _lunuc/ and the README.md of the type folders: always the
- * version of the server (not imported, not tracked)
+ * version of the server (not imported)
+ * @returns {path: sha1} the written files, so that cleanup only removes what pull has written
  */
 const writeGuideFiles = (root, server) => {
+    const written = {}
     for (const p of Object.keys(server.files)) {
         const isRootFile = !p.includes('/')
         const isGuide = p.startsWith('_lunuc/')
         const isTypeReadme = p.split('/').length === 2 && baseName(p) === 'README.md'
         if (isRootFile || isGuide || isTypeReadme) {
             writeFile(root, p, server.files[p])
+            written[p] = hashContent(server.files[p])
         }
     }
+    return written
 }
 
 /**
- * @returns {written: [dir], keptLocal: [dir], localOnly: [dir]}
+ * @returns {written: [dir], keptLocal: [dir], localOnly: [dir], emptied: all files of the last pull were gone}
  */
 export const pull = async ({root, host, patterns, force = false, progress = noProgress}) => {
     const state = readState(root)
     const server = await fetchServerFiles(host, progress)
     const match = entryMatcher(patterns)
     progress.step('Lokale Dateien vergleichen')
-    const {local, entries: changed} = localChanges(root, {...state, folders: [...new Set([...(state.folders || []), ...server.folders])]})
+    state.folders = [...new Set([...(state.folders || []), ...server.folders])].sort()
+    let changes = localChanges(root, state)
+    // not a single file of the last pull is left: the folder was emptied, that is no local change to protect
+    const tracked = Object.keys(state.files || {})
+    const emptied = tracked.length > 0 && !tracked.some(p => p in changes.local)
+    if (emptied) {
+        state.files = {}
+        changes = localChanges(root, state)
+    }
+    const {local, entries: changed} = changes
 
     const selected = [...server.entries].filter(match).sort()
     const keptLocal = force ? [] : selected.filter(dir => changed.has(dir))
     const toWrite = selected.filter(dir => keptLocal.indexOf(dir) < 0)
 
-    state.folders = [...new Set([...(state.folders || []), ...server.folders])].sort()
-    writeGuideFiles(root, server)
+    state.guide = {...state.guide, ...writeGuideFiles(root, server)}
     const written = writeServerEntries(root, server, toWrite, state, {local, progress})
 
     // entries of earlier pulls that the export no longer has (deleted or renamed on the server)
@@ -160,7 +172,48 @@ export const pull = async ({root, host, patterns, force = false, progress = noPr
     const localOnly = [...known].filter(dir => match(dir) && !server.entries.has(dir) && !changed.has(dir))
 
     saveState(root, state)
-    return {written, keptLocal, localOnly, folders: server.folders}
+    return {written, keptLocal, localOnly, emptied, folders: server.folders}
+}
+
+/**
+ * what "lunuc cleanup" removes: the files of the entries, the baselines and the guide as written by pull. Files that
+ * belong to no entry and changed guide files stay.
+ * @returns {files: [path], unpushed: Map(dir -> [file changes]) that would be lost, kept: [path], folders: [type folders]}
+ */
+export const planCleanup = (root) => {
+    const state = readState(root)
+    const {local, entries} = localChanges(root, state)
+    const guide = state.guide || {}
+    const unpushed = new Map()
+    for (const [dir, changes] of entries) {
+        // a deleted file is nothing that can get lost
+        const lost = changes.filter(change => change.status !== 'deleted')
+        if (lost.length) unpushed.set(dir, lost)
+    }
+    const entryDirs = entryDirsOf([...Object.keys(local), ...Object.keys(state.files || {})])
+    const files = [], kept = []
+    for (const p of Object.keys(local)) {
+        if (p in guide) continue
+        const isBaseline = baseName(p) === ZIP_STATE_FILE && p.split('/').length === 2
+        const isEntryFile = entryOf(p, entryDirs) !== null
+        ;(isBaseline || isEntryFile ? files : kept).push(p)
+    }
+    for (const p of Object.keys(guide)) {
+        const abs = path.join(root, p)
+        if (!fs.existsSync(abs)) continue
+        (hashContent(fs.readFileSync(abs)) === guide[p] ? files : kept).push(p)
+    }
+    return {files, unpushed, kept, folders: state.folders || []}
+}
+
+/**
+ * removes the files of the plan and the state of the last pull, the project stays connected to its host.
+ * The state goes last: after an interruption cleanup can run again.
+ */
+export const cleanup = (root, {files, folders}) => {
+    for (const p of files) fs.unlinkSync(path.join(root, p))
+    for (const folder of [...folders, '_lunuc']) removeEmptyFolders(path.join(root, folder))
+    return removeState(root)
 }
 
 /**

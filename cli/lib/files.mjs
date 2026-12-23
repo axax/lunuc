@@ -182,6 +182,20 @@ export const writeFile = (root, rel, content) => {
     fs.writeFileSync(abs, content)
 }
 
+/**
+ * removes the folder and its subfolders if no files are left in them (.DS_Store of macOS doesn't count)
+ * @returns true if the folder is gone
+ */
+export const removeEmptyFolders = (abs) => {
+    if (!fs.existsSync(abs) || !fs.lstatSync(abs).isDirectory()) return false
+    const rest = fs.readdirSync(abs, {withFileTypes: true})
+        .filter(entry => !(entry.isDirectory() && removeEmptyFolders(path.join(abs, entry.name))))
+    if (rest.some(entry => entry.name !== '.DS_Store')) return false
+    rest.forEach(entry => fs.unlinkSync(path.join(abs, entry.name)))
+    fs.rmdirSync(abs)
+    return true
+}
+
 export const removeFile = (root, rel) => {
     const abs = path.join(root, rel)
     if (fs.existsSync(abs)) fs.unlinkSync(abs)

@@ -3,7 +3,8 @@
  *
  *   ~/.config/lunuc/credentials.json   {"https://thal.ch": {token, username, scopes, expiresAt}}  (mode 600)
  *   <project>/.lunuc/project.json      {host}
- *   <project>/.lunuc/state.json        {files: {path: sha1}} - the files as of the last pull / push
+ *   <project>/.lunuc/state.json        {files: {path: sha1}} - the files as of the last pull / push,
+ *                                       guide: {path: sha1} - AGENTS.md, _lunuc/ ... as written by pull
  */
 import fs from 'fs'
 import os from 'os'
@@ -96,5 +97,15 @@ export const saveProject = (root, project) => {
 export const readState = (root) => readJson(path.join(root, PROJECT_DIR, 'state.json'), {files: {}})
 
 export const saveState = (root, state) => writeJson(path.join(root, PROJECT_DIR, 'state.json'), state)
+
+/**
+ * @returns true if there was a state
+ */
+export const removeState = (root) => {
+    const file = path.join(root, PROJECT_DIR, 'state.json')
+    if (!fs.existsSync(file)) return false
+    fs.unlinkSync(file)
+    return true
+}
 
 export const hashContent = (buf) => crypto.createHash('sha1').update(buf).digest('hex')

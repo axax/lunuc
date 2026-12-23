@@ -7,9 +7,10 @@
  *   lunuc status [pattern...]        local changes since the last pull / push
  *   lunuc push [pattern...]          preview, confirm, import (conflicts are never overwritten)
  *   lunuc init [host] [folder]       login, pull and connect Claude Code (MCP) in one step
+ *   lunuc cleanup [--logout]         remove the local files and the state of the last pull
  *
- * Exit codes: 0 ok, 1 error, 2 conflicts (push) / entries kept because of local changes (pull),
- *             3 push needs the confirmation of a person (deleting entries, --force)
+ * Exit codes: 0 ok, 1 error, 2 conflicts (push) / entries kept because of local changes (pull, cleanup),
+ *             3 push / cleanup needs the confirmation of a person (deleting entries, --force)
  */
 import fs from 'fs'
 import path from 'path'
@@ -20,7 +21,7 @@ import {
 } from '../lib/config.mjs'
 import {whoami, checkServer, resolveHost, ApiError, CLI_VERSION} from '../lib/api.mjs'
 import {browserLogin, tokenLogin, promptSecret, openBrowser} from '../lib/login.mjs'
-import {pull, status, buildPushZip, classifyResult, refreshAfterPush, importAll} from '../lib/sync.mjs'
+import {pull, status, buildPushZip, classifyResult, refreshAfterPush, importAll, planCleanup, cleanup} from '../lib/sync.mjs'
 import {entryLabel, readLocalFiles} from '../lib/files.mjs'
 import {findClaude} from '../lib/claude.mjs'
 import {createProgress} from '../lib/progress.mjs'
@@ -43,6 +44,10 @@ const HELP = `lunuc ${VERSION} - lunuc-Seiten, CronJobs, Hooks und APIs als Date
         --force      Konflikte überschreiben (die Änderungen im Admin gehen verloren)
         Löschen und --force: nur mit Bestätigung im Terminal, --yes reicht nicht
   lunuc confirm-push [muster…]     wie push, darf mit --yes auch löschen und überschreiben (--force)
+  lunuc cleanup                    lokal aufräumen: geholte Dateien und gespeicherten Stand löschen (Server bleibt)
+        --logout     auch die Anmeldung entfernen, z. B. um den Benutzer zu wechseln
+        --yes        ohne Rückfrage     --dry-run   nur Vorschau
+        --force      auch Änderungen löschen, die noch nicht gepusht sind (nur mit Bestätigung im Terminal)
   lunuc open <ordner>              Seite im Browser öffnen
   lunuc query <Collection> [filter]  Daten abfragen, mit deinen Rechten, z. B.
         lunuc query Log 'type==mailRenderFailed' --since 24h --sort 'modifiedAt desc'
@@ -54,7 +59,7 @@ const HELP = `lunuc ${VERSION} - lunuc-Seiten, CronJobs, Hooks und APIs als Date
   Muster: cmspages/gemeinde, cmspages/gemeinde/*, cronjobs/**
   --json: Ausgabe als JSON (für Skripte und KI-Agents)
   Exit-Codes: 0 ok · 1 Fehler · 2 Konflikte bzw. lokal geänderte Einträge nicht überschrieben
-               3 push braucht eine Bestätigung (Löschen, --force)`
+               3 push / cleanup braucht eine Bestätigung (Löschen, --force)`
 
 // ─── arguments ───────────────────────────────────────────────────────────────────────────────
 const parseArgs = (argv) => {
@@ -288,6 +293,7 @@ const pullFiles = async ({root, host, patterns = [], force = false, print = fals
         if (!progress.enabled) log(`Dateien von ${host} werden geholt …`)
         return pull({root, host, patterns, force, progress})
     })
+    if (result.emptied) log('Der Ordner war geleert - die Dateien werden neu geholt.')
     log(`✓ ${result.written.length} Einträge von ${host} geholt (${result.folders.join(', ')})`)
     for (const dir of result.keptLocal) {
         log(`  lokal geändert, nicht überschrieben: ${dir}   (erst pushen, oder lunuc pull ${dir} --force)`)
@@ -423,6 +429,74 @@ const pushFiles = async ({confirmed = false} = {}) => {
     return classified.conflicts.length ? 2 : classified.failed.length || (result.errors || []).length ? 1 : 0
 }
 
+// ─── cleanup ─────────────────────────────────────────────────────────────────────────────────
+const logout = (host) => {
+    const removed = removeCredential(host)
+    log(removed ? `✓ Lokale Anmeldung für ${host} entfernt.` : `Keine Anmeldung für ${host}.`)
+    if (removed) log('  Das Token selbst gilt weiter, bis es abläuft - widerrufen im Profil unter "Zugriffstokens".')
+    return removed
+}
+
+const logList = (list, max = 20) => {
+    list.slice(0, max).forEach(item => log(`  ${item}`))
+    if (list.length > max) log(`  … und ${list.length - max} weitere`)
+}
+
+/**
+ * removes what pull has written. Changes that are not pushed are only removed with --force and a question in the
+ * terminal, which --yes does not answer
+ * @returns exit code
+ */
+const cleanupFiles = async () => {
+    // "lunuc cleanup cmspages/home" must not remove everything
+    if (args._.length) fail('lunuc cleanup räumt das ganze Projekt auf, ohne Muster. Einzelne Einträge neu holen: lunuc pull <muster> --force')
+    const {root, host} = resolveProject()
+    const plan = planCleanup(root)
+    const unpushed = [...plan.unpushed.keys()], force = !!args.flags.force
+    const info = {host, root, files: plan.files.length, unpushed, kept: plan.kept}
+
+    if (unpushed.length) {
+        log(`Noch nicht gepusht${force ? ' - geht verloren' : ''}:`)
+        logList(unpushed)
+    }
+    if (args.flags['dry-run']) {
+        log(`Vorschau: ${plan.files.length} Dateien in ${root} und der gespeicherte Stand würden gelöscht.`)
+        output({...info, dryRun: true})
+        return unpushed.length && !force ? 2 : 0
+    }
+    if (unpushed.length && !force) {
+        log('Nichts gelöscht. Zuerst lunuc push, oder mit lunuc cleanup --force verwerfen.')
+        output({...info, removed: false})
+        return 2
+    }
+    if (plan.files.length && (unpushed.length || !args.flags.yes)) {
+        if (!process.stdin.isTTY || json) {
+            log(unpushed.length ? 'Nichts gelöscht: Änderungen verwerfen braucht die Bestätigung einer Person im Terminal.' :
+                'Nichts gelöscht. Mit --yes ohne Rückfrage aufräumen.')
+            output({...info, removed: false, needsConfirmation: true})
+            return 3
+        }
+        const answer = await ask(`${plan.files.length} Dateien in ${root} löschen${unpushed.length ? `, auch ${unpushed.length} nicht gepushte Einträge` : ''}? [j/N] `)
+        if (!['j', 'ja', 'y', 'yes'].includes(answer)) {
+            log('Abgebrochen.')
+            return 0
+        }
+    }
+
+    // the current folder may be one of the removed ones
+    process.chdir(root)
+    const hadState = cleanup(root, plan)
+    log(plan.files.length || hadState ? `✓ ${plan.files.length} Dateien und der gespeicherte Stand gelöscht. Auf ${host} ist nichts geändert.` : 'Nichts aufzuräumen.')
+    if (plan.kept.length) {
+        log('Nicht von lunuc oder selbst geändert, bleibt liegen:')
+        logList(plan.kept)
+    }
+    const loggedOut = args.flags.logout ? logout(host) : false
+    log('Neu holen: lunuc init')
+    output({...info, removed: true, loggedOut})
+    return 0
+}
+
 // ─── commands ────────────────────────────────────────────────────────────────────────────────
 const commands = {
     async login() {
@@ -519,10 +593,7 @@ const commands = {
     async logout() {
         const host = normalizeHost(args._[0] || (findProjectRoot() && readProject(findProjectRoot()).host))
         if (!host) fail('Bitte den Host angeben: lunuc logout https://example.com')
-        const removed = removeCredential(host)
-        log(removed ? `✓ Lokale Anmeldung für ${host} entfernt.` : `Keine Anmeldung für ${host}.`)
-        if (removed) log('  Das Token selbst gilt weiter, bis es abläuft - widerrufen im Profil unter "Zugriffstokens".')
-        output({host, removed})
+        output({host, removed: logout(host)})
     },
 
     async whoami() {
@@ -563,6 +634,10 @@ const commands = {
      */
     'confirm-push'() {
         return pushFiles({confirmed: true})
+    },
+
+    cleanup() {
+        return cleanupFiles()
     },
 
     async update() {

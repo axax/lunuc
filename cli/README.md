@@ -85,17 +85,18 @@ lunuc push                         # preview, confirm, import
 | `lunuc login <host>` | Sign in through the browser. Without a browser: `lunuc login <host> --token` (token from Profile → Zugriffstokens, or `LUNUC_TOKEN`). |
 | `lunuc logout [host]` | Removes the local credential. The token stays valid until it expires - revoke it in the profile. |
 | `lunuc whoami` | User of the current project. |
-| `lunuc pull [pattern…]` | Gets the files. Entries with local changes are **not** overwritten (`--force` does). Creates the project on the first pull (`--host`, or the only host you are logged in to). |
+| `lunuc pull [pattern…]` | Gets the files. Entries with local changes are **not** overwritten (`--force` does). If all files of the last pull are gone (emptied folder), everything is fetched again. Creates the project on the first pull (`--host`, or the only host you are logged in to). |
 | `lunuc status [pattern…]` | Local changes per entry (M modified, A added, D deleted). |
 | `lunuc push [pattern…]` | Dry run, confirmation, import. Only changed entries are sent. `--yes` without question, `--dry-run` only the preview, `--force` overwrites conflicts. Deleting entries and `--force` are always asked in the terminal, `--yes` is not enough; without a terminal nothing is imported (exit code 3). |
 | `lunuc confirm-push [pattern…]` | Like `push`, but `--yes` also covers deleting entries and `--force` (scripts, agents after the user agreed). |
+| `lunuc cleanup` | Removes the pulled files, the guide and the state of the last pull; nothing changes on the server. Asks first (`--yes` without question, `--dry-run` only the preview). Stops if changes are not pushed yet (exit code 2), `--force` discards them after a question in the terminal. Own files that belong to no entry and `.claude/` stay. `--logout` also removes the login of the host (it is shared by all projects of that host). |
 | `lunuc open <folder>` | Opens a page in the browser. |
 
 Patterns: `cmspages/gemeinde` (and everything below), `cmspages/gemeinde/*`, `cronjobs/**`.
 `--json` prints machine readable output.
 
-Exit codes: `0` ok · `1` error · `2` conflicts (push) or locally changed entries kept (pull) ·
-`3` push needs a confirmation (deleting entries, `--force`), nothing was imported.
+Exit codes: `0` ok · `1` error · `2` conflicts (push) or locally changed entries kept (pull, cleanup) ·
+`3` push / cleanup needs a confirmation (deleting entries, `--force`), nothing was imported or removed.
 
 ## Query data
 
@@ -124,6 +125,7 @@ lunuc query Log --since 7d --all --json > logs.json      # all pages (max. 10000
   the admin version. `lunuc pull <entry> --force` gets the server version (save your changes first),
   `lunuc push <entry> --force` overwrites the admin version.
 - **Project state**: `.lunuc/` (host and hashes of the pulled files) - not meant for git.
+- **Change the user**: `lunuc cleanup --logout`, sign out of the site in the browser, then `lunuc init` in the same folder.
 
 Rules for editing (also in `AGENTS.md` of the project, written by `pull`):
 - don't edit or delete `_export-state.json`
