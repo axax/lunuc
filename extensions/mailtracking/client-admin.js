@@ -1,21 +1,45 @@
-import {registerTrs} from 'util/i18n.mjs'
+import {_t, registerTrs} from 'util/i18n.mjs'
 import {translations} from './translations/translations'
 import Hook from '../../util/hook.cjs'
 import React from "react";
 import {client} from "../../client/middleware/graphql";
+import Async from 'client/components/Async'
 
 registerTrs(translations, 'MailTrackingTranslations')
 
+const MailTrackingView = (props) => <Async {...props} asyncKey="mailtracking" load={() => import(/* webpackChunkName: "mailtracking" */ './components/MailTrackingView')}/>
+
+// name of the pseudo field that renders the preview, it is not part of the type and never saved
+const VIEW_FIELD = 'mailView__'
 
 export default () => {
 
+    // first tab: the mail as it was sent. The editable and the technical fields follow in their own tabs
+    Hook.on('TypeCreateEditFormFields', function ({type, formFields, dataToEdit}) {
+        if (type === 'MailTracking') {
+            const {createdBy, ...fields} = formFields
+            // the order of the fields is the order of the tabs
+            Object.keys(formFields).forEach(key => delete formFields[key])
+            if (dataToEdit && dataToEdit._id) {
+                formFields[VIEW_FIELD] = {name: VIEW_FIELD, uitype: 'mailTrackingView', tab: 'MailTracking.tab.message', label: ''}
+            }
+            Object.assign(formFields, fields)
+            if (createdBy) {
+                formFields.createdBy = {...createdBy, tab: _t('MailTracking.tab.technical')}
+            }
+        }
+    })
 
-
+    Hook.on('GenericFormField', function ({field, fieldKey, result}) {
+        if (field.uitype === 'mailTrackingView') {
+            result.component = <MailTrackingView key={fieldKey} mail={this.props.values}/>
+        }
+    })
 
     Hook.on('TypeCreateEdit', function ({type, props, dataToEdit, meta}) {
         if (type === 'MailTracking') {
             if (dataToEdit && dataToEdit._id) {
-                props.actions.unshift({key: 'sendMailAgain', label: 'E-Mail nochmals senden'})
+                props.actions.unshift({key: 'sendMailAgain', label: _t('MailTracking.sendAgain')})
             }
         }
     })

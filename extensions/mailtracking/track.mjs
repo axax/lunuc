@@ -1,4 +1,5 @@
 import Util from '../../api/util/index.mjs'
+import {getTrustedSources} from './attachments.mjs'
 
 // content of bigger attachments is not stored in the tracking entry (keeps the collection small,
 // a mongo document can't be bigger than 16 MB). Attachments with path/href or small content are
@@ -38,6 +39,8 @@ export const trackMail = async ({db, context, slug, mailResponse, req, message})
         text: message.text,
         html: message.html,
         attachments: Array.isArray(message.attachments) ? message.attachments.map(attachmentForTracking) : message.attachments,
+        // paths / urls that may be read again by "send again" (attachments.mjs)
+        trustedSources: getTrustedSources(message.attachments),
         slug,
         // an Error would be stored as {} in mongo -> keep the message so failed mails are visible
         response: mailResponse instanceof Error ? {error: mailResponse.message, code: mailResponse.code} : mailResponse,

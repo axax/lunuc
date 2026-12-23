@@ -10,8 +10,11 @@ import {CAPABILITY_ADMIN_OPTIONS} from '../../util/capabilities.mjs'
 // attachments that come from the browser -> without a check anybody could get server files
 // (e.g. /etc/...) or internal urls mailed to them. Allowed for everybody: content and data: uris.
 const isDataUri = (value) => isString(value) && /^data:/i.test(value.trim())
-const isUnsafeSource = (part) => !!part && typeof part === 'object' &&
-    ((part.path !== undefined && !isDataUri(part.path)) || part.href !== undefined)
+// content and raw can be objects with path / href as well: {content: {path: '/etc/…'}}
+const isSet = (value) => value !== undefined && value !== null
+const hasSource = (value) => !!value && typeof value === 'object' && (isSet(value.path) || isSet(value.href))
+export const isUnsafeSource = (part) => !!part && typeof part === 'object' &&
+    ((isSet(part.path) && !isDataUri(part.path)) || isSet(part.href) || hasSource(part.content) || hasSource(part.raw))
 
 /**
  * removes attachments with a file path / url, unless the caller is trusted (server code that built

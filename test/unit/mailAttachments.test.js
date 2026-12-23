@@ -18,7 +18,10 @@ describe('mail attachments', () => {
         {filename: 'passwd', path: '/etc/passwd'},
         {filename: 'rel', path: '../../buildconfig.json'},
         {filename: 'url', path: 'http://127.0.0.1:27017/'},
-        {filename: 'href', href: 'http://169.254.169.254/latest/meta-data'}
+        {filename: 'href', href: 'http://169.254.169.254/latest/meta-data'},
+        {filename: 'content', content: {path: '/etc/passwd'}},
+        {filename: 'contentHref', content: {href: 'http://127.0.0.1/'}},
+        {filename: 'raw', raw: {path: '/etc/passwd'}}
     ]
 
     it('removes paths and urls for anonymous users', async () => {

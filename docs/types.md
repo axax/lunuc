@@ -65,6 +65,7 @@ Not to be confused with **generic types** (`GenericDataDefinition`, created in t
 | `clone` | value of the field in a copy, a template over the entry: `"${name} (copy)"`, `false` |
 | `pickerField` | field(s) of the referenced type shown in the picker |
 | `uitype` | form element. Default by type / `enum`; common: `number`, `datetime`, `date`, `textarea`, `html`, `jseditor`, `json`, `type_picker`, `select`, `color_picker`, `image`, `wrapper`. Full list: `client/components/GenericForm.js`; more through the hook `GenericFormField` |
+| `height` | height of a code editor (`editor`, `htmlEditor`, `json`, …), e.g. `"16rem"`, default `30rem` |
 | `tab`, `newLine`, `fullWidth`, `twoThirdWidth`, `thirdWidth`, `fourthWidth` | layout from md on, default half width |
 | `placement: "header"` | in the header of the dialog, otherwise above the form (small fields, e.g. a draft switch) |
 | `dependsOnForm` | rendered again when another value of the form changes (custom fields that read other values) |

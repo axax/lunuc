@@ -2,6 +2,7 @@ import Util from '../../../api/util/index.mjs'
 import {CAPABILITY_MANAGE_OTHER_USERS} from '../../../util/capabilities.mjs'
 import {ObjectId} from 'mongodb'
 import {sendMail} from '../../../api/util/mail.mjs'
+import {attachmentsForResend} from '../attachments.mjs'
 
 export default db => ({
     Query: {
@@ -13,13 +14,9 @@ export default db => ({
                 const mail = (await db.collection('MailTracking').findOne({_id: new ObjectId(id)}))
 
                 if(mail) {
-                    // content of big attachments is not stored (track.mjs), old entries may still
-                    // reference the removed @FILE offloading -> don't send them as broken files
-                    const missingContent = a => a && (a.contentOmitted || (typeof a.content === 'string' && a.content.startsWith('@FILE:')))
-                    const attachments = Array.isArray(mail.attachments) ? mail.attachments.filter(a => !missingContent(a)) : mail.attachments
-                    const missing = Array.isArray(mail.attachments) ? mail.attachments.filter(missingContent) : []
+                    const {attachments, missing} = attachmentsForResend(mail)
                     if (missing.length) {
-                        response += `Attachments not available anymore: ${missing.map(a => a.filename).join(', ')}\n`
+                        response += `Attachments not available anymore: ${missing.map(a => a.filename || '?').join(', ')}\n`
                     }
                     const mailResponse = await sendMail(db, context,
                         {
@@ -29,10 +26,11 @@ export default db => ({
                             html: mail.html,
                             text: mail.text,
                             attachments,
-                            // stored after sendMail -> already checked when it was sent first
+                            // only contains sources the mail was sent with, see attachments.mjs
                             trustedAttachments: true})
 
-                    response += mailResponse.response
+                    // a failed mail has no response of the server
+                    response += mailResponse.response || mailResponse.error || mailResponse.message || ''
                 }
 
             }

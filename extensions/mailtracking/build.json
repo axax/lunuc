@@ -2,53 +2,65 @@
   "types": [
     {
       "access":{
-        "create": "anonymous"
+        "create": {
+          "capability": "manage_other_users"
+        },
+        "update": {
+          "capability": "manage_other_users"
+        }
       },
       "name": "MailTracking",
       "backupEssential": false,
       "fields": [
         {
-          "name": "slug",
-          "index": 1,
-          "tab": "general"
-        },
-        {
           "name": "from",
           "index": 1,
-          "tab": "general"
+          "tab": "edit"
         },
         {
           "name": "to",
           "index": 1,
-          "tab": "general"
+          "tab": "edit"
         },
         {
           "name": "subject",
           "index": 1,
-          "tab": "general"
+          "tab": "edit"
+        },
+        {
+          "name": "slug",
+          "index": 1,
+          "tab": "edit"
+        },
+        {
+          "name": "html",
+          "uitype": "htmlEditor",
+          "alwaysLoad": false,
+          "tab": "edit",
+          "height": "20rem"
         },
         {
           "name": "text",
           "uitype": "editor",
-          "alwaysLoad": false
-        },
-        {
-          "name": "attachments",
-          "type": "Object",
           "alwaysLoad": false,
-          "uitype": "json"
-        },
-        {
-          "name": "html",
-          "uitype": "html",
-          "alwaysLoad": false,
-          "tab": "general"
+          "tab": "edit",
+          "height": "14rem"
         },
         {
           "name": "response",
           "type": "Object",
           "alwaysLoad": false,
-          "uitype": "json"
+          "uitype": "json",
+          "tab": "technical",
+          "height": "16rem"
+        },
+        {
+          "name": "attachments",
+          "type": "Object",
+          "alwaysLoad": false,
+          "uitype": "json",
+          "tab": "technical",
+          "height": "16rem"
         }
       ]
     }
