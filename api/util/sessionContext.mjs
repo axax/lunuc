@@ -15,6 +15,7 @@ import config from '../../gensrc/config.mjs'
 import jwt from 'jsonwebtoken'
 import {getHostFromHeaders, clientAddress} from '../../util/host.mjs'
 import {getBestMatchingHostRule} from '../../util/hostrules.mjs'
+import {isScopedContext} from './accessScope.mjs'
 
 const {DEFAULT_LANGUAGE} = config
 
@@ -97,7 +98,8 @@ export const contextByRequest = (req, res) => {
         // renew only with a response to set the cookie on: the web server (server/server.mjs) calls
         // this without res - renewing there threw for tokens older than half their lifetime (500 on
         // backup download, server commands, screenshots). The next api request renews the token.
-        if (context.exp && res) {
+        // a login limited to scopes is never renewed, it ends when it was meant to
+        if (context.exp && res && !isScopedContext(context)) {
             const exp = new Date(context.exp * 1000)
 
             if (exp - new Date() - AUTH_EXPIRES_IN_COOKIE / 2 < 0) {

@@ -24,9 +24,13 @@ import {
 
 export const LUNUC_SCOPE_PREFIX = 'lunuc:'
 
+// login the server creates itself to show a page as a user (auth.signRenderToken), never for a token
+export const RENDER_SCOPE = 'lunuc:render'
+
 /**
  * name -> {description, operations: root fields of Query / Mutation, apis: api slugs the login may
- * POST to, requires: the user needs one of these capabilities to get a token with this scope}. Extensions can add scopes with registerAccessScope.
+ * POST to, requires: the user needs one of these capabilities to get a token with this scope,
+ * internal: true = not available for tokens}. Extensions can add scopes with registerAccessScope.
  */
 const scopes = {
     'lunuc:files': {
@@ -48,6 +52,13 @@ const scopes = {
         requires: ['access_tokens'],
         operations: ['me'],
         apis: ['system/ai/mcp']
+    },
+    // what a page loads while it is shown. The scripts of the page run with this login and an agent may have
+    // written them: no mutations, no other queries
+    [RENDER_SCOPE]: {
+        description: 'Show a page as the user (renderComponent of the MCP server)',
+        internal: true,
+        operations: ['me', 'cmsPage', 'cmsServerMethod', 'keyValues', 'keyValueGlobals']
     }
 }
 

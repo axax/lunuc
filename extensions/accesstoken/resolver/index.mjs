@@ -55,6 +55,7 @@ export const availableScopes = async (db, context) => {
     const scopes = getAccessScopes()
     const result = []
     for (const name of Object.keys(scopes)) {
+        if (scopes[name].internal) continue
         const requires = scopes[name].requires || []
         let ok = requires.length === 0
         for (const capability of requires) {

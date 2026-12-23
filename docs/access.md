@@ -64,8 +64,9 @@ A limited login
 |---|---|
 | `lunuc:files` | export / import as files (cli) |
 | `lunuc:mcp` | the MCP server `system/ai/mcp` |
+| `lunuc:render` | internal, never for a token: `auth.signRenderToken(db, userId)`, a 5 minute login to show a page as the user in a browser of the server |
 
-New scope: `registerAccessScope('lunuc:x', {description, requires, operations, apis})`. `requires` = the user needs one of these capabilities.
+New scope: `registerAccessScope('lunuc:x', {description, requires, operations, apis})`. `requires` = the user needs one of these capabilities, `internal: true` = not available for tokens. Limited logins are not renewed.
 
 ## Personal access tokens (extension accesstoken)
 
@@ -83,6 +84,7 @@ The MCP server is the Api `system/ai/mcp` (db script): `https://<host>/lunucapi/
 - Every tool has a level: 0 public (no lunuc data), 1 `manage_cms_content`, 2 `manage_cms_template`, 3 `run_command` (`TOOL_CAPABILITIES` in the script). The LLM endpoint `system/llm` applies the same levels. Write tools still go through the checks above.
 - Without login: always `401` with `WWW-Authenticate`, so AI apps find the OAuth login. Exceptions: requests from the machine itself, and public tools with `?public=1` or the header `x-lunuc-mcp-public: 1` if `LLMGlobalData.MCP_PUBLIC` is set.
 - Header `x-lunuc-mcp-client: cli` (sent by the cli): code fields can't be written over MCP, the agent edits the files and pushes them.
+- `renderComponent` runs the scripts of a page, which an agent may have written: with a token it uses the login `lunuc:render` (reads only what a page loads, no mutations), in the admin chat the login of the user. Always in an own browser context. Never create an unlimited login for a request with a token.
 - Data tools: `queryData` lists entries, `readEntity` reads fields of one entry precisely, `updateEntity` changes whole fields (`data`) or text inside them (`edits`, `old_string` copied from `readEntity`).
 
 OAuth for AI apps (`extensions/accesstoken/util/mcpOAuth.mjs`, flow in the file header):

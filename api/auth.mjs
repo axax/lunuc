@@ -4,7 +4,7 @@ import {_t} from '../util/i18nServer.mjs'
 import {SECRET_KEY,AUTH_EXPIRES_IN} from './constants/index.mjs'
 import {contextByRequest, removeAuthCookies, setAuthCookies} from './util/sessionContext.mjs'
 import {validateContextUser, removeLogin} from './util/userSession.mjs'
-import {isScopedContext, isScopedRequestAllowed} from './util/accessScope.mjs'
+import {isScopedContext, isScopedRequestAllowed, RENDER_SCOPE} from './util/accessScope.mjs'
 import {USE_COOKIES} from './constants/index.mjs'
 import {runRequestContext} from './util/versionOverlay.mjs'
 import {requestVersionContext, chosenVersion, VERSION_HEADER, LIVE_PROTECTED_HEADER, HOST_VERSION_HEADER} from './util/requestVersion.mjs'
@@ -21,6 +21,7 @@ import Hook from '../util/hook.cjs'
  */
 const TWO_FACTOR_SECRET = crypto.createHash('sha256').update('lunuc-2fa:' + SECRET_KEY).digest()
 const TWO_FACTOR_EXPIRES_IN = '5m'
+const RENDER_EXPIRES_IN = '5m'
 
 const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
@@ -73,7 +74,7 @@ export const auth = {
             return {error: _t('core.login.invalid', context.lang), token: null, user: null, knownUser: true}
         }
     },
-    signPayload: async (db, user, payload) => {
+    signPayload: async (db, user, payload, {expiresIn = AUTH_EXPIRES_IN} = {}) => {
         if(user && ObjectId.isValid(user)){
             user = await Util.userById(db, user)
         }
@@ -92,9 +93,17 @@ export const auth = {
         ...payload}
         // extensions add flags the web server needs without a db (e.g. cms: cmsEditor)
         Hook.call('tokenPayload', {payload: fullPayload, user})
-        const token = jwt.sign(fullPayload, SECRET_KEY, {expiresIn: AUTH_EXPIRES_IN})
+        const token = jwt.sign(fullPayload, SECRET_KEY, {expiresIn})
         return {token: token, user}
 
+    },
+    /*
+     Short login to show a page as this user in a browser of the server: limited to the scope
+     lunuc:render, because the scripts of the page run with it.
+     */
+    signRenderToken: async (db, userId) => {
+        const {token} = await auth.signPayload(db, userId, {accessScope: [RENDER_SCOPE]}, {expiresIn: RENDER_EXPIRES_IN})
+        return token
     },
     createTwoFactorToken: (user) => {
         return jwt.sign({uid: String(user._id), tv: user.tokenVersion || 0}, TWO_FACTOR_SECRET, {expiresIn: TWO_FACTOR_EXPIRES_IN})

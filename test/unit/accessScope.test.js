@@ -1,6 +1,6 @@
 import {parse} from 'graphql'
 import {
-    isScopedContext, getLunucScopes, scopeAllowsCapability, checkScopedOperation, isScopedRequestAllowed
+    isScopedContext, getLunucScopes, scopeAllowsCapability, checkScopedOperation, isScopedRequestAllowed, getAccessScopes
 } from '../../api/util/accessScope.mjs'
 
 const files = {id: 'u1', accessScope: ['lunuc:files']}
@@ -41,6 +41,21 @@ describe('accessScope', () => {
         expect(checkScopedOperation(files, parse('query{... on Query{keyValues{total}}}'))).toMatch(/keyValues/)
         expect(checkScopedOperation(files, parse('query a{me{username}} mutation b{setKeyValue(key:"a",value:"b"){key}}'))).toMatch(/setKeyValue/)
         expect(checkScopedOperation(files, parse('subscription{subscribeKeyValueGlobal{keys}}'))).toMatch(/subscriptions/)
+    })
+
+    it('the login to render a page only reads what a page loads', () => {
+        const render = {id: 'u1', accessScope: ['lunuc:render']}
+        expect(getAccessScopes()['lunuc:render'].internal).toBe(true)
+        expect(checkScopedOperation(render, parse('query{cmsPage(slug:"a"){slug} me{username} keyValues{total}}'))).toBe(null)
+        expect(checkScopedOperation(render, parse('query{cmsServerMethod(slug:"a",methodName:"b"){result}}'))).toBe(null)
+        expect(checkScopedOperation(render, parse('mutation{issueAccessToken(name:"x",scopes:["lunuc:files"]){token}}'))).toMatch(/issueAccessToken/)
+        expect(checkScopedOperation(render, parse('mutation{updateCmsPage(_id:"1"){_id}}'))).toMatch(/updateCmsPage/)
+        expect(checkScopedOperation(render, parse('query{exportAllTypeFiles{data}}'))).toMatch(/exportAllTypeFiles/)
+        expect(scopeAllowsCapability(render, 'run_command')).toBe(false)
+        expect(scopeAllowsCapability(render, 'publish_staging')).toBe(false)
+        expect(isScopedRequestAllowed({method: 'POST', path: '/graphql'}, render)).toBe(true)
+        expect(isScopedRequestAllowed({method: 'POST', path: '/lunucapi/system/ai/mcp'}, render)).toBe(false)
+        expect(isScopedRequestAllowed({method: 'GET', path: '/tokenlink/x'}, render)).toBe(false)
     })
 
     it('an unknown lunuc: scope allows nothing', () => {
