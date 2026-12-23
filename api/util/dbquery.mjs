@@ -33,29 +33,29 @@ const deepSearchFunctionBody = (negate) => `function(data, patterns) {
                 return true;
             }`
 
-// $regexMatch refuses long patterns (from about 7900 characters) and null bytes, the whole query would fail.
-// Nobody searches for that, but bots send it to public searches. 5000 = about 1500 characters of normal text
-const MAX_NATIVE_PATTERN_LENGTH = 5000
+// MongoDB refuses long patterns (from about 7900 characters) and null bytes, the whole query would fail. Only bots
+// search for that, such a term is found nowhere. 5000 = about 1400 characters of normal text
+const MAX_PATTERN_LENGTH = 5000
 
 /**
  * Condition of a deep search: the value of the field as JSON text contains every pattern (negate: none).
  * MongoDB converts the value itself, 6-9x faster than the server-side JavaScript above. That is only the
- * fallback: for patterns MongoDB refuses, and per document if a value can't be converted (text over 16 MB,
- * and every object with MongoDB < 8.3 or an older featureCompatibilityVersion).
+ * fallback per document if a value can't be converted: text over 16 MB, and every object with MongoDB < 8.3
+ * or an older featureCompatibilityVersion. It costs nothing if it is not needed.
  */
 export const createDeepSearchExpr = ({field, negate, patterns}) => {
-    const input = '$' + field
-    const fallback = {$function: {body: deepSearchFunctionBody(negate), args: [input, {$literal: patterns}], lang: 'js'}}
-    if (patterns.some(pattern => pattern.length > MAX_NATIVE_PATTERN_LENGTH || pattern.includes('\0'))) return fallback
+    const usable = patterns.filter(pattern => pattern.length <= MAX_PATTERN_LENGTH && !pattern.includes('\0'))
+    if (!negate && usable.length < patterns.length) return {$literal: false}
 
-    const matches = patterns.map(pattern => ({$regexMatch: {input: '$$text', regex: {$literal: pattern}, options: 'i'}}))
+    const input = '$' + field
+    const matches = usable.map(pattern => ({$regexMatch: {input: '$$text', regex: {$literal: pattern}, options: 'i'}}))
     return {
         $let: {
             vars: {text: {$convert: {input, to: 'string', onError: false, onNull: null}}},
             in: {
                 $cond: [
                     {$eq: ['$$text', false]},
-                    fallback,
+                    {$function: {body: deepSearchFunctionBody(negate), args: [input, {$literal: usable}], lang: 'js'}},
                     // a document without a value never matches, also not if negated
                     {$and: negate ? [{$ne: ['$$text', null]}, ...matches.map(match => ({$not: [match]}))] : matches}
                 ]

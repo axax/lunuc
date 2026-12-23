@@ -31,16 +31,28 @@ describe('deep search', () => {
         expect(native[1].$not[0].$regexMatch.regex).toEqual({$literal: 'xy'})
     })
 
-    it('patterns that MongoDB refuses (very long, null byte) only use JavaScript', async () => {
+    it('terms that MongoDB refuses (very long, null byte) are found nowhere', async () => {
         const match = []
         await deepSearch(match, 'x'.repeat(5001))
         await deepSearch(match, 'x\0y')
         await deepSearch(match, 'x'.repeat(5000))
-        expect(match.map(condition => Object.keys(condition.$expr)[0])).toEqual(['$function', '$function', '$let'])
+        expect(match.map(condition => Object.keys(condition.$expr)[0])).toEqual(['$literal', '$literal', '$let'])
+        expect(match[0]).toEqual({$expr: {$literal: false}})
         // also if only one of several terms is refused
         const merged = {$and: match.slice(1)}
         Object.create(AggregationBuilder.prototype).cleanupMatch(merged)
-        expect(merged.$expr.$function.args[1].$literal.length).toBe(2)
+        expect(merged.$expr).toEqual({$literal: false})
+    })
+
+    it('negated: a term that MongoDB refuses excludes nothing', async () => {
+        const $and = []
+        await deepSearch($and, 'x\0y', '!~~')
+        await deepSearch($and, 'xy', '!~~')
+        const match = {$and}
+        Object.create(AggregationBuilder.prototype).cleanupMatch(match)
+        const {fallback, native} = parts(match)
+        expect(fallback[1].$literal).toEqual(['xy'])
+        expect(native.length).toBe(2)
     })
 
     it('several terms on one field become one condition, negated ones and other fields stay separate', async () => {
