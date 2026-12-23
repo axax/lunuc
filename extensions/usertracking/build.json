@@ -505,6 +505,11 @@
           "hideColumnInTypes": true
         },
         {
+          "name": "botsDeleted",
+          "type": "Boolean",
+          "tab": "Allgemein"
+        },
+        {
           "name": "hosts",
           "type": "Int",
           "tab": "Allgemein"

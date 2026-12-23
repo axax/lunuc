@@ -15,6 +15,7 @@
  *
  * Used by:
  *   - cronjob "System: Visitor rollup" (dbscripts/cronjobs/System__Visitor_rollup) -> runRollupJob
+ *   - cronjob "System: Archive & Cleanup UserTracking" -> deleteOldBotEntries
  *   - api system/tracking/stats?mode=dashboard -> buildDashboard
  *
  * Definitions:
@@ -873,6 +874,104 @@ const deleteOldRawData = async (db, {retentionDays, deadline, pauseMs, log}) => 
         if (pauseMs) await new Promise(resolve => setTimeout(resolve, Math.min(pauseMs, 500)))
     }
     return deleted
+}
+
+// ---------------------------------------------------------------- old bot entries
+
+// events that are never deleted: 'proxy' = what somebody has watched on LunucTV (read by the page lunuctv)
+const KEEP_EVENTS = ['proxy']
+const DELETE_BATCH = 5000
+
+/** deletes in small batches, so the database is never busy for long */
+const deleteInBatches = async (coll, match, {deadline, pause}) => {
+    let deleted = 0, ids = []
+    const deleteBatch = async () => {
+        deleted += (await coll.deleteMany({_id: {$in: ids}})).deletedCount
+        ids = []
+        await pause()
+    }
+    for await (const {_id} of coll.find(match, {projection: {_id: 1}}).batchSize(DELETE_BATCH)) {
+        ids.push(_id)
+        if (ids.length >= DELETE_BATCH) {
+            await deleteBatch()
+            if (Date.now() > deadline) return {deleted, complete: false}
+        }
+    }
+    if (ids.length > 0) await deleteBatch()
+    return {deleted, complete: true}
+}
+
+/**
+ * Cronjob: deletes the raw UserTracking entries of bots older than retentionDays. The daily totals keep the number
+ * of bots, their top agents and reasons per host. So a day is only cleaned when its totals are final (missing ones
+ * are computed first) and then marked with botsDeleted: its totals can't be computed again afterwards.
+ * Entries of logged in users and KEEP_EVENTS stay. Oldest day first, the next run continues after budgetMs.
+ *
+ * @param dryRun  only count (from the daily totals), nothing is deleted
+ * @returns {entries, days, remaining}  entries that were (dryRun: would be) deleted, days done, days for the next run
+ */
+export const deleteOldBotEntries = async (db, {
+    retentionDays,
+    dryRun = true,
+    budgetMs = 15 * 60 * 1000,
+    pauseMs = 300,
+    log = console.log
+}) => {
+    if (!(retentionDays >= 30)) {
+        throw new Error(`retentionDays must be at least 30, the reports use the raw data of the last month (${retentionDays})`)
+    }
+    const deadline = Date.now() + budgetMs
+    const pause = () => new Promise(resolve => setTimeout(resolve, pauseMs))
+    const coll = db.collection('UserTracking')
+    const cutoffDay = addDays(dayFromDate(new Date()), -retentionDays)
+
+    // visitors without login have the user anonymous or none
+    const anonymous = await db.collection('User').findOne({username: 'anonymous'}, {projection: {_id: 1}})
+    if (!anonymous) {
+        throw new Error('user anonymous not found')
+    }
+
+    await migrateStateIds(db)
+    const [oldest] = await coll.find({year: {$gt: 0}}, {projection: {_id: 0, year: 1, month: 1, day: 1}}).sort({_id: 1}).limit(1).toArray()
+    const allDays = oldest ? dayRange(oldest, addDays(cutoffDay, -1)) : []
+    const states = await db.collection(STATE_COLLECTION)
+        .find({date: {$in: allDays.map(dateKey)}}, {projection: {date: 1, final: 1, botsDeleted: 1}}).toArray()
+    const cleaned = new Set(states.filter(s => s.botsDeleted).map(s => s.date))
+    const final = new Set(states.filter(s => s.final).map(s => s.date))
+
+    let entries = 0, days = 0, computed = 0, remaining = 0
+    for (const day of allDays) {
+        const date = dateKey(day)
+        if (cleaned.has(date)) continue
+        if (Date.now() > deadline) {
+            remaining++
+            continue
+        }
+        if (!final.has(date)) {
+            await rollupDay(db, day)
+            computed++
+            await pause()
+        }
+        if (dryRun) {
+            const total = await db.collection(DAILY_COLLECTION).findOne({date, host: ALL_HOSTS}, {projection: {botViews: 1}})
+            entries += total ? total.botViews : 0
+            days++
+            continue
+        }
+        const {deleted, complete} = await deleteInBatches(coll, {
+            ...day, isBot: true, event: {$nin: KEEP_EVENTS}, createdBy: {$in: [anonymous._id, null]}
+        }, {deadline, pause})
+        entries += deleted
+        if (complete) {
+            await db.collection(STATE_COLLECTION).updateOne({date}, {$set: {botsDeleted: true}})
+            days++
+        } else {
+            remaining++
+        }
+    }
+    log(`UserTracking: ${entries} bot entries before ${dateKey(cutoffDay)} ${dryRun ? 'would be deleted (only counted)' : 'deleted'}, ` +
+        `${days} days done, ${computed} daily totals computed, ${remaining} days left for the next run`)
+    return {entries, days, remaining}
 }
 
 // ---------------------------------------------------------------- dashboard
