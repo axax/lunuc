@@ -1306,7 +1306,7 @@ const Util = {
         }
 
         const parseAtom = (token) => {
-            const comparator = token.match(/!~~|~~|!==|===|==|>=|<=|!=|=~|!~|~|=|>|<|:/)
+            const comparator = token.match(/!~~|~~|\^=|\$=|!==|===|==|>=|<=|!=|=~|!~|~|=|>|<|:/)
             if (comparator) {
                 let key = token.substring(0, comparator.index)
                 let value = token.substring(comparator.index + comparator[0].length)

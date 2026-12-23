@@ -11,6 +11,7 @@ import config from 'gen/config-client'
 import {_t, registerTrs} from '../../util/i18n.mjs'
 import {performFieldProjection} from '../../util/project.mjs'
 import {toCsv} from '../../util/csv.mjs'
+import {addFilterField, hasFilterValue} from '../../client/util/filterOperators.mjs'
 
 import {translations} from './translations/admin'
 import {propertyByPath, setPropertyByPath} from '../../client/util/json.mjs'
@@ -942,13 +943,17 @@ export default () => {
 
                     definition.structure.fields.forEach(field => {
                         if (field.searchable) {
-                            filterFields['data.' + field.name] = Object.assign({}, field, {
+                            const filterField = Object.assign({}, field, {
                                 tab: null,
                                 required: false,
+                                validatePattern: null,
                                 fullWidth: true
                             })
 
-                            if (field.uitype === 'datetime') {
+                            if (field.uitype !== 'datetime') {
+                                addFilterField(filterFields, 'data.' + field.name, filterField)
+                            } else {
+                                filterFields['data.' + field.name] = filterField
 
                                 filterFields['data.' + field.name].fullWidth = false
                                 filterFields['data.' + field.name].twoThirdWidth = true
@@ -1002,7 +1007,7 @@ export default () => {
                     definition.structure.fields.forEach(field => {
 
                         let value = payload.prettyFilter['data.'+field.name]
-                        if(value){
+                        if(hasFilterValue(payload.prettyFilter, 'data.' + field.name)){
 
                             if(field.enum){
                                 const tmp = field.enum.find(f=>f.value===value)

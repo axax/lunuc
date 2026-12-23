@@ -124,7 +124,7 @@ Fetches a **paginated collection** from a server source and stores it under `sco
 
 **Filter syntax (`f`):**
 
-* `==` exact, `!==` not equal, `=` contains (case-insensitive), `!=` does not contain, `=~` regular expression, `>` `>=` `<` `<=` numbers
+* `==` exact, `!==` not equal, `=` contains (case-insensitive), `!=` does not contain, `^=` begins with, `$=` ends with (both case-insensitive), `=~` regular expression, `>` `>=` `<` `<=` numbers
 * One of several values: `status==[draft,public]`
 * Combine with `&&`, `||`, and parentheses
 * Reference fields: filter a referenced collection by one of its fields with dot notation, e.g. `group.name==GroupName`

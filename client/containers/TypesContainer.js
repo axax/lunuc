@@ -66,6 +66,16 @@ import BulkEdit from '../components/BulkEdit'
 import JsonViewer from "../../extensions/cms/components/JsonViewer";
 import SearchHistoryPopper from '../components/SearchHistoryPopper'
 import {addToSearchHistory} from '../util/searchHistory.mjs'
+import {
+    OPERATOR_PREFIX,
+    addFilterField,
+    cleanPrettyFilter,
+    getFilterOperatorLabel,
+    hasFilterValue,
+    isDateField,
+    toFilterCondition,
+    withDefaultOperators
+} from '../util/filterOperators.mjs'
 
 const EXPORT_BATCH_SIZE = 200
 const toIntOr = (v, def) => {
@@ -800,11 +810,13 @@ class TypesContainer extends React.Component {
                     filterField.fullWidth = true
                     delete filterField.tab
                     delete filterField.required
+                    // a part of the value is enough to search for it
+                    delete filterField.validatePattern
                     if (['editor', 'json'].indexOf(filterField.uitype) >= 0) {
                         filterField.uitype = 'text'
                     }
 
-                    filterFields[id] = filterField
+                    addFilterField(filterFields, id, filterField)
                 }
             })
 
@@ -829,7 +841,7 @@ class TypesContainer extends React.Component {
                 fullWidth: true,
                 open: this.state.viewFilterDialog,
                 onClose: () => {
-                    prettyFilter = formRef.state.fields
+                    prettyFilter = cleanPrettyFilter(formRef.state.fields, filterFields)
 
                     this.setState({viewFilterDialog: false}, () => {
                         const filter = this.prettyFilterToStringFilter(prettyFilter)
@@ -845,7 +857,7 @@ class TypesContainer extends React.Component {
                 children: <div>
                     <GenericForm primaryButton={false} onRef={(e) => {
                         formRef = e
-                    }} fields={filterFields} values={prettyFilter}/>
+                    }} fields={filterFields} values={withDefaultOperators(prettyFilter, filterFields)}/>
                 </div>
             }
         }
@@ -2014,9 +2026,9 @@ class TypesContainer extends React.Component {
         let newFilter = ''
 
         Object.keys(prettyFilter).forEach(fieldKey => {
-            if (!fieldKey.startsWith('__operator.data.')) {
+            if (!fieldKey.startsWith(OPERATOR_PREFIX)) {
                 const value = prettyFilter[fieldKey]
-                if (value) {
+                if (hasFilterValue(prettyFilter, fieldKey)) {
                     if (fieldKey === '_idFrom' || fieldKey === '_idTo') {
 
                         if (newFilter) {
@@ -2038,22 +2050,25 @@ class TypesContainer extends React.Component {
                         }
                     } else if (value.constructor === Object) {
 
-                        const operator = prettyFilter['__operator.' + fieldKey] || '='
+                        const operator = prettyFilter[OPERATOR_PREFIX + fieldKey] || '='
                         Object.keys(value).forEach(key => {
-
+                            // _localized is only a flag of the form, empty: language without a search term
+                            if (key === '_localized' || value[key] === null || value[key] === undefined || value[key] === '') {
+                                return
+                            }
                             if (newFilter) {
                                 newFilter += ' && '
                             }
-                            newFilter += `${fieldKey}.${key}${operator}${value[key]}`
+                            newFilter += toFilterCondition(`${fieldKey}.${key}`, operator, value[key])
                         })
 
                     } else {
 
-                        const operator = prettyFilter['__operator.' + fieldKey] || '='
+                        const operator = prettyFilter[OPERATOR_PREFIX + fieldKey] || '='
                         if (newFilter) {
                             newFilter += ' && '
                         }
-                        newFilter += `${fieldKey}${operator}${value}`
+                        newFilter += toFilterCondition(fieldKey, operator, value)
                     }
                 }
             }
@@ -2088,18 +2103,18 @@ class TypesContainer extends React.Component {
         }
         const typeDefinition = this.types[type]
         Object.keys(payload.prettyFilter).forEach(fieldKey => {
-            if (fieldKey.startsWith('__operator.')) {
+            if (fieldKey.startsWith(OPERATOR_PREFIX)) {
                 return
             }
             const value = payload.prettyFilter[fieldKey]
-            if (!value || (Array.isArray(value) && value.length === 0)) {
+            if (!hasFilterValue(payload.prettyFilter, fieldKey) || (Array.isArray(value) && value.length === 0)) {
                 return
             }
             let label
             if (fieldKey === '_idFrom' || fieldKey === '_idTo') {
                 label = `${_t(fieldKey === '_idTo' ? 'TypesContainer.filter.createdTo' : 'TypesContainer.filter.createdFrom')}: ${Util.formatDate(value)}`
             } else {
-                const operator = payload.prettyFilter['__operator.' + fieldKey] || '='
+                const operator = payload.prettyFilter[OPERATOR_PREFIX + fieldKey] || '='
 
                 let fieldName = fieldKey
                 const field = typeDefinition?.fields?.find(f => f.name === fieldKey)
@@ -2112,10 +2127,10 @@ class TypesContainer extends React.Component {
                 } else if (value.constructor === Object) {
                     text = getValues(value)
                 } else {
-                    text = formatValue(value)
+                    text = isDateField(field) && typeof value === 'number' ? Util.formatDate(value) : formatValue(value)
                 }
                 // "=" (contains) reads best as "Name: value"
-                label = operator === '=' ? `${fieldName}: ${text}` : `${fieldName} ${operator} ${text}`
+                label = operator === '=' ? `${fieldName}: ${text}` : `${fieldName} ${getFilterOperatorLabel(operator, field)} ${text}`
             }
             // a hook may have renamed the criteria, then only the dialog can change them
             chips.push({key: fieldKey, label, removable: Object.prototype.hasOwnProperty.call(prettyFilter, fieldKey)})
@@ -2126,7 +2141,7 @@ class TypesContainer extends React.Component {
     removePrettyFilterKey(key) {
         const prettyFilter = Object.assign({}, this.getPrettyFilter())
         delete prettyFilter[key]
-        delete prettyFilter['__operator.' + key]
+        delete prettyFilter[OPERATOR_PREFIX + key]
         const filter = this.prettyFilterToStringFilter(prettyFilter)
         this.goTo({page: 1, prettyFilter: filter ? JSON.stringify(prettyFilter) : ''})
     }
@@ -2142,6 +2157,8 @@ class TypesContainer extends React.Component {
         const rows = [
             ['feld=wert', _t('TypesContainer.filterHelp.contains')],
             ['feld==wert', _t('TypesContainer.filterHelp.equals')],
+            ['feld^=wert', _t('TypesContainer.filterHelp.beginsWith')],
+            ['feld$=wert', _t('TypesContainer.filterHelp.endsWith')],
             ['feld!=wert', _t('TypesContainer.filterHelp.notContains')],
             ['feld!==wert', _t('TypesContainer.filterHelp.notEquals')],
             ['feld>wert', _t('TypesContainer.filterHelp.greater')],

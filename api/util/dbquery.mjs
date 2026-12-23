@@ -103,6 +103,8 @@ export const comparatorMap = {
     '<':   '$lt',
     '<=':  '$lte',
     '!=':  '$regex',
+    '^=':  '$regex',  /* begins with */
+    '$=':  '$regex',  /* ends with */
     '!==': '$ne'
 }
 
@@ -159,10 +161,11 @@ export const addFilterToMatchV2 = async ({ db, debugInfo, filterKey, filterValue
     // regex can never match an Object value, so the root case would silently
     // return nothing otherwise. Sub paths (info.foo.name) are NOT included: there
     // the value is usually a scalar and a plain regex is both correct and
-    // indexable.
+    // indexable. "begins/ends with" makes no sense for the JSON text of an object.
+    const isAnchored = rawComparator === '^=' || rawComparator === '$='
     const isDeepSearch =
         comparator === '$deepSearch' ||
-        (comparator === '$regex' && type === 'Object' && !filterKey.includes('.'))
+        (comparator === '$regex' && !isAnchored && type === 'Object' && !filterKey.includes('.'))
 
     if (isDeepSearch) {
         if (!db || db._versionInt < 5) {
@@ -366,7 +369,8 @@ export const addFilterToMatchV2 = async ({ db, debugInfo, filterKey, filterValue
             const patternSource = options.ignoreAccents !== false
                 ? makeAccentInsensitive(escapedValue)
                 : escapedValue
-            finalValue = new RegExp(patternSource, 'i')
+            finalValue = new RegExp(
+                (rawComparator === '^=' ? '^' : '') + patternSource + (rawComparator === '$=' ? '$' : ''), 'i')
         }
 
         matchExpression = rawComparator.includes('!')
