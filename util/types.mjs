@@ -43,6 +43,15 @@ export const getType = (typeName) => {
     return types[typeName]
 }
 
+/**
+ * names of the fields with runtime state ("typeFiles": false in the build.json, e.g. CronJob.lastRunAt): written
+ * by the system, no content - not part of the file export and not compared between live and a version (staging)
+ */
+export const getRuntimeFields = (typeName) => {
+    const type = getType(typeName)
+    return type && type.fields ? type.fields.filter(f => f.typeFiles === false).map(f => f.name) : []
+}
+
 export const getSubscribeQuery = (typeName) =>{
     const type = getType(typeName)
     if (!type) {

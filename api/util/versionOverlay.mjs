@@ -137,11 +137,38 @@ const call = (method, collection, ...args) => ORIGINAL[method].apply(collection,
 // needed for the merge: left out of every other read of a version collection
 const BASE_EXCLUDED = {projection: {'_v.base': 0}}
 
-/** top level fields that differ between two documents (without _id and the marker _v) */
-export const changedFields = (a, b) => [...new Set([...Object.keys(a || {}), ...Object.keys(b || {})])]
-    .filter(key => key !== '_id' && key !== '_v' && documentHash({v: (a || {})[key]}) !== documentHash({v: (b || {})[key]}))
+/** top level fields that differ between two documents (without _id, the marker _v and the fields in ignore) */
+export const changedFields = (a, b, ignore = []) => [...new Set([...Object.keys(a || {}), ...Object.keys(b || {})])]
+    .filter(key => key !== '_id' && key !== '_v' && !ignore.includes(key) && documentHash({v: (a || {})[key]}) !== documentHash({v: (b || {})[key]}))
 
 export const documentHash = doc => doc ? crypto.createHash('sha1').update(BSON.serialize(doc)).digest('base64') : null
+
+// fields with runtime state of a collection (e.g. CronJob.lastRunAt, written by every run): no content, a change
+// of them is neither a change nor a conflict, and applying a version keeps the value of live
+let runtimeFieldsProvider = () => []
+export const setRuntimeFieldsProvider = fn => {
+    runtimeFieldsProvider = fn
+}
+export const runtimeFieldsOf = collectionName => runtimeFieldsProvider(collectionName)
+
+// hash of the content of a document (without the runtime fields)
+const contentHash = (doc, runtimeFields) => {
+    if (!doc || !runtimeFields.some(field => field in doc)) return documentHash(doc)
+    const content = {...doc}
+    runtimeFields.forEach(field => delete content[field])
+    return documentHash(content)
+}
+
+// the document with the runtime fields of live
+const withLiveRuntimeFields = (doc, liveDoc, runtimeFields) => {
+    if (!doc || !liveDoc || !runtimeFields.length) return doc
+    const result = {...doc}
+    runtimeFields.forEach(field => {
+        if (liveDoc[field] === undefined) delete result[field]
+        else result[field] = liveDoc[field]
+    })
+    return result
+}
 
 const stripMarker = doc => {
     if (doc && doc._v !== undefined) delete doc._v
@@ -422,7 +449,7 @@ const ensureInVersion = async (live, ver, _id) => {
     // base: the live document at this moment, for the three way merge when live changes too (versionMerge.mjs).
     // Read only by versionEntry - every other read of the version leaves it out (BASE_EXCLUDED)
     const {_id: ignore, ...base} = liveDoc
-    await call('updateOne', ver, {_id}, {$setOnInsert: {...liveDoc, _v: {hash: documentHash(liveDoc), base}}}, {upsert: true})
+    await call('updateOne', ver, {_id}, {$setOnInsert: {...liveDoc, _v: {hash: contentHash(liveDoc, runtimeFieldsOf(live.collectionName)), base}}}, {upsert: true})
     return call('findOne', ver, {_id})
 }
 
@@ -544,7 +571,8 @@ const deleteDocs = async (live, version, ids) => {
             // created in the version: gone without a trace
             await call('deleteOne', ver, {_id})
         } else {
-            const hash = inVersion && inVersion._v ? inVersion._v.hash : documentHash(await call('findOne', live, {_id}))
+            const hash = inVersion && inVersion._v ? inVersion._v.hash :
+                contentHash(await call('findOne', live, {_id}), runtimeFieldsOf(live.collectionName))
             await call('replaceOne', ver, {_id}, {_v: {hash, deleted: true}}, {upsert: true})
         }
     }
@@ -728,9 +756,11 @@ let installed = false
  * wraps the methods of the mongodb Collection once (at startup, before the first query) and separates
  * the cache of each version (an entry cached for staging is never returned for live)
  * @param collections names of the versioned collections (types with collectionClonable)
+ * @param runtimeFields function (collectionName) => names of the fields with runtime state
  */
-export const installVersionOverlay = (collections) => {
+export const installVersionOverlay = (collections, runtimeFields) => {
     if (collections) setVersionedCollections(collections)
+    if (runtimeFields) setRuntimeFieldsProvider(runtimeFields)
     if (installed) return
     installed = true
     Cache.namespaceOf = getCurrentVersion
@@ -783,22 +813,29 @@ export const installVersionOverlay = (collections) => {
  *   conflict live was changed since the entry was copied into the version (or the _id / a unique
  *            value is taken meanwhile) - not applied unless forced
  *   same     the version document equals live (nothing to do)
+ * Fields with runtime state don't count (runtimeFieldsOf).
  */
-const entryState = (doc, liveDoc) => {
+const entryState = (doc, liveDoc, runtimeFields) => {
     const marker = doc._v || {}
+    const liveHash = contentHash(liveDoc, runtimeFields)
+    // entries copied before the runtime fields were left out have the hash of the whole document
+    const liveUnchanged = () => liveHash === marker.hash ||
+        (runtimeFields.length > 0 && documentHash(liveDoc) === marker.hash)
     const versionDoc = stripMarker({...doc})
     if (marker.deleted) {
         if (!liveDoc) return {state: 'same', reason: 'already deleted live'}
-        return marker.hash !== undefined && documentHash(liveDoc) !== marker.hash ?
+        return marker.hash !== undefined && !liveUnchanged() ?
             {state: 'conflict', action: 'delete', reason: 'changed live meanwhile'} : {state: 'deleted', action: 'delete'}
     }
     if (marker.hash === null) {
         return liveDoc ? {state: 'conflict', action: 'insert', reason: 'the _id exists live'} : {state: 'new', action: 'insert'}
     }
     if (!liveDoc) return {state: 'conflict', action: 'insert', reason: 'deleted live meanwhile'}
-    if (documentHash(liveDoc) === documentHash(versionDoc)) return {state: 'same'}
+    // field by field: the order of the fields differs (the upsert in ensureInVersion sorts them), a hash of the
+    // whole document would show an entry without any difference as changed
+    if (!changedFields(liveDoc, versionDoc, runtimeFields).length) return {state: 'same'}
     // without hash: copy of an older full version - the base is unknown
-    if (marker.hash === undefined || documentHash(liveDoc) !== marker.hash) {
+    if (marker.hash === undefined || !liveUnchanged()) {
         return {state: 'conflict', action: 'replace', reason: marker.hash === undefined ? 'base unknown' : 'changed live meanwhile'}
     }
     return {state: 'changed', action: 'replace'}
@@ -815,9 +852,10 @@ export const compareVersion = async (db, collectionName, version) => {
     if (!docs.length) return []
     const liveDocs = new Map((await call('find', live, {_id: {$in: docs.map(d => d._id)}}).toArray())
         .map(d => [String(d._id), d]))
+    const runtimeFields = runtimeFieldsOf(collectionName)
     return docs.map(doc => {
         const liveDoc = liveDocs.get(String(doc._id)) || null
-        return {_id: doc._id, ...entryState(doc, liveDoc), doc: doc._v && doc._v.deleted ? null : stripMarker({...doc}), live: liveDoc}
+        return {_id: doc._id, ...entryState(doc, liveDoc, runtimeFields), doc: doc._v && doc._v.deleted ? null : stripMarker({...doc}), live: liveDoc}
     })
 }
 
@@ -838,7 +876,7 @@ export const versionEntry = async (db, collectionName, version, _id) => {
     if (!doc) return null
     const liveDoc = await call('findOne', db.collection(collectionName), {_id: doc._id})
     return {
-        _id: doc._id, ...entryState(doc, liveDoc),
+        _id: doc._id, ...entryState(doc, liveDoc, runtimeFieldsOf(collectionName)),
         doc: doc._v && doc._v.deleted ? null : stripMarker({...doc}), live: liveDoc, marker: {...(doc._v || {})},
         // live when the entry was copied into the version (null: unknown, e.g. copied before the base was stored)
         base: doc._v && doc._v.base ? {_id: doc._id, ...doc._v.base} : null
@@ -859,7 +897,7 @@ export const resolveVersionConflict = async (db, collectionName, version, _id, {
     const ver = db.collection(versionCollectionName(collectionName, version))
     const live = entry.live
     // base = live now (null: live is gone, the entry is inserted again)
-    const marker = {...entry.marker, hash: live ? documentHash(live) : null}
+    const marker = {...entry.marker, hash: live ? contentHash(live, runtimeFieldsOf(collectionName)) : null}
     // the new base is live now: a later change of live can be merged automatically
     delete marker.base
     if (live) {
@@ -896,7 +934,8 @@ export const mergeVersionEntry = async (db, collectionName, version, _id, {fromL
         return result
     }
     const {mergeDocuments} = await import('./versionMerge.mjs')
-    const merge = mergeDocuments(entry.base, entry.live, entry.doc)
+    const runtimeFields = runtimeFieldsOf(collectionName)
+    const merge = mergeDocuments(entry.base, entry.live, withLiveRuntimeFields(entry.doc, entry.live, runtimeFields))
     result.fromLive = merge.fromLive
     result.merged = merge.merged
     result.conflicts = merge.conflicts
@@ -910,7 +949,7 @@ export const mergeVersionEntry = async (db, collectionName, version, _id, {fromL
     })
     const {_id: ignore, ...base} = entry.live
     const ver = db.collection(versionCollectionName(collectionName, version))
-    await call('replaceOne', ver, {_id: entry._id}, {...doc, _id: entry._id, _v: {...entry.marker, hash: documentHash(entry.live), base}})
+    await call('replaceOne', ver, {_id: entry._id}, {...doc, _id: entry._id, _v: {...entry.marker, hash: contentHash(entry.live, runtimeFields), base}})
     const after = await versionEntry(db, collectionName, version, entry._id)
     result.state = after ? after.state : null
     result.written = true
@@ -927,12 +966,14 @@ export const applyVersion = async (db, collectionName, version, {ids, force = fa
     const ver = db.collection(versionCollectionName(collectionName, version))
     const only = ids ? new Set(ids.map(String)) : null
     const result = {applied: [], conflicts: [], failed: []}
+    const runtimeFields = runtimeFieldsOf(collectionName)
     for (const entry of await compareVersion(db, collectionName, version)) {
         if (only && !only.has(String(entry._id))) continue
         if (entry.state === 'conflict' && !force) {
             result.conflicts.push({_id: entry._id, reason: entry.reason})
             continue
         }
+        entry.doc = withLiveRuntimeFields(entry.doc, entry.live, runtimeFields)
         try {
             if (entry.action === 'delete') {
                 await call('deleteOne', live, {_id: entry._id})

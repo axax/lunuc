@@ -8,7 +8,7 @@ import path from 'path'
 import {createRequireForScript, createScriptForWorker} from '../../util/require.mjs'
 import {fileURLToPath} from 'url'
 import {Worker} from 'node:worker_threads'
-import {getVersionContext} from '../../api/util/versionOverlay.mjs'
+import {getVersionContext, getCurrentVersion} from '../../api/util/versionOverlay.mjs'
 import Hook from "../../util/hook.cjs";
 import Cache from "../../util/cache.mjs";
 import {registerWatchdogActivity} from '../../util/eventLoopWatchdog.mjs'
@@ -71,8 +71,9 @@ const cronjobUtil = {
         RUNNING_CRONJOBS.set(cronjobId, entry)
 
         // remember the last start (scheduled and manual runs). Written directly to the collection
-        // so that modifiedAt, history and the typeUpdated hook (re-registering of all jobs) are not affected
-        if (cronjobId && ObjectId.isValid(cronjobId)) {
+        // so that modifiedAt, history and the typeUpdated hook (re-registering of all jobs) are not affected.
+        // Not in a version (staging): the run would copy the cronjob into the version as if it was changed there
+        if (!getCurrentVersion() && cronjobId && ObjectId.isValid(cronjobId)) {
             Promise.resolve(db.collection('CronJob').updateOne(
                 {_id: new ObjectId(cronjobId)},
                 {$set: {lastRunAt: entry.startTime}}

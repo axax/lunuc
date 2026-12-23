@@ -61,7 +61,7 @@ Not to be confused with **generic types** (`GenericDataDefinition`, created in t
 | `dynamic` | computed, not stored |
 | `alwaysUpdate` | sent on every save, also unchanged |
 | `hash` | password field: stored hashed, never shown in the history |
-| `typeFiles: false` | runtime state (e.g. `lastRunAt`), not part of file export / import |
+| `typeFiles: false` | runtime state (e.g. `lastRunAt`), not part of file export / import, not compared between live and a version (staging) |
 | `clone` | value of the field in a copy, a template over the entry: `"${name} (copy)"`, `false` |
 | `pickerField` | field(s) of the referenced type shown in the picker |
 | `uitype` | form element. Default by type / `enum`; common: `number`, `datetime`, `date`, `textarea`, `html`, `jseditor`, `json`, `type_picker`, `select`, `color_picker`, `image`, `wrapper`. Full list: `client/components/GenericForm.js`; more through the hook `GenericFormField` |

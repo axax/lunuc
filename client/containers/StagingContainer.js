@@ -36,6 +36,29 @@ const reasonText = reason => _t('StagingContainer.reason.' + String(reason).repl
 const notify = message => _app_.dispatcher.addNotification({key: 'staging', message})
 const showError = e => _app_.dispatcher.addError({key: 'staging', msg: e && e.error ? e.error.message : (e && e.message) || String(e)})
 
+// all conflicts opened at once: only a few diffs are loaded at the same time
+const MAX_DIFF_LOADS = 4
+const diffQueue = []
+let diffLoads = 0
+const nextDiffLoad = () => {
+    while (diffLoads < MAX_DIFF_LOADS && diffQueue.length) {
+        diffLoads++
+        diffQueue.shift()().finally(() => {
+            diffLoads--
+            nextDiffLoad()
+        })
+    }
+}
+// load: returns a promise. @returns function that takes it out of the queue if it has not started yet
+const queueDiffLoad = load => {
+    diffQueue.push(load)
+    nextDiffLoad()
+    return () => {
+        const i = diffQueue.indexOf(load)
+        if (i >= 0) diffQueue.splice(i, 1)
+    }
+}
+
 const versionFromUrl = () => new URLSearchParams(window.location.search).get('version')
 
 const StagingContainer = () => {
@@ -48,6 +71,8 @@ const StagingContainer = () => {
     const [confirm, setConfirm] = React.useState(null)
     const [force, setForce] = React.useState(false)
     const [busy, setBusy] = React.useState(false)
+    // only the conflicts, all of them opened
+    const [showConflicts, setShowConflicts] = React.useState(false)
 
     const loadVersions = React.useCallback(() =>
         client.query({query: VERSIONS_QUERY, fetchPolicy: 'network-only'}).then(res => {
@@ -57,10 +82,11 @@ const StagingContainer = () => {
             setVersion(v => v || (list[0] && list[0].name) || null)
         }).catch(showError), [])
 
-    const loadEntries = React.useCallback(() => {
-        if (!version) return
-        setEntries(null)
-        client.query({query: COMPARE_QUERY, variables: {version}, fetchPolicy: 'network-only'}).then(res => {
+    // quiet: the list stays while it is loaded again (opened entries and the scroll position are kept)
+    const loadEntries = React.useCallback(quiet => {
+        if (!version) return Promise.resolve()
+        if (!quiet) setEntries(null)
+        return client.query({query: COMPARE_QUERY, variables: {version}, fetchPolicy: 'network-only'}).then(res => {
             setEntries((res.data && res.data.compareDataVersion) || [])
             setSelected([])
         }).catch(showError)
@@ -69,15 +95,25 @@ const StagingContainer = () => {
     React.useEffect(() => {
         loadVersions()
     }, [])
-    React.useEffect(loadEntries, [version])
+    React.useEffect(() => {
+        setShowConflicts(false)
+        loadEntries()
+    }, [version])
 
     const reload = () => {
         loadVersions()
         loadEntries()
     }
+    const reloadQuiet = () => {
+        loadVersions()
+        return loadEntries(true)
+    }
 
     const open = (entries || []).filter(e => e.state !== 'same')
     const same = (entries || []).filter(e => e.state === 'same')
+    const allConflicts = open.filter(e => e.state === 'conflict')
+    const onlyConflicts = showConflicts && allConflicts.length > 0
+    const shown = onlyConflicts ? allConflicts : open
     const target = selected.length ? open.filter(e => selected.includes(e.entry)) : open
     const conflicts = target.filter(e => e.state === 'conflict')
 
@@ -108,7 +144,7 @@ const StagingContainer = () => {
         setBusy(true)
         let written = 0, remaining = 0
         try {
-            for (const e of open.filter(e => e.state === 'conflict')) {
+            for (const e of allConflicts) {
                 const res = await client.mutate({mutation: MERGE_MUTATION, variables: {version, entry: e.entry}})
                 const r = res.data.mergeDataVersionEntry
                 if (r.written) written++
@@ -128,6 +164,14 @@ const StagingContainer = () => {
         if (!action || action.key !== 'yes') return
         if (what === 'apply') apply()
         else reset(selected.length ? selected : null)
+    }
+
+    // the diff of an entry is read later than the list: take over its state if the entry was changed in the meantime
+    const updateEntry = (entry, diff) => {
+        setEntries(list => list && list.map(e => e.entry === entry.entry ?
+            {...e, state: diff.state, action: diff.action, reason: diff.reason, fields: diff.fields.map(f => f.field)} : e))
+        if (diff.state === 'same') setSelected(s => s.filter(e => e !== entry.entry))
+        notify(tr('entryUpdated', {label: entry.label, state: tr('state.' + diff.state)}))
     }
 
     const toggle = entry => setSelected(s => s.includes(entry) ? s.filter(e => e !== entry) : [...s, entry])
@@ -171,7 +215,7 @@ const StagingContainer = () => {
                     }}>
                         {selected.length ? tr('applySelected', {count: selected.length}) : tr('applyAll', {count: open.length})}
                     </Button>
-                    {open.some(e => e.state === 'conflict') &&
+                    {allConflicts.length > 0 &&
                     <Tooltip title={tr('mergeAllHint')}>
                         <Button color="warning" variant="outlined" disabled={busy} onClick={mergeAll}>{tr('mergeAll')}</Button>
                     </Tooltip>}
@@ -189,18 +233,23 @@ const StagingContainer = () => {
             {entries && open.length === 0 && <StagingEmpty version={version} workingHere={workingHere}/>}
 
             {open.length > 0 && <Box>
-                {canPublish && <Box sx={{display: 'flex', alignItems: 'center'}}>
-                    <Checkbox checked={selected.length === open.length}
-                              indeterminate={selected.length > 0 && selected.length < open.length}
-                              onChange={() => setSelected(selected.length ? [] : open.map(e => e.entry))}/>
-                    <Typography variant="body2" color="text.secondary">
-                        {selected.length ? tr('selected', {count: selected.length}) : tr('selectHint')}
+                <Box sx={{display: 'flex', alignItems: 'center'}}>
+                    {canPublish && <Checkbox checked={selected.length === shown.length}
+                              indeterminate={selected.length > 0 && selected.length < shown.length}
+                              onChange={() => setSelected(selected.length ? [] : shown.map(e => e.entry))}/>}
+                    <Typography variant="body2" color="text.secondary" sx={{flex: 1}}>
+                        {canPublish && (selected.length ? tr('selected', {count: selected.length}) : tr('selectHint'))}
                     </Typography>
-                </Box>}
+                    {allConflicts.length > 0 && <Button size="small" color="warning" onClick={() => {
+                        // no selected entries that are not visible
+                        setSelected([])
+                        setShowConflicts(!onlyConflicts)
+                    }}>{onlyConflicts ? tr('showAll', {count: open.length}) : tr('showConflicts', {count: allConflicts.length})}</Button>}
+                </Box>
                 <Divider/>
-                {open.map(e => <EntryRow key={e.entry} entry={e} canPublish={canPublish} version={version}
+                {shown.map(e => <EntryRow key={e.entry} entry={e} opened={onlyConflicts} canPublish={canPublish} version={version}
                                          checked={selected.includes(e.entry)} onToggle={() => toggle(e.entry)}
-                                         onResolved={reload}/>)}
+                                         onResolved={reloadQuiet} onStale={updateEntry}/>)}
             </Box>}
 
             {canPublish && same.length > 0 &&
@@ -228,8 +277,9 @@ const StagingContainer = () => {
     </>
 }
 
-const EntryRow = ({entry, canPublish, checked, onToggle, version, onResolved}) => {
-    const [showDiff, setShowDiff] = React.useState(false)
+const EntryRow = ({entry, canPublish, checked, onToggle, version, onResolved, onStale, opened}) => {
+    const [showDiff, setShowDiff] = React.useState(opened)
+    React.useEffect(() => setShowDiff(opened), [opened])
     const fields = (entry.fields || []).filter(f => !HIDDEN_FIELDS.includes(f))
     const details = [entry.collection]
     if (fields.length) details.push(tr('fields', {list: fields.join(', ')}))
@@ -257,7 +307,7 @@ const EntryRow = ({entry, canPublish, checked, onToggle, version, onResolved}) =
         {entry.previewUrl && <Button size="small" href={entry.previewUrl} target="_blank">{tr('viewStaging')}</Button>}
         {entry.url && <Button size="small" color="inherit" href={entry.url} target="_blank">{tr('viewLive')}</Button>}
     </Box>
-    {showDiff && <EntryDiff entry={entry} version={version} canPublish={canPublish} onResolved={onResolved}/>}
+    {showDiff && <EntryDiff entry={entry} version={version} canPublish={canPublish} onResolved={onResolved} onStale={onStale}/>}
     </Box>
 }
 
@@ -302,32 +352,42 @@ const FieldDiff = ({field}) => {
  version or take live, then "Konflikt auflösen" (api/util/dataVersion.mjs resolveDataVersionConflict) - only the
  version is changed, afterwards the entry can be applied as usual.
  */
-const EntryDiff = ({entry, version, canPublish, onResolved}) => {
+const EntryDiff = ({entry, version, canPublish, onResolved, onStale}) => {
     const [diff, setDiff] = React.useState(null)
     const [fromLive, setFromLive] = React.useState([])
     const [busy, setBusy] = React.useState(false)
     // preview of the automatic merge (only with a known base)
     const [merge, setMerge] = React.useState(null)
-    React.useEffect(() => {
+    // counted up after resolving: loads the diff again
+    const [loads, setLoads] = React.useState(0)
+    React.useEffect(() => queueDiffLoad(() =>
         client.query({query: DIFF_QUERY, variables: {version, entry: entry.entry}, fetchPolicy: 'no-cache'})
             .then(res => {
                 const result = res.data && res.data.dataVersionEntryDiff
                 // no result without an error: the api doesn't know the query yet (api not restarted / older version)
                 setDiff(result || {fields: [], error: tr('diffUnavailable')})
+                if (result && result.state !== entry.state) onStale(entry, result)
                 if (result && result.state === 'conflict' && result.hasBase && result.action === 'replace') {
                     client.mutate({mutation: MERGE_MUTATION, variables: {version, entry: entry.entry, dryRun: true}})
                         .then(r => setMerge(r.data.mergeDataVersionEntry)).catch(() => setMerge(null))
                 }
             })
             .catch(e => setDiff({fields: [], error: (e && e.error && e.error.message) || (e && e.message) || String(e)}))
-    }, [entry.entry, entry.state])
+        // not entry.state: it is set from this diff (onStale)
+    ), [entry.entry, loads])
+    // the list first, so the diff is compared with the new state
+    const resolved = () => onResolved().then(() => {
+        setMerge(null)
+        setFromLive([])
+        setLoads(n => n + 1)
+    })
 
     const conflict = diff && diff.state === 'conflict'
     const resolve = () => {
         setBusy(true)
         client.mutate({mutation: RESOLVE_MUTATION, variables: {version, entry: entry.entry, fromLive}}).then(res => {
             notify(tr('resolved', {state: tr('state.' + res.data.resolveDataVersionConflict.state)}))
-            onResolved()
+            return resolved()
         }).catch(showError).finally(() => setBusy(false))
     }
     const runMerge = () => {
@@ -337,12 +397,14 @@ const EntryDiff = ({entry, version, canPublish, onResolved}) => {
             variables: {version, entry: entry.entry, resolveRemaining: true, fromLive: fromLive.filter(f => merge.conflicts.includes(f))}
         }).then(res => {
             notify(tr('merged', {state: tr('state.' + res.data.mergeDataVersionEntry.state)}))
-            onResolved()
+            return resolved()
         }).catch(showError).finally(() => setBusy(false))
     }
     // with a merge preview only the fields in conflict need a choice
     const autoField = field => merge && (merge.fromLive.includes(field) || merge.merged.includes(field))
     const fields = diff ? diff.fields.filter(f => !HIDDEN_FIELDS.includes(f.field)) : []
+    // e.g. only modifiedAt differs: say so instead of an empty diff
+    const hiddenChanged = diff && !fields.length ? diff.fields.map(f => f.field) : []
     const choose = (field, live) => setFromLive(list => live ? [...list.filter(f => f !== field), field] : list.filter(f => f !== field))
 
     return <Box sx={{pl: {xs: 0, sm: 6}, pb: 2}}>
@@ -352,7 +414,9 @@ const EntryDiff = ({entry, version, canPublish, onResolved}) => {
                 {diff.error ? '' : conflict ? (diff.action === 'replace' ? tr('diffConflictIntro') : tr('diffConflictWhole')) : tr('diffIntro')}
             </Typography>
             {diff.error && <Typography variant="body2" color="error">{tr('diffError', {message: diff.error})}</Typography>}
-            {!diff.error && fields.length === 0 && <Typography variant="body2">{tr('diffNone')}</Typography>}
+            {!diff.error && fields.length === 0 && <Typography variant="body2">
+                {hiddenChanged.length ? tr('diffOnlyHidden', {list: hiddenChanged.join(', ')}) : tr('diffNone')}
+            </Typography>}
             {fields.map(f => <Box key={f.field} sx={{mb: 2}}>
                 <Box sx={{display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, mb: 0.5}}>
                     <Typography variant="subtitle2" component="span">{f.field}</Typography>

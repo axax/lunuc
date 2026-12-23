@@ -6,6 +6,7 @@ import Cache from '../../util/cache.mjs'
 import {
     installVersionOverlay, setVersionedCollections, runWithVersion, runLive, getCurrentVersion, versionCollectionName,
     runRequestContext, getVersionContext, VersionOverlayError, setDefaultVersionContext, versionKey, assertLiveWritable,
+    setRuntimeFieldsProvider, versionEntry, mergeVersionEntry, documentHash,
     compareVersion, applyVersion, resetVersion, listVersions, versionEntryIds
 } from '../../api/util/versionOverlay.mjs'
 
@@ -272,6 +273,14 @@ describe('versionOverlay', () => {
             expect((await live().findOne({slug: 'a'}))._v).toBe(undefined)
         })
 
+        it('an entry changed back is the same (the order of the fields does not count)', async () => {
+            await inVersion(async () => {
+                await live().updateOne({slug: 'a'}, {$set: {title: 'A2'}})
+                await live().updateOne({slug: 'a'}, {$set: {title: 'A'}})
+            })
+            expect((await compareVersion(db, 'Page', V)).map(e => e.state)).toEqual(['same'])
+        })
+
         it('keeps conflicts (live changed meanwhile) unless forced', async () => {
             await prepare()
             await live().updateOne({slug: 'a'}, {$set: {title: 'A-live'}})
@@ -290,6 +299,50 @@ describe('versionOverlay', () => {
             expect(await live().findOne({slug: 'd'})).toBe(null)
             expect((await resetVersion(db, 'Page', V)).length).toBe(2)
             await inVersion(async () => expect(ids(await live().find({}).toArray())).toEqual(['A2', 'B', 'C']))
+        })
+    })
+
+    describe('fields with runtime state (e.g. CronJob.lastRunAt)', () => {
+        beforeAll(() => setRuntimeFieldsProvider(name => name === 'Page' ? ['lastRunAt'] : []))
+        afterAll(() => setRuntimeFieldsProvider(() => []))
+        const state = async () => (await compareVersion(db, 'Page', V)).map(e => e.state)
+        const run = at => live().updateOne({slug: 'a'}, {$set: {lastRunAt: at}})
+
+        it('a run on live is no conflict, apply keeps the value of live', async () => {
+            await run(1)
+            await inVersion(() => live().updateOne({slug: 'a'}, {$set: {title: 'A2'}}))
+            await run(2)
+            expect(await state()).toEqual(['changed'])
+            expect((await applyVersion(db, 'Page', V)).applied.length).toBe(1)
+            const doc = await live().findOne({slug: 'a'})
+            expect([doc.title, doc.lastRunAt]).toEqual(['A2', 2])
+        })
+
+        it('a first run on live and a deleted entry are no conflict', async () => {
+            await inVersion(() => live().deleteOne({slug: 'a'}))
+            await run(1)
+            expect(await state()).toEqual(['deleted'])
+        })
+
+        it('only the runtime state differs: same', async () => {
+            await inVersion(() => live().updateOne({slug: 'a'}, {$set: {lastRunAt: 5}}))
+            expect(await state()).toEqual(['same'])
+        })
+
+        it('a real change on live stays a conflict and merges without the runtime state', async () => {
+            await inVersion(() => live().updateOne({slug: 'a'}, {$set: {title: 'A2', lastRunAt: 5}}))
+            await live().updateOne({slug: 'a'}, {$set: {n: 9, lastRunAt: 6}})
+            expect(await state()).toEqual(['conflict'])
+            const r = await mergeVersionEntry(db, 'Page', V, id(1))
+            expect([r.fromLive, r.conflicts, r.state]).toEqual([['n'], [], 'changed'])
+            expect((await versionEntry(db, 'Page', V, id(1))).doc.title).toBe('A2')
+        })
+
+        it('accepts the hash of the whole document (entries copied before)', async () => {
+            await run(1)
+            await inVersion(() => live().updateOne({slug: 'a'}, {$set: {title: 'A2'}}))
+            await raw().updateOne({_id: id(1)}, {$set: {'_v.hash': documentHash(await live().findOne({slug: 'a'}))}})
+            expect(await state()).toEqual(['changed'])
         })
     })
 

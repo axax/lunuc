@@ -49,6 +49,7 @@ Admin page `/admin/staging`, server `api/util/dataVersion.mjs`, client `client/u
 | `mergeDataVersionEntry(…, dryRun, resolveRemaining)`: three-way merge | dry run `access_admin_page`, writing `publish_staging` |
 
 - Conflict = the live entry changed after it was copied into the version.
+- Fields with runtime state (`typeFiles: false`, e.g. `CronJob.lastRunAt`, `Api.accessCount`) are not compared: they are neither a change nor a conflict, and apply keeps the value of live.
 - Merge (`api/util/versionMerge.mjs`): fields changed only live are taken; fields changed on both sides are merged, JSON (also JSON text like `template`) key by key, other text line by line. The rest stays a conflict per field. Entries without `_v.base` (copied before it existed) can only be resolved by hand.
 - Resolving and merging only write the version. The entry can be applied afterwards.
 - MCP tool `stagingStatus`: current version and its open changes.

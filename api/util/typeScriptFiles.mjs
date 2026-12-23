@@ -21,7 +21,7 @@ import {toPlainJson, fromPlainJson, stableJson} from './plainJson.mjs'
 import {readExportState, writeExportState, hashFields, hashValue, threeWayDiff, createZipExportStateFile} from './exportState.mjs'
 import GenericResolver from '../resolver/generic/genericResolver.mjs'
 import {isExtensionEnabled} from '../../gensrc/extensions-private.mjs'
-import {getType} from '../../util/types.mjs'
+import {getType, getRuntimeFields} from '../../util/types.mjs'
 import {getImportKey, importKeyMatch, importKeyLabel} from './importKey.mjs'
 import {DELETE_MARKER, isMarkedForDeletion, checkMarkedDeletion} from './importDelete.mjs'
 
@@ -99,10 +99,7 @@ const INFO_FIELDS = ['_id', 'createdBy', 'modifiedAt']
  * fields with "typeFiles": false in the build.json of the type (e.g. CronJob.lastRunAt):
  * runtime state, not written to the files, not compared and not imported
  */
-const ignoredFields = (type) => {
-    const typeDefinition = getType(type)
-    return typeDefinition && typeDefinition.fields ? typeDefinition.fields.filter(f => f.typeFiles === false).map(f => f.name) : []
-}
+const ignoredFields = getRuntimeFields
 const SECRET_PLACEHOLDER = '*** not exported ***'
 
 /**

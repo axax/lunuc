@@ -16,7 +16,7 @@ import Hook from '../../util/hook.cjs'
 import {CAPABILITY_ACCESS_ADMIN_PAGE, CAPABILITY_PUBLISH_STAGING, CAPABILITY_MANAGE_OTHER_USERS} from '../../util/capabilities.mjs'
 import {
     isValidVersion, listVersions, compareVersion, applyVersion, resetVersion, getVersionedCollections, runLive, changedFields,
-    versionEntryIdsMatching, versionEntry, resolveVersionConflict, mergeVersionEntry
+    versionEntryIdsMatching, versionEntry, runtimeFieldsOf, resolveVersionConflict, mergeVersionEntry
 } from './versionOverlay.mjs'
 import {getType} from '../../util/types.mjs'
 import {createMatchForCurrentUser} from './dbquery.mjs'
@@ -110,6 +110,7 @@ export const compareDataVersion = async ({db, context, version}) => {
     for (const collection of getVersionedCollections()) {
         const readable = await readableEntryIds(db, context, collection, version)
         if (readable !== 'all' && !readable.size) continue
+        const runtimeFields = runtimeFieldsOf(collection)
         const entries = (await compareVersion(db, collection, version))
             .filter(e => readable === 'all' || readable.has(String(e._id))).map(e => ({
             entry: collection + ':' + e._id,
@@ -119,7 +120,7 @@ export const compareDataVersion = async ({db, context, version}) => {
             action: e.action || null,
             reason: e.reason || null,
             label: labelOf(e.doc) || labelOf(e.live) || String(e._id),
-            fields: e.doc && e.live ? changedFields(e.live, e.doc) : null,
+            fields: e.doc && e.live ? changedFields(e.live, e.doc, runtimeFields) : null,
             modifiedAt: e.doc && e.doc.modifiedAt ? new Date(e.doc.modifiedAt).getTime() || null : null,
             doc: e.doc,
             live: e.live
@@ -237,7 +238,7 @@ export const dataVersionEntryDiff = async ({db, context, version, entry}) => {
     if (!e) throw new Error('entry not found')
     const hidden = hiddenFields(collection)
     const live = e.live || {}, doc = e.doc || {}
-    const fields = changedFields(e.live, e.doc).filter(field => !hidden.has(field)).sort().map(field => ({
+    const fields = changedFields(e.live, e.doc, runtimeFieldsOf(collection)).filter(field => !hidden.has(field)).sort().map(field => ({
         field,
         live: diffValue(live[field]),
         version: diffValue(doc[field]),
