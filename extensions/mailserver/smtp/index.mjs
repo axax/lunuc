@@ -1,3 +1,5 @@
+import dns from 'dns'
+import net from 'net'
 import {SMTPServer} from 'smtp-server'
 import {getBestMatchingHostRule, getHostRules} from '../../../util/hostrules.mjs'
 import {simpleParser} from 'mailparser'
@@ -9,7 +11,7 @@ import nodemailerDirectTransport from 'nodemailer-direct-transport'
 import nodemailer from 'nodemailer'
 import {isTemporarilyBlocked, resetCounterForKey} from '../../../server/util/requestBlocker.mjs'
 import Util from '../../../api/util/index.mjs'
-import {detectSpam} from './spam.mjs'
+import {detectSpam, toHeaderText} from './spam.mjs'
 import {dynamicSettings} from '../../../api/util/settings.mjs'
 import GenericResolver from '../../../api/resolver/generic/genericResolver.mjs'
 import {decodeHtmlEntities, removeStyleAndScriptTags, MAIL_TLS_CIPHERS} from '../util/index.mjs'
@@ -35,6 +37,7 @@ sudo ufw allow 587
 mail.domain.xx	IN	A	144.91.119.30
 domain.xx	IN	MX	10  mail.domain.xx
 domain.xx	IN	TXT	"v=spf1 ip4:144.91.119.30 -all"
+(ip4 is enough: mails are sent over IPv4, see getIpv4Socket)
 
 // reverse dns
 add Reverse-DNS (PTR-Record) -> service provider
@@ -81,6 +84,39 @@ const normalizeIp = (ip) => String(ip || '').replace(/^::ffff:/i, '')
 const isOwnServerConnection = (session) => {
     const remote = normalizeIp(session?.remoteAddress)
     return !!remote && (remote === normalizeIp(session.localAddress) || remote === '127.0.0.1' || remote === '::1')
+}
+
+// how long to wait for a connection to the mail server of the recipient (default of smtp-connection)
+const CONNECTION_TIMEOUT_MS = 2 * 60 * 1000
+
+const lookupIpv4 = (hostname, options, callback) => dns.lookup(hostname, {...options, family: 4}, callback)
+
+/*
+ getSocket of the direct transport: outgoing mails are sent over IPv4.
+ As soon as this server has IPv6, node prefers it for every recipient with an AAAA record. The SPF records of the
+ sender domains only list the IPv4 address, so SPF and DMARC fail and the mail is rejected ("554 5.7.1 DMARC failed").
+ A host without an IPv4 address is still reached over IPv6: without a socket the transport connects on its own.
+ After an error the transport tries the next mx, same as when it connects on its own.
+ */
+const getIpv4Socket = ({host, port, connectionTimeout}, callback) => {
+    const connection = net.connect({host, port, lookup: lookupIpv4})
+    const timeout = setTimeout(() => {
+        connection.destroy(Object.assign(new Error('Connection timeout'), {code: 'ETIMEDOUT'}))
+    }, connectionTimeout || CONNECTION_TIMEOUT_MS)
+    const onError = (error) => {
+        clearTimeout(timeout)
+        if (error.code === 'ENOTFOUND') {
+            callback(null, false)
+        } else {
+            callback(error)
+        }
+    }
+    connection.once('error', onError)
+    connection.once('connect', () => {
+        clearTimeout(timeout)
+        connection.removeListener('error', onError)
+        callback(null, {connection})
+    })
 }
 
 const startListening = async (db, context) => {
@@ -175,7 +211,10 @@ const startListening = async (db, context) => {
                     console.debug('SMTP onConnect', session)
                 }
 
-                if(isTemporarilyBlocked({requestTimeInMs: 3000, requestPerTime: 8,requestBlockForInMs:60000, key:'smtpConnection-'+session.remoteAddress})){
+                // not for this server itself: it opens one connection per mail (e.g. 40 job mails at once),
+                // everything after the 8th would be refused and lost
+                if(!isOwnServerConnection(session) &&
+                    isTemporarilyBlocked({requestTimeInMs: 3000, requestPerTime: 8,requestBlockForInMs:60000, key:'smtpConnection-'+session.remoteAddress})){
                     return callback(new Error("No connections allowed"))
                 }
 
@@ -335,7 +374,8 @@ const startListening = async (db, context) => {
                     } else if (session.user) {
                         // send email
                         const transporter = nodemailerDirectTransport({
-                            name: session.servername
+                            name: session.servername,
+                            getSocket: getIpv4Socket
                         })
                         //console.log('onData send', data, settings.dkim)
 
@@ -406,6 +446,7 @@ const startListening = async (db, context) => {
                                     date: data.date,
                                     rawMime: raw.subarray(0, 300000).toString('latin1'),
                                     recipients: [data.to, data.cc].flatMap(x => x?.value || []).map(v => v.address),
+                                    envelopeTo: (session.envelope?.rcptTo || []).map(rcpt => rcpt.address),
                                     // authenticated sends to a local recipient come back via direct transport from this server
                                     ownServer: isOwnServerConnection(session)
                                 })
@@ -440,7 +481,7 @@ const startListening = async (db, context) => {
                                     extraHeaders: [
                                         {key: 'X-Spam-Status', value: `${isSpam ? 'Yes' : 'No'}, score=${spamScore} required=${spamThreshold}`},
                                         {key: 'X-Spam-Score', value: String(spamScore)},
-                                        {key: 'X-Spam-Reason', value: reason || '-'}
+                                        {key: 'X-Spam-Reason', value: toHeaderText(reason) || '-'}
                                     ]
                                 })
 
@@ -456,6 +497,7 @@ const startListening = async (db, context) => {
                                     // send email
                                     const transporter = nodemailerDirectTransport({
                                         name: `mail.${mailAccount.host}`,
+                                        getSocket: getIpv4Socket
                                     })
 
                                     const transporterResult = nodemailer.createTransport(transporter)

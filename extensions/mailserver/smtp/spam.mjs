@@ -28,11 +28,17 @@ export const DEFAULT_STRUCTURAL = {
     brandSender: 4,              // display name uses a known brand, sender domain doesn't belong to it
     genericBrandSender: 3,       // "<Name> Client Services/Support/Team" but domain doesn't contain <Name>
     foreignLinks: 2,             // sender claims a brand and all links go to an unrelated domain
+    claimedDomain: 4,            // title or copyright name a domain ("© example.ch"), but neither the sender nor any link belongs to it
+    claimedDomainSender: 2,      // ... and the display name claims it too ("Example AG <x@other.nl>")
     suspiciousTld: 2,
     bigMoney: 2,                 // "$2.7 Million US Dollars", "5,5 Mio. EUR"
     scamPhrases: 3,              // >= 2 advance fee fraud phrases (relief funds, inheritance, next of kin, ...)
     personalDataRequest: 3,      // asks for >= 3 kinds of personal data (name, birth date, phone, bank account, ...)
     foreignContacts: 2,
+    senderLookalike: 3,          // sender domain differs by 1-2 letters from a domain in the mail (enerpathindustrials.com / enerpatindustrial.com)
+    freemailReplyTo: 3,          // advance fee mail that wants the answer at a freemail address other than the sender (hacked mailbox)
+    replyToStranger: 3,          // from one freemail address, answers go to another one with a completely different name
+    replyToStrangerList: 2,      // ... and it was distributed by a mailing list (own google group as relay). Real lists answer to the list or the author
     freemailTitle: 3,            // freemail sender claims a high position (minister, prince, barrister, bank director, ...)
     invalidMessageId: 2,
     missingAttachment: 3,        // invoice text announces an attachment, but there is none (lure to a link/fake)
@@ -42,17 +48,36 @@ export const DEFAULT_STRUCTURAL = {
     fakeThread: 3,               // quoted "From:/Sent:" header in the body, but no In-Reply-To/References and no forward subject
     quotedSenderMismatch: 2,     // quoted "previous mail" is from a person unrelated to the sender (name and address)
     coldOutreach: 3,             // >= 2 typical cold sales phrases ("came across your website", "quick call", ...)
-    coldOutreachStrong: 2,       // additional score for >= 4 of them (pure sales pitch)
+    coldOutreachStrong: 2,       // additional score for >= 4 of them (pure sales pitch), twice for >= 6, not in a running conversation
+    tradeBait: 3,                // >= 2 phrases of invented buyers ("send the catalogue to my email", "prompt response", ...)
+    tradeBaitStrong: 2,          // additional score for >= 4 of them, not in a running conversation
+    missingMessageId: 2,         // no Message-ID header, every regular mail program sets one
+    missingDate: 1,              // no Date header (mandatory)
+    fakePhone: 2,                // placeholder phone number (+442012345678)
     htmlInPlainText: 1,
     selfDomainSender: 3,         // unauthenticated mail claims to come from the same domain it is delivered to (spoofed own domain)
+    selfDomainLinks: 2,          // ... and all links of that mail lead to another domain, with another phishing sign ("support@your-domain" -> foreign login page)
+    recipientInLink: 3,          // link to a foreign domain carries the recipient address (…/?email=info@example.ch), prefilled phishing form
     mailboxLure: 4,              // >= 2 mailbox/webmail lure terms (quota, validate, cpanel, ...) and all links point away from the sender
     freeHostLink: 2,             // link to a free hosting / preview domain (mypreview.site, pages.dev, ...)
     freeHostDomains: ['mypreview.site', 'pages.dev', 'workers.dev', 'netlify.app', 'web.app', 'firebaseapp.com', 'weebly.com',
         'wixsite.com', 'godaddysites.com', 'webflow.io', 'vercel.app', 'glitch.me', 'herokuapp.com', 'github.io', 'blogspot.com',
-        'framer.website', 'carrd.co', 'my.canva.site', 'sites.google.com', 'r2.dev', 'ipfs.io'],
+        'framer.website', 'carrd.co', 'my.canva.site', 'sites.google.com', 'r2.dev', 'ipfs.io',
+        'wasmer.app', 'onrender.com', 'fly.dev', 'surge.sh', 'replit.app', 'deno.dev', 'railway.app', 'lovable.app', 'notion.site',
+        'gitbook.io', 'trycloudflare.com', 'ngrok-free.app'],
     hiddenLink: 2,               // invisible link (left:-9999px, opacity:0, font-size:0, display:none)
+    potencySpam: 2,              // potency / "male confidence" advertising, doubled for >= 2 kinds
+    domainScam: 3,               // >= 2 phrases of the "someone wants to register your name in china" scam
+    domainScamStrong: 4,         // additional score for >= 4 of them, not for forwarded mails or replies (customers ask if it is real)
+    adultDating: 3,              // >= 2 kinds of dating / affair advertising ("seitensprung", "diskret und anonym", "casual dating", ...)
+    adultDatingStrong: 4,        // additional score for >= 4 kinds (news and counselling mention one to three of them)
     hypePhrases: 3,              // >= 2 marketing hype / fomo phrases ("gab es noch nie", "fast umsonst", ...)
     cloudStorageLink: 4,         // link to a page in a cloud storage bucket (storage.googleapis.com/…html, s3, blob.core.windows.net, ...)
+    cloudStorageUnsubscribe: 3,  // unsubscribe link to a cloud storage bucket: static files can't unsubscribe anybody, the link is a fake
+    dietSpam: 3,                 // weight loss advertising (topic + "morning ritual" / "watch the video" / gummies), links unrelated to sender
+    affiliateAd: 2,              // affiliate disclosure ("commission if you buy through the link"), links unrelated to sender
+    hashBuster: 2,               // number that only makes each mail unique: style block with nothing but a comment + same number hidden elsewhere
+    doubleEncoded: 1,            // >= 3 broken umlauts ("schÃ¶n"), usually home-made mailing scripts. Broken web forms do it too, hence only 1
     cloudStorageDomains: ['storage.googleapis.com', 'storage.cloud.google.com', 'firebasestorage.googleapis.com', 'amazonaws.com',
         'blob.core.windows.net', 'web.core.windows.net', 'digitaloceanspaces.com', 'backblazeb2.com', 'wasabisys.com',
         'linodeobjects.com', 'cloud-object-storage.appdomain.cloud', 'storage.yandexcloud.net', 'myqcloud.com',
@@ -64,7 +89,8 @@ export const DEFAULT_STRUCTURAL = {
     brandBody: 3,
     freemailBrand: 2,            // brand claimed (name, copyright, signature) by a freemail sender
     openRedirect: 3,             // link through a known open redirect (google.xx/url?q=, google.xx/share.google?q=, ...)
-    recipientGreeting: 2,        // "Hello Info," – greeting built from a generic recipient local part (info@, office@, ...)
+    invisibleDomain: 2,          // domain name split by zero width characters ("www.\u200Bexample\u200B.ch") to dodge filters
+    recipientGreeting: 2,        // "Hello Info," / "Hello www.example.ch," – greeting built from a generic recipient local part or the recipient domain
     nameAddressMismatch: 2,      // "Lisa Sauer <ben.benn@gmx.at>": display name and firstname.lastname address of a different person
     investScam: 2,               // ai trading tool / crypto platform scam phrases                // "© PayPal" or "<title>… - PayPal</title>", sender and links don't belong to that brand
     brandLinksForeign: 3,        // display name names a brand, but no link goes to that brand (e.g. "Microsoft 365" -> s3 bucket)
@@ -95,6 +121,8 @@ export const DEFAULT_STRUCTURAL = {
     suspiciousSenderTld: 3,      // sender domain itself on such a tld (women-flowers.beauty)
     punycodeLink: 2,             // link host with punycode (xn--...), often lookalike domains
     idnTlds: ['ch', 'li', 'de', 'at', 'fr', 'it'],
+    blankLines: 2,               // >= 60 blank lines in a row in the text part (same purpose)
+    markdownSubject: 1,          // subject in markdown bold ("**A Closer Look ...**"), generated bulk mail
     brFiller: 1,                 // >= 20 consecutive <br> (pushes opt-out/footer out of sight)
     brokenMime: 3,               // multipart is closed (--boundary--) before its first part or closed twice (bulk tool sends its buffer end again)
     charsetMismatch: 1,          // html declares cyrillic/asian charset but text contains none of it
@@ -128,7 +156,9 @@ export const DEFAULT_STRUCTURAL = {
         spotify: [], booking: [], 'interactive brokers': ['interactivebrokers', 'ibkr'], ibkr: ['interactivebrokers', 'ibkr'],
         swissquote: [], revolut: [], wise: [], n26: [], binance: [], coinbase: [], kraken: [], degiro: [], postbank: [],
         sparkasse: [], stripe: [], 'zürcher kantonalbank': ['zkb'], zkb: [], 'valiant': [], 'bancastato': [], yuh: [], neon: [], openai: ['openai', 'chatgpt.com'], chatgpt: ['openai', 'chatgpt.com'],
-        quickbooks: ['intuit', 'quickbooks'], intuit: []
+        quickbooks: ['intuit', 'quickbooks'], intuit: [],
+        // hosting providers ("your php version / mailbox / domain expires")
+        metanet: [], hostpoint: [], infomaniak: [], hosttech: [], cyon: [], hoststar: [], ionos: ['ionos', '1und1'], strato: []
     },
     // entries with a dot are domains (root domain must match), others are fragments of the sender domain
     maxAttachmentScan: 200000,   // bytes of attachment content to inspect
@@ -193,7 +223,11 @@ const SCAM_PHRASES = [
     /inheritance/, /beneficiar(y|ies)/, /lottery|lotto win|you have won/, /consignment box/, /atm (master )?card/,
     /diplomat(ic)? (agent|courier)/, /funds? (transfer|release|administrator)/, /foreign funds?/, /western union|moneygram/,
     /barrister|attorney at law/, /\b(un|imf|world bank|federal government|fbi)\b.{0,40}(compensat|fund|payment)/,
-    /donation of|charity (donation|fund)/, /business proposal|mutually beneficial/, /erbschaft|nachlass/, /lotteriegewinn|gewinnbenachrichtigung/,
+    // donations, also by rich "donors" (one hit together, news about them contain both)
+    /donation of|charity (donation|fund)|(grosszuegige|wohltaetige)n? spenden?|spende in hoehe von|(geld|bar)spende|(spende|donat|stiftung|foundation|charity|grant)[^\n]{0,80}(warren buffett?|bill gates|mackenzie scott|jeff bezos|elon musk)|(warren buffett?|bill gates|mackenzie scott|jeff bezos|elon musk)[^\n]{0,80}(spende|donat|stiftung|foundation|charity|grant)/,
+    // "you were chosen"
+    /sie wurden .{0,30}(ausgewaehlt|ausgelost)|(you|your e-?mail( address)?) (have|has|were|was) (been )?(randomly )?(selected|chosen)/,
+    /business proposal|mutually beneficial/, /erbschaft|nachlass/, /lotteriegewinn|gewinnbenachrichtigung/,
     /beguenstigte[rn]?/, /entschaedigung(szahlung)?/,
     // investment / "minister" scams
     /(former )?(minister|secretary) of (finance|petroleum|oil|energy)/, /invest .{0,40}in your (country|company)/,
@@ -206,19 +240,83 @@ const SCAM_PHRASES = [
 const COLD_OUTREACH = [
     /(came|stumbled) across your (website|site|company|profile)|i (visited|checked|reviewed|had a (quick )?look at|(was|am|have been) (checking|visiting|reviewing|browsing|looking at|going through)) your (website|site)/,
     /bin auf ihre (website|webseite|homepage) gestossen|habe mir ihre (website|webseite) angesehen/,
-    /quick (\d+.{0,3}\d*.?minute )?(call|chat)|\d+.{0,3}\d*.?minute (call|chat)|open to a (quick )?(call|chat)|hop on a call|schedule a (call|meeting)/,
-    /(\d+\+? years of experience)|we are a (leading|team of)|our team (of experts|specializes)/,
-    /(mobile )?app development|web(site)? (design|development|redesign)|site re-?design|seo (services?|packages?|ranking|audit|proposal|expert)|lead generation|outsourc/,
+    // digits bounded: \d+ made long digit runs cubic (27 s for 500 kB)
+    /quick (\d{1,3}.{0,3}\d{0,3}.?minute )?(call|chat)|\d{1,3}.{0,3}\d{0,3}.?minute (call|chat)|open to a (quick )?(call|chat)|hop on a call|schedule a (call|meeting)/,
+    /(\d{1,3}\+? years of experience)|we are a (leading|team of)|our team (of experts|specializes)|we speciali[sz]e in|we (offer|provide|develop|build|design|create) (professional |custom |affordable |high[- ]quality )?(web|mobile|app|software)/,
+    /(mobile )?app development|web(site)? (design|development|redesign)|site re-?design|seo (services?|packages?|ranking|audit|proposal|expert)|lead generation|outsourc|web ?sites? (and|&|or) (mobile )?app|(android|ios) (app )?(and|&|or) (android|ios)|(android|ios) apps?\b/,
     // ranking / traffic promises
     /(1st|first) page (of|on|in) google|google('s)? (1st|first) page|rank(ing)? (higher|on google)|top of google/,
     /(more|targeted|increase( your)?) (targeted |organic |website )?(visitors|traffic)/,
     /(may|can|could|shall|should) i (send|share|email) (you )?(a |an |our |the |some |more )?(quote|proposal|pric(e|es|ing)|packages?|audit|samples?|details)/,
-    /i can share (a few|some) (simple )?ideas|free (audit|consultation|quote|proposal)|let me know if you('re| are) interested|would you be (open|interested)/,
-    /unverbindliche(s|n)? (angebot|beratung)|kurzes (telefonat|gespraech)/,
+    /i can share (a few|some) (simple )?ideas|free (audit|consultation|quote|proposal)|if you(['’]re| are) interested in our (\w+ ){0,3}services?|let me know if you(['’]re| are) interested|would you be (open|interested)/,
+    /unverbindliche(s|n)? (angebot|beratung)|kurzes (telefonat|gespraech)|unverbindlich [^.\n]{0,40}(pruefen|ansehen|analysieren|beraten)|kostenlosen? (website-?(check|analyse)|erstgespraech|analyse)/,
+    // german: follow-up, "no answer needed", what we do, what your site needs, opt-out by answering "no"
+    /(darf|wollte|moechte) ich (noch ?mals?|noch einmal|kurz|hoeflich)(?:[^.\n]|\.(?=\S)){0,60}\bnach(fragen|haken|fassen)/,
+    /(genuegt|reicht) (mir |uns )?eine kurze (rueckmeldung|antwort|info)|falls (das|dies) (aktuell |derzeit |momentan )?(kein|nicht) (thema|relevant)/,
+    /(unterstuetzen|helfen|begleiten) (unternehmen|firmen|betrieben?|kmus?) (bei|dabei)/,
+    /wir arbeiten (\w{1,20} )?mit (unternehmen|kunden|firmen) aus/,
+    /(modernisierung|optimierung|ueberarbeitung) (\w{1,20} ){0,3}((\w{1,20}-)?(website|webseite|homepage|webauftritt)s?|von design)|website-(upgrade|relaunch|redesign|optimierung)/,
+    /ihre (website|webseite|homepage) (ist oft|wirkt|koennte|laedt|verliert|hat (viel )?potenzial)|wie ihre (website|webseite|homepage)[^.\n]{0,60}(wahrgenommen|abschneidet|gefunden) wird/,
+    /antworten\s+sie (mir |uns )?(einfach |bitte |kurz ){0,2}mit [^.\n]{0,8}\b(nein|stop|abmelden|kein interesse)\b/,
     // follow-up bait on an earlier (often invented) mail
     /did you (receive|get|see|have a chance to (read|review|look at)) my (previous |last |earlier )?(e-?mail|message|mail)|my (e-?mail|message) below|following up on my (previous |last |earlier )?(e-?mail|message)|haben sie meine (letzte |vorherige )?(e-?mail|nachricht) erhalten/,
-    /(send|share|let us know) (us |me )?(your|the) requirements?|send you (our|a|the) price ?list|reference (site|website)/
+    /(send|share|let us know) (us |me )?(your|the) requirements?|send you (our|a|the) price ?list|reference (site|website)|(discuss|understand|based on) your (ideas?|requirements?|project)|share (a few|some|your) (more )?(project )?details/,
+    /estimated (budget|pric(e|ing)|costs?)|budget (and|&|or) (timeline|deadline)/,
+    // who we are / what your site needs / how to reach you
+    /\b[a-z]{3,15}-based [^.\n]{0,40}(company|agency|firm|team)\b|offshore (team|development|company)|team of \d{1,4}\+? (\w+ )?(professionals|developers|experts|designers|engineers|specialists)/,
+    /(redesign|revamp|upgrade|modernize|rebuild)(\/\w{1,15}| or \w{1,15})? your (existing |current |old |outdated )?(web ?site|site|online presence)|(planning|need|want) (a |to create a )(new )?(company )?website( upgrade| redesign|\?)|your (current )?(web ?site|site) (looks|is|seems) (outdated|old)/,
+    /(reply|respond|get back|share|send)[^.\n]{0,25}\byour (whatsapp|phone|contact|mobile)( number)?\b/,
+    /share (some |a few |our |my )?(relevant |recent |previous )?(examples|portfolio|work samples|case studies|pricing)/
 ]
+
+// dating / affair portals (umlaut folded), one entry per kind of phrase
+const ADULT_DATING = [
+    /\bfremdgehen|seitenspr(ung|uenge)|\baffaeren?\b|cheating (wife|wives|housewives)|extramarital|secret affair/,
+    /\bflirt(en|e|s|ing|chat|portal|partner)?\b/,
+    /\bdating\b|singles? (in|aus) (deiner|ihrer) (naehe|region|stadt|umgebung)|(local|lonely|hot) singles|singles (near|around) you/,
+    /(diskret|anonym)\w{0,2} (und|&|u\.) (diskret|anonym)|discreet(ly)? (and|&) (anonymous|private)|anonymous(ly)? (and|&) discreet/,
+    /\bheisse[nrs]? (tage|naechte?|stunden|dates?|flirts?|frauen|maenner|kontakte|treffen|abenteuer|girls)|\bhot (girls|women|wives|dates?|nights?|babes)|prickelnde \w+/,
+    /sex-?(kontakte?|treffen|dates?|partner|abenteuer|chat)|erotik-?(kontakte?|treffen|chat|portal)|erotische (treffen|kontakte|abenteuer)|casual (sex|dating)|one-?night-?stand|\bhook-?ups?\b|milfs?\b/
+]
+
+// "a company wants to register your name as .cn domain and internet keyword" (sells overpriced domains)
+const DOMAIN_SCAM = [
+    /(are not|aren['’]?t) (the )?(ceo|person in charge|right person)|forward (this|it)( \w{1,10})? to your (ceo|boss|manager|company)|dear (ceo|president|manager)\b/,
+    /domain (name )?(registration|registry|registrar)[^.\n]{0,40}\b(cent(er|re)|organi[sz]ation|authority|department|service)|(network|internet) (service|solution) (company|provider|center) (in|which)/,
+    /(internet|network|chinese) (keywords?|brand( name)?)\b/,
+    /(?:\b[a-z0-9-]{1,63}\.(?:cn|asia|hk|tw|com\.cn|net\.cn|org\.cn|com\.hk|com\.tw)\b[^a-z0-9]{1,10}(?:and )?){2}/,
+    /conflicts? with your (business|company|brand|trade ?mark|name)|(similar to|same as|identical to|involves?) your (business|company|brand|trade ?mark)/,
+    /(distributor|partner|subsidiary|branch|reseller|agent|supplier)s?[^.\n]{0,20} in (china|asia)\b/
+]
+
+// potency products (umlaut folded), one entry per kind of phrase
+const POTENCY = [
+    /\bmale (confidence|wellness|enhancement|vitality|virility|potency)|\bmen'?s (vitality|virility)|manneskraft|maennliche (potenz|vitalitaet|staerke)/,
+    /erectile|erektion|\bimpoten[zct]/,
+    /viagra|\bcialis\b|sildenafil|tadalafil|levitra|kamagra|potenz(mittel|pille)/
+]
+
+// invented buyers asking for a catalogue / price list (start of order fraud or malware mails)
+const TRADE_BAIT = [
+    /(request|copy of|receive|need) .{0,25}(catalog(ue)?|price ?list|product list)\b/,
+    /(send|share|forward) (?:(?:me|us|the|your|a|latest|product|full|complete) ){1,4}(catalog(ue)?|price ?list|product list)\b/,
+    /interested in (exploring |purchasing |buying |importing |ordering )?(some of )?your (products?|offerings?|goods|items)/,
+    /(prompt|urgent|swift) (response|reply)/,
+    /greetings? (dear|of the day)|dear (sir ?\/ ?madam|sir or madam|sales (team|manager)|supplier)|good day (sir|dear)/,
+    /company (profile|preview)|(new|long[- ]term|lasting) business relationship/
+]
+// "Contact: +442012345678": digits in order without separators, nobody has that number
+const FAKE_PHONE = /(?:tel|phone|contact|mobile|whatsapp|telefon|fon|mobil)\b[^\d\n]{0,12}\d{0,5}1234567\d{0,3}\b/
+
+// weight loss products (umlaut folded). The topic alone is fine (gyms, health insurances)
+const DIET_TOPIC = /gewichts(management|verlust|reduktion|abnahme)|gewicht (verlieren|reduzieren)|\babnehm(en|kur|trick|spritze|pille)|fett(verbrennung|verbrenner|weg)|bauchfett|(kilos?|pfunde) (verlieren|verloren|purzeln|abnehmen)|weight[- ](loss|management)|\blos(e|ing) (weight|\d+ (pounds|lbs|kg))|(burn|melt)(s|ing)? (away )?(belly )?fat|fat[- ](burn|loss|melt)|belly fat|stoffwechsel (ankurbeln|anregen|booster)|metabolism/
+const DIET_LURE = [
+    /(morgen|abend|nacht)[- ]?(routine|ritual|trick)|(morning|bedtime|evening|night(ly)?|\d+[- ]second) (routine|ritual|trick|hack)/,
+    /(salz|gelatine|eis|kaffee|zitronen|essig|salt|gelatin|ice|coffee|lemon|vinegar|water)[- ]?(trick|hack|ritual)|hausmittel/,
+    /video (jetzt )?(ansehen|anschauen|starten)|videovorstellung|videopraesentation|watch (the|this) (free |short )?(video|presentation)/,
+    /gumm(y|ies)\b|\bketo\b|nahrungsergaenzung|dietary supplement|ozempic|\bglp-?1\b/
+]
+const AFFILIATE = /(vermittler|affiliate|partner)\b.{0,40}(verguetung|provision|commission|compensation)|(verguetung|provision|commission|compensation).{0,60}(ueber|through|via|using) (den|diesen|unseren|einen|the|this|our|these) links?|kauf(en|s|t)? (sie )?ueber (den|diesen|unseren|einen) link/
 
 // marketing hype / fomo (umlaut folded)
 const HYPE = [
@@ -260,7 +358,9 @@ const MAILBOX_LURE = [
     /\bcpanel\b|\bwebmail\b|\broundcube\b|\bzimbra\b|\bplesk\b/,
     /ssl\/?tls|certificate (expir|renew)|zertifikat (laeuft|ablauf)/,
     /(resolve|restore|upgrade|increase|unlock|release) (your |the )?(mailbox|account|storage|quota|pending (mail|message)s?)|held (mail|message)s?|pending (mail|message)s?/,
-    /(email|mail|account) (will be |has been |is )?(deactivated|suspended|blocked|closed|deleted)|prevent (data|mail) loss|ask your (system )?administrator/
+    /(email|mail|account) (will be |has been |is )?(deactivated|suspended|blocked|closed|deleted)|prevent (data|mail) loss|ask your (system )?administrator/,
+    /confirm (your )?(account|e-?mail|mailbox|ownership|password)|confirm (below )?to (continue|keep)|(continue|keep) using[^.\n]{0,30}(service|mailbox|account|password)|keep (my |your |the )?(current |same )?password/,
+    /mail client (configuration|settings)|(mail|imap|smtp) server (settings|configuration|update)|passwor[dt] (expir|laeuft|ist abgelaufen)|passwor[dt][^.\n]{0,30}(expires|laeuft)[^.\n]{0,20}(today|heute|ab\b)/
 ]
 
 // second level label that looks machine generated (ni03hfph, x7k2qz9): >= 2 digits mixed with letters
@@ -297,16 +397,47 @@ const secondLevelLabel = (host) => {
     return labels[labels.length - 2]
 }
 
+// names that differ by a single edit (insert, delete, replace), long ones (>= 12 letters) by up to two:
+// "swisscom" / "swisslog" are two companies, "enerpathindustrials" / "enerpatindustrial" are not
+const isNearlyEqual = (a, b) => {
+    const max = Math.min(a.length, b.length) >= 12 ? 2 : 1
+    if (a === b || Math.abs(a.length - b.length) > max) return false
+    let prev = Array.from({length: b.length + 1}, (_, i) => i)
+    for (let i = 1; i <= a.length; i++) {
+        const row = [i]
+        for (let j = 1; j <= b.length; j++) {
+            row[j] = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
+        }
+        if (Math.min(...row) > max) return false
+        prev = row
+    }
+    return prev[b.length] <= max
+}
+
 // invisible characters: zero width space/joiners, lrm/rlm, word joiner, invisible operators, BOM, soft hyphen, cgj
 export const INVISIBLE_CHARS = /[\u00AD\u034F\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g
+const COMMON_TLDS = 'ch|li|de|at|fr|it|com|net|org|eu|info|swiss'
+// "www.\u200Bexample" or "example\u200B.ch" (not counted by INVISIBLE_IN_WORD: there is a dot next to the character)
+const INVISIBLE_IN_DOMAIN = new RegExp(`\\bwww\\.${INVISIBLE_CHARS.source}|[a-z0-9]${INVISIBLE_CHARS.source}{1,5}\\.(?:${COMMON_TLDS})\\b`, 'i')
 const INVISIBLE_IN_WORD = /[\p{L}\p{N}][\u00AD\u034F\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]+(?=[\p{L}\p{N}])/gu
 
-const foldUmlauts = (t) => t.replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
+// (also repairs lower case text that was utf-8 encoded twice: "schã¶n")
+const foldUmlauts = (t) => t.replace(/ã[¤¶¼\u009fÿ]/g, x => ({'¤': 'ae', '¶': 'oe', '¼': 'ue'})[x[1]] || 'ss')
+    .replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
+
+// mail headers are ascii only. Umlauts are folded ("glueckwunsch") instead of using encoded words
+// (=?UTF-8?Q?gl=C3=BCckwunsch?=), so the header stays readable in the source view
+export const toHeaderText = (t) => foldUmlauts(String(t ?? '').normalize('NFC').replace(/[ÄÖÜ]/g, x => x.toLowerCase()))
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').replace(/[^\x20-\x7e]+/g, '?')
 
 
 // domain of mail addresses in a text. Starts at the "@" (lookbehind for one local part char) instead of
 // trying a 64 char local part at every position: much faster on long texts, same domains
 const MAIL_DOMAIN = /(?<=[a-z0-9._%+-])@([a-z0-9.-]{1,253}\.[a-z]{2,24})/gi
+
+// domain the mail claims to come from: "© example.ch", <title>Update · example.ch</title> (lower case text).
+// Only common tlds, otherwise file names or "st.gallen" would count
+const CLAIMED_DOMAIN = new RegExp(`(?:©|&copy;|\\(c\\)|copyright|<title[^>]{0,200}>[^<]{0,200}?)[\\s\\d–—-]{0,20}\\b((?:[a-z0-9-]{1,63}\\.){1,3}(?:${COMMON_TLDS}))\\b(?!\\.[a-z])`, 'g')
 
 // signatures like "Apple Support Team", "Ihr PayPal-Team": only look at the 40 chars before each "team"/"support"
 const SIGNATURE_END = /(team|support)\b/g
@@ -324,6 +455,9 @@ const signatureClaims = (lowerText) => {
     }
     return claims
 }
+
+// first match of every pattern of a phrase list that occurs in the text
+const phraseHits = (list, text) => list.map(re => (text.match(re) || [])[0]).filter(Boolean)
 
 const escapeRe = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
@@ -356,12 +490,13 @@ const extractAddress = (sender) => {
  * Structure based checks (attachments, links, sender vs. content).
  * Complements the keyword list, scores are added to the keyword score.
  */
-export const structuralScore = ({text = '', sender, html, attachments, messageId, subject, inReplyTo, references, plainText, recipients, ownServer, date, rawMime, now = Date.now()}, options = {}) => {
+export const structuralScore = ({text = '', sender, html, attachments, messageId, subject, inReplyTo, references, plainText, recipients, envelopeTo, ownServer, date, rawMime, now = Date.now()}, options = {}) => {
     const w = {...DEFAULT_STRUCTURAL, ...options}
     // hard cap so huge mails can't stall the smtp process
     text = text.slice(0, w.maxBodyScan)
     // invisible characters inside words (newsletter preheaders use them between words only, which is not counted)
     const invisibleHits = (String(subject || '').match(INVISIBLE_IN_WORD) || []).length + (text.match(INVISIBLE_IN_WORD) || []).length
+    const invisibleDomain = INVISIBLE_IN_DOMAIN.test(text)
     text = text.replace(INVISIBLE_CHARS, '')
     if (subject) subject = String(subject).replace(INVISIBLE_CHARS, '')
     if (html) html = html.slice(0, w.maxBodyScan)
@@ -372,8 +507,15 @@ export const structuralScore = ({text = '', sender, html, attachments, messageId
         reasons.push(r)
     }
     if (invisibleHits >= 3) add(w.invisibleChars, `${invisibleHits} invisible characters inside words`)
+    if (invisibleDomain) add(w.invisibleDomain, 'invisible characters inside a domain name')
     const lowerText = text.toLowerCase()
     const foldedText = foldUmlauts(lowerText)
+    const hasThreadRef = !!inReplyTo || !!(references && references.length)
+    // header block, folded lines joined
+    const head = rawMime ? rawMime.slice(0, rawMime.search(/\r?\n\r?\n/) + 1 || rawMime.length).replace(/\r?\n[ \t]+/g, ' ') : ''
+    const headerFrom = (head.match(/^from:\s*([^\r\n]{1,500})/im) || [])[1]
+    const isReply = !!subject && /^\s*(re|aw|antw|sv|rif)\s*(\[\d+\])?\s*:/i.test(subject)
+    const isForward = !!subject && /^\s*(fwd?|wg|tr|i|rv)\s*:/i.test(subject)
 
     const senderDomain = ((extractAddress(sender) || '').split('@')[1] || '')
     const isInvoiceMail = INVOICE.test(lowerText)
@@ -421,6 +563,8 @@ export const structuralScore = ({text = '', sender, html, attachments, messageId
     let cloakTarget = null
     // the mail has links, but none to the sender's own domain or a known tracking service
     let allLinksForeign = false
+    // own domain as sender, foreign links and a second phishing sign. Links alone are normal for printers, nas and web forms
+    let selfDomainPhish = false
     if (html) {
         // visible text looks like mail/domain but href points elsewhere
         for (const m of html.matchAll(/<a\s[^>]{0,1000}?href\s*=\s*["'](https?:\/\/+([^/"'?#:]{1,253})[^"']{0,2048})["'][^>]{0,1000}>([\s\S]{0,2000}?)<\/a>/gi)) {
@@ -476,9 +620,15 @@ export const structuralScore = ({text = '', sender, html, attachments, messageId
     const fromDomainLc = fromAddress.split('@').pop()
     const isOfficial = fromDomainLc && w.officialDomains.some(d => fromDomainLc === d || fromDomainLc.endsWith('.' + d))
     // received without authentication (smtp receive branch) but "from" is our own recipient domain;
-    // mails relayed by this server itself (direct transport to its own MX) are excluded
-    if (fromDomainLc && !isOfficial && !ownServer && recipients?.length &&
-        recipients.some(r => String(r || '').toLowerCase().endsWith('@' + fromDomainLc))) {
+    // mails relayed by this server itself (direct transport to its own MX) are excluded, and mailing lists
+    // (google groups: "Sender" and "To" are the list, "From" is the author at another domain)
+    const isList = /^list-id:/im.test(head)
+    const isListRelay = isList && !!headerFrom && !rootDomainsRelated((extractAddress(headerFrom) || '').split('@').pop(), fromDomainLc)
+    // the real recipients of the smtp session: "To" of a mailing list is the list itself, which is not our domain
+    const deliveredTo = envelopeTo?.length ? envelopeTo : (recipients || [])
+    const isSelfDomain = !!fromDomainLc && !isOfficial && !ownServer && !isListRelay &&
+        deliveredTo.some(r => String(r || '').toLowerCase().endsWith('@' + fromDomainLc))
+    if (isSelfDomain) {
         add(w.selfDomainSender, `sender domain "${fromDomainLc}" equals recipient domain (unauthenticated)`)
     }
 
@@ -605,14 +755,26 @@ export const structuralScore = ({text = '', sender, html, attachments, messageId
         // only <a href>, images hosted on s3 etc. are normal for newsletters
         const isBucketHost = (h) => w.cloudStorageDomains.some(d => h === d || h.endsWith('.' + d)) &&
             (!h.endsWith('amazonaws.com') || /(^|\.)s3[.-]/.test(h))
-        // only web pages (…/page.html, …/index.htm, bucket root), shared pdfs/zips are common between colleagues
-        const bucketLink = hrefs.find(u => {
+        // only web pages (…/page.html, …/index, bucket root), shared pdfs/zips are common between colleagues.
+        // Pages without extension: a plain word, no uuid / hash and no signed download (apps store files like that)
+        const isForeignBucket = (u) => {
             const h = hostOf(u)
+            return h && isBucketHost(h) && (!fromDomainLc || !rootDomainsRelated(h, fromDomainLc))
+        }
+        const bucketLink = hrefs.find(u => {
             const path = u.replace(/^https?:\/\/+[^/?#]+/i, '').split(/[?#]/)[0]
-            return h && isBucketHost(h) && (!fromDomainLc || !rootDomainsRelated(h, fromDomainLc)) &&
-                (path === '' || path.endsWith('/') || /\.(s?html?|xhtml|php|aspx?|svg)$/i.test(path))
+            return isForeignBucket(u) &&
+                (path === '' || path.endsWith('/') || /\.(s?html?|xhtml|php|aspx?|svg)$/i.test(path) ||
+                    (/\/[a-z][a-z_-]{1,30}$/i.test(path) && !/[?&](x-amz-|x-goog-|signature|sig|token|expires|alt)/i.test(u)))
         })
         if (bucketLink) add(w.cloudStorageLink, `link to cloud storage page "${hostOf(bucketLink)}"`)
+        if (hrefs.some(isForeignBucket)) {
+            // tag first, attribute second: stays linear for broken html
+            const fakeOptOut = [...html.matchAll(/<a\s([^<>]{1,3000})>([^<]{0,200})/gi)].slice(0, 500)
+                .map(([, attrs, label]) => [(attrs.match(/href\s{0,5}=\s{0,5}["']?(https?:[^"'\s]{1,2048})/i) || [])[1], label])
+                .find(([u, label]) => u && isForeignBucket(u) && (/\/[^/?#]{0,40}(unsub|opt-?out|abmeld|austrag)/i.test(u.replace(/^https?:\/\/+[^/?#]+/i, '')) || UNSUBSCRIBE.test(label.toLowerCase())))
+            if (fakeOptOut) add(w.cloudStorageUnsubscribe, `unsubscribe link to cloud storage "${hostOf(fakeOptOut[0])}"`)
+        }
 
         // machine generated domains in links or images
         const imgHostsAll = [...html.matchAll(/<img\s[^>]{0,1000}?src\s*=\s*["']?(https?:\/\/[^"'\s>]{1,2048})/gi)].map(m => hostOf(m[1]))
@@ -623,6 +785,15 @@ export const structuralScore = ({text = '', sender, html, attachments, messageId
         allLinksForeign = !!fromDomainLc && linkHosts.length > 0 && linkHosts.every(h => !rootDomainsRelated(h, fromDomainLc) &&
             !w.trackingDomains.some(d => h === d || h.endsWith('.' + d)))
 
+        if (allLinksForeign) {
+            // plain, url encoded or base64
+            const own = deliveredTo.slice(0, 20).map(r => String(r || '').toLowerCase()).filter(r => r.includes('@'))
+            const own64 = own.map(r => Buffer.from(r).toString('base64').replace(/=+$/, ''))
+            const prefilled = hrefs.slice(0, 200).find(u => /^https?:/i.test(u) && (own.some(r => u.toLowerCase().replace(/%40/g, '@').includes(r)) || own64.some(r => u.includes(r))))
+            if (prefilled) add(w.recipientInLink, `link to "${hostOf(prefilled)}" contains the recipient address`)
+            if (isSelfDomain && (prefilled || freeHost)) selfDomainPhish = true
+        }
+
         // payment lure: subscription/payment problem + update payment method, while all links lead away from the sender
         if (allLinksForeign && PAYMENT_PROBLEM.test(foldedText) && PAYMENT_UPDATE.test(foldedText)) {
             add(w.paymentLure, `payment lure with links to "${linkHosts[0]}"`)
@@ -630,13 +801,33 @@ export const structuralScore = ({text = '', sender, html, attachments, messageId
 
         // mailbox lure: generic credential phishing without a brand, all links lead away from the sender
         if (allLinksForeign) {
-            const lureHits = MAILBOX_LURE.map(re => (foldedText.match(re) || [])[0]).filter(Boolean)
+            // the display name belongs to the lure: "onyou.ch via Cpanel" <support@...>
+            const lureHits = phraseHits(MAILBOX_LURE, foldedText + '\n' + foldUmlauts((sender || '').replace(/<[^>]{0,500}>/, ' ').toLowerCase()))
             if (lureHits.length >= 2) add(w.mailboxLure, `mailbox lure (${lureHits.slice(0, 3).join(', ')}) with links to "${linkHosts[0]}"`)
+            if (isSelfDomain && lureHits.length >= 2) selfDomainPhish = true
+            if (selfDomainPhish) add(w.selfDomainLinks, `own domain as sender but links go to "${linkHosts[0]}"`)
         }
 
         // IDN under local country tlds (xn--zrich-kva.ch) is normal, elsewhere often a lookalike
         const puny = linkHosts.find(h => h.split('.').some(l => l.startsWith('xn--')) && !w.idnTlds.includes(h.split('.').pop()))
         if (puny) add(w.punycodeLink, `punycode link "${puny}"`)
+
+        // "© metanet.ch" from hofspook.nl with links to a third domain: works for every company, not only the brands above
+        // (not for forwarded mails: customers forward phishing to ask about it)
+        if (allLinksForeign && !isOfficial && !ownServer && !hasThreadRef && !isForward) {
+            for (const [, claimed] of lowerText.matchAll(CLAIMED_DOMAIN)) {
+                const label = secondLevelLabel(claimed)
+                // the company may use several domains (example.ch, example-mail.com): compare the name
+                if (!label || label.length < 4 || [fromDomainLc, ...linkHosts].some(h => h.includes(label) || rootDomainsRelated(h, claimed))) continue
+                add(w.claimedDomain, `mail claims to be "${claimed}" but sender is "${fromDomainLc}" and links go to "${linkHosts[0]}"`)
+                // skipped if the name is a known brand and already counted
+                if (!claimedIdentity && sender.replace(/<[^>]{0,500}>/, ' ').toLowerCase().replace(/[^a-z0-9]/g, '').includes(label.replace(/-/g, ''))) {
+                    add(w.claimedDomainSender, `sender name claims "${label}"`)
+                }
+                claimedIdentity = true
+                break
+            }
+        }
 
         // claimed identity, but links lead elsewhere (trackers and well known orgs ignored)
         if (claimedIdentity && fromDomainLc) {
@@ -667,7 +858,7 @@ export const structuralScore = ({text = '', sender, html, attachments, messageId
     const money = foldedText.match(BIG_MONEY)
     if (money) add(w.bigMoney, `big money amount "${money[0].trim()}"`)
 
-    const scamHits = SCAM_PHRASES.map(re => (foldedText.match(re) || [])[0]).filter(Boolean)
+    const scamHits = phraseHits(SCAM_PHRASES, foldedText)
     if (scamHits.length >= 2) add(w.scamPhrases, `advance fee phrases (${scamHits.slice(0, 4).join(', ')})`)
 
     const piiHits = PERSONAL_DATA.filter(re => re.test(foldedText)).length
@@ -676,6 +867,15 @@ export const structuralScore = ({text = '', sender, html, attachments, messageId
     if (fromDomainLc) {
         const contactDomains = [...new Set([...lowerText.matchAll(MAIL_DOMAIN)].map(x => x[1]))]
             .filter(d => !rootDomainsRelated(d, fromDomainLc))
+        // imitated company: the signature shows the real domain, the mail comes from a nearly identical one.
+        // Hyphens don't count (garten-meier.ch / gartenmeier.ch usually belong together)
+        const senderLabel = (secondLevelLabel(fromDomainLc) || '').replace(/-/g, '')
+        if (senderLabel.length >= 7 && !hasThreadRef && !isForward) {
+            const hosts = new Set(contactDomains)
+            for (const m of lowerText.matchAll(/https?:\/\/(?:www\.)?([a-z0-9.-]{4,253})/g)) hosts.add(m[1])
+            const twin = [...hosts].slice(0, 100).find(h => isNearlyEqual((secondLevelLabel(h) || '').replace(/-/g, ''), senderLabel))
+            if (twin) add(w.senderLookalike, `sender domain "${fromDomainLc}" imitates "${twin}"`)
+        }
         if (contactDomains.length >= 2) add(w.foreignContacts, `contact addresses at ${contactDomains.slice(0, 3).join(', ')}`)
     }
 
@@ -688,14 +888,13 @@ export const structuralScore = ({text = '', sender, html, attachments, messageId
         if (title) add(w.freemailTitle, `freemail sender claims to be "${title[0].trim()}"`)
     }
 
-    const hasThreadRef = !!inReplyTo || !!(references && references.length)
     // "Re: ..." without any reference to a previous message
-    if (subject && /^\s*(re|aw|antw|sv|rif)\s*(\[\d+\])?\s*:/i.test(subject) && !hasThreadRef) {
+    if (isReply && !hasThreadRef) {
         add(w.fakeReply, 'reply subject without In-Reply-To/References')
     }
 
     // invented thread: quoted "From: … Sent: …" block, but the mail references no previous message and isn't a forward
-    if (!hasThreadRef && !(subject && /^\s*(fwd?|wg|tr|i|rv)\s*:/i.test(subject))) {
+    if (!hasThreadRef && !isForward) {
         const quoteText = plainText ? foldUmlauts(String(plainText).slice(0, w.maxBodyScan).toLowerCase()) : foldedText.replace(/<[^>]{0,500}>/g, '')
         const quoted = quoteText.match(/(?:^|\n)[ \t>*]*(?:from|von|de)[ \t*]*:[ \t*]*([^\n]{2,80})\n[\s>*]{0,40}(?:sent|gesendet|date|datum|envoye)[ \t*]*:/)
         if (quoted) {
@@ -710,7 +909,30 @@ export const structuralScore = ({text = '', sender, html, attachments, messageId
         }
     }
 
-    const hypeHits = HYPE.map(re => (foldedText.match(re) || [])[0]).filter(Boolean)
+    const domainHits = phraseHits(DOMAIN_SCAM, foldedText)
+    if (domainHits.length >= 2) add(w.domainScam + (domainHits.length >= 4 && !hasThreadRef && !isForward ? w.domainScamStrong : 0), `domain registration scam (${domainHits.slice(0, 4).join(', ')})`)
+
+    const potencyHits = phraseHits(POTENCY, foldedText)
+    if (potencyHits.length) add(w.potencySpam * (potencyHits.length >= 2 ? 2 : 1), `potency advertising (${potencyHits.join(', ')})`)
+
+    const adultHits = phraseHits(ADULT_DATING, foldedText)
+    if (adultHits.length >= 2) add(w.adultDating + (adultHits.length >= 4 ? w.adultDatingStrong : 0), `dating advertising (${adultHits.slice(0, 5).join(', ')})`)
+
+    if (allLinksForeign && !ownServer) {
+        const diet = foldedText.match(DIET_TOPIC), dietLure = diet ? phraseHits(DIET_LURE, foldedText) : []
+        if (dietLure.length) add(w.dietSpam, `weight loss advertising (${[diet[0], ...dietLure].slice(0, 4).join(', ')})`)
+        if (AFFILIATE.test(foldedText)) add(w.affiliateAd, 'affiliate advertising, links unrelated to sender')
+    }
+
+    // <style>/* ref3094 */</style> + <span style="display:none">ref 3094</span>
+    const buster = html && (html.match(/<style[^>]{0,200}>\s{0,20}\/\*[^*<\d]{0,20}(\d{3,20})[^*<\d]{0,20}\*\/\s{0,20}<\/style>/i) || [])[1]
+    if (buster && (html.match(new RegExp(`<!--[^<>\\d]{0,20}${buster}[^<>\\d]{0,20}-->|display\\s{0,5}:\\s{0,5}none[^<>]{0,300}>[^<>\\d]{0,20}${buster}[^<>\\d]{0,20}<`, 'i')))) {
+        add(w.hashBuster, `hidden number "${buster}" to make each mail unique`)
+    }
+
+    if ((lowerText.match(/ã[¤¶¼\u009f\u0084\u0096\u009c]/g) || []).length >= 3) add(w.doubleEncoded, 'broken umlauts (encoded twice)')
+
+    const hypeHits = phraseHits(HYPE, foldedText)
     if (hypeHits.length >= 2) add(w.hypePhrases, `hype phrases (${hypeHits.slice(0, 3).join(', ')})`)
 
     if (ENERGY_TOPIC.test(foldedText) && ENERGY_PROMISE.test(foldedText)) add(w.energyOffer, 'solar/heat pump subsidy offer')
@@ -719,8 +941,24 @@ export const structuralScore = ({text = '', sender, html, attachments, messageId
         add(w.hiddenLink, 'hidden link')
     }
 
-    const coldHits = COLD_OUTREACH.map(re => (foldedText.match(re) || [])[0]).filter(Boolean)
-    if (coldHits.length >= 2) add(w.coldOutreach + (coldHits.length >= 4 ? w.coldOutreachStrong : 0), `cold outreach (${coldHits.slice(0, 5).join(', ')})`)
+    // no bonus for replies: they quote our own offers, and not every mail program sets In-Reply-To
+    const coldHits = phraseHits(COLD_OUTREACH, foldedText)
+    if (coldHits.length >= 2) add(w.coldOutreach + (coldHits.length >= 4 && !hasThreadRef && !isReply ? w.coldOutreachStrong * (coldHits.length >= 6 ? 2 : 1) : 0), `cold outreach (${coldHits.slice(0, 5).join(', ')})`)
+
+    const baitHits = phraseHits(TRADE_BAIT, foldedText)
+    if (baitHits.length >= 2) add(w.tradeBait + (baitHits.length >= 4 && !hasThreadRef ? w.tradeBaitStrong : 0), `buyer bait (${baitHits.slice(0, 5).join(', ')})`)
+    // text part preferred: in html, tags can separate label and number
+    const phone = FAKE_PHONE.exec(plainText ? String(plainText).slice(0, w.maxBodyScan).toLowerCase() : foldedText)
+    if (phone) add(w.fakePhone, `placeholder phone number "${phone[0].replace(/\s+/g, ' ')}"`)
+
+    // sent by a script directly to this server. Not for printers and devices in the office (own domain, no phishing sign)
+    if (head && !ownServer && (!isSelfDomain || selfDomainPhish)) {
+        if (!/^message-id:/im.test(head)) add(w.missingMessageId, 'no message-id')
+        if (!/^date:/im.test(head)) add(w.missingDate, 'no date')
+    }
+
+    if (plainText && /(?:[ \t\u00a0]{0,20}\r?\n){60}/.test(String(plainText).slice(0, w.maxBodyScan))) add(w.blankLines, 'long run of blank lines')
+    if (subject && /^\s*\*\*[^*].*[^*]\*\*\s*$/.test(subject)) add(w.markdownSubject, 'subject in markdown')
 
     if (plainText && (String(plainText).slice(0, w.maxBodyScan).match(/<(p|div|br|span|table|td|b|strong)[\s>\/]/gi) || []).length >= 3) {
         add(w.htmlInPlainText, 'html markup in text/plain part')
@@ -758,15 +996,17 @@ export const structuralScore = ({text = '', sender, html, attachments, messageId
         if (redirect) add(w.openRedirect, `link via open redirect "${redirect[1].slice(0, 50)}"`)
     }
 
-    // "Hello Info," / "Hi info@example.com," – the generic mailbox name or address used as a person name
-    // (not for mails generated by this server itself, e.g. contact forms)
-    for (const r of (ownServer ? [] : recipients || [])) {
-        const local = String(r || '').toLowerCase().split('@')[0]
-        if (!GENERIC_LOCAL_PARTS.includes(local)) continue
-        if (new RegExp(`\\b(hello|hallo|hi|dear|liebe[rs]?|guten tag|sehr geehrte[rs]?( herr| frau)?|bonjour|ciao)\\s+${local}(@[a-z0-9.-]{1,253})?\\s*[,!:]`).test(foldedText)) {
-            add(w.recipientGreeting, `greeting uses mailbox name "${local}"`)
-            break
-        }
+    // "Hello Info," / "Hi info@example.com," / "Hello www.example.com," – the generic mailbox name, address or domain used as a person name
+    // (not for mails generated by this server itself, e.g. contact forms). One pattern for all recipients
+    const greetingNames = new Set()
+    for (const r of (ownServer ? [] : (recipients || []).slice(0, 20))) {
+        const [local, domain] = String(r || '').toLowerCase().split('@')
+        if (GENERIC_LOCAL_PARTS.includes(local)) greetingNames.add(`${local}(?:@[a-z0-9.-]{1,253})?`)
+        if (domain) greetingNames.add(`(?:https?://)?(?:www\\.)?${escapeRe(domain)}/?(?: team)?`)
+    }
+    if (greetingNames.size) {
+        const greeting = foldedText.match(new RegExp(`\\b(?:hello|hallo|hi|dear|liebe[rs]?|guten tag|sehr geehrte[rs]?(?: herr| frau)?|bonjour|ciao)\\s+(${[...greetingNames].join('|')})\\s*[,!:]`))
+        if (greeting) add(w.recipientGreeting, `greeting uses mailbox or domain name "${greeting[1]}"`)
     }
 
     // display name of one person, firstname.lastname address of another
@@ -805,8 +1045,24 @@ export const structuralScore = ({text = '', sender, html, attachments, messageId
         }
     }
 
-    // header block, folded lines joined
-    const head = rawMime ? rawMime.slice(0, rawMime.search(/\r?\n\r?\n/) + 1 || rawMime.length).replace(/\r?\n[ \t]+/g, ' ') : ''
+    const replyToHeader = ownServer ? null : (head.match(/^reply-to:\s*([^\r\n]{1,500})/im) || [])[1]
+    const replyTo = extractAddress(replyToHeader)
+    if (replyTo && replyTo !== fromAddress && w.freemailDomains.includes(replyTo.split('@').pop())) {
+        // the real contact of advance fee mails: answers go to a freemail address, the sender is a (often hacked) mailbox elsewhere.
+        // Only together with >= 2 advance fee phrases: contact forms also set Reply-To to the freemail address of the visitor
+        if (scamHits.length >= 2) add(w.freemailReplyTo, `answers go to freemail address "${replyTo}"`)
+
+        // throwaway accounts: two freemail addresses without any common name (people with two addresses share one: anna.muster@gmx.ch, a.muster@gmail.com)
+        const author = extractAddress(headerFrom)
+        if (author && author !== replyTo && w.freemailDomains.includes(author.split('@').pop())) {
+            const names = (x) => x.split('@')[0].match(/[a-z]{4,}/g) || []
+            const a = headerFrom.toLowerCase(), b = replyToHeader.toLowerCase(), an = names(author), bn = names(replyTo)
+            if (an.length && bn.length && !bn.some(x => a.includes(x)) && !an.some(x => b.includes(x))) {
+                add(w.replyToStranger + (isList ? w.replyToStrangerList : 0), `from "${author}" but answers go to "${replyTo}"${isList ? ' (via mailing list)' : ''}`)
+            }
+        }
+    }
+
     if (allLinksForeign && !ownServer && !w.freemailDomains.includes(fromDomainLc) && SALES_CTA.test(foldedText) &&
         !UNSUBSCRIBE.test(foldedText) && !/^list-unsubscribe:/im.test(head)) {
         add(w.foreignSalesLink, 'sales mail without unsubscribe, links unrelated to sender')
@@ -859,7 +1115,7 @@ export const structuralScore = ({text = '', sender, html, attachments, messageId
     return {score, reasons}
 }
 
-export const detectSpam = async (db, context, {text, sender, threshold, html, attachments, messageId, subject, inReplyTo, references, plainText, recipients, ownServer, date, rawMime}) => {
+export const detectSpam = async (db, context, {text, sender, threshold, html, attachments, messageId, subject, inReplyTo, references, plainText, recipients, envelopeTo, ownServer, date, rawMime}) => {
 
     if(threshold===0 || threshold === null){
         return {isSpam:false, spamScore:-1, threshold, reason: 'spam filter disabled for this account'}
@@ -934,7 +1190,7 @@ export const detectSpam = async (db, context, {text, sender, threshold, html, at
     }
     const parts = foundKeywords.length ? [`Found keywords: ${foundKeywords.join(', ')}`] : []
     if (!spamFilter.structural || spamFilter.structural.enabled !== false) {
-        const structural = structuralScore({text, sender, html, attachments, messageId, subject, inReplyTo, references, plainText, recipients, ownServer, date, rawMime}, spamFilter.structural)
+        const structural = structuralScore({text, sender, html, attachments, messageId, subject, inReplyTo, references, plainText, recipients, envelopeTo, ownServer, date, rawMime}, spamFilter.structural)
         totalScore += structural.score
         if (structural.reasons.length > 0) {
             parts.push(`Structural: ${structural.reasons.join(', ')}`)
