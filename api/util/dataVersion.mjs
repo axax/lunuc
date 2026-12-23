@@ -16,10 +16,11 @@ import Hook from '../../util/hook.cjs'
 import {CAPABILITY_ACCESS_ADMIN_PAGE, CAPABILITY_PUBLISH_STAGING, CAPABILITY_MANAGE_OTHER_USERS} from '../../util/capabilities.mjs'
 import {
     isValidVersion, listVersions, compareVersion, applyVersion, resetVersion, getVersionedCollections, runLive, changedFields,
-    versionEntryIdsMatching, versionEntry, runtimeFieldsOf, resolveVersionConflict, mergeVersionEntry
+    versionEntryIdsMatching, versionEntry, runtimeFieldsOf, documentHash, runWithVersion, VERSIONED_CORE_COLLECTIONS, resolveVersionConflict, mergeVersionEntry
 } from './versionOverlay.mjs'
 import {getType} from '../../util/types.mjs'
 import {createMatchForCurrentUser} from './dbquery.mjs'
+import GenericResolver from '../resolver/generic/genericResolver.mjs'
 
 const checkVersion = version => {
     if (!isValidVersion(version)) throw new Error(`invalid version "${version}"`)
@@ -225,9 +226,12 @@ const hiddenFields = collection => {
 const diffValue = value => value === undefined ? null :
     typeof value === 'string' ? value : JSON.stringify(value, null, 2)
 
+// state of a field on both sides, see writeConflictValues
+const fieldHash = (e, field) => documentHash({live: (e.live || {})[field], version: (e.doc || {})[field]})
+
 /**
  * the fields of one entry that differ between live and the version - loaded on demand (only this entry is read)
- * @returns {entry, state, action, reason, fields: [{field, live, version, text}]} live / version: null = not set
+ * @returns {entry, state, action, reason, fields: [{field, live, version, text, base, hash}]} live / version: null = not set
  */
 export const dataVersionEntryDiff = async ({db, context, version, entry}) => {
     await Util.checkIfUserHasCapability(db, context, CAPABILITY_ACCESS_ADMIN_PAGE)
@@ -243,24 +247,61 @@ export const dataVersionEntryDiff = async ({db, context, version, entry}) => {
         live: diffValue(live[field]),
         version: diffValue(doc[field]),
         // both texts (or one missing): line diff in the admin
-        text: (live[field] === undefined || typeof live[field] === 'string') && (doc[field] === undefined || typeof doc[field] === 'string')
+        text: (live[field] === undefined || typeof live[field] === 'string') && (doc[field] === undefined || typeof doc[field] === 'string'),
+        // functions: only evaluated if the query asks for them
+        base: () => e.base ? diffValue(e.base[field]) : null,
+        hash: () => fieldHash(e, field)
     }))
     return {entry, state: e.state, action: e.action || null, reason: e.reason || null, hasBase: !!e.base, fields}
 }
 
 /**
+ * writes new texts for fields in conflict into the version (e.g. a merge suggested by the AI and accepted by the
+ * user) - like every other change of the entry by GenericResolver, so all rights of the type apply (e.g.
+ * run_script for a CronJob): publish_staging alone allows to take over changes, not to write new code
+ * @param values json {field: {value, hash}} hash: DataVersionFieldDiff.hash, the state the text is based on
+ * @returns names of the fields
+ */
+const writeConflictValues = async ({db, context, version, collection, _id, values}) => {
+    if (!values) return []
+    const parsed = JSON.parse(values), fields = Object.keys(parsed)
+    if (!fields.length) return []
+    if (VERSIONED_CORE_COLLECTIONS.includes(collection)) throw new Error(`no new values for ${collection}`)
+    const e = await versionEntry(db, collection, version, _id)
+    if (!e || e.state !== 'conflict' || !e.live || !e.doc) throw new Error('the entry has no conflict')
+    const type = getType(collection), hidden = hiddenFields(collection)
+    const known = new Set(((type && type.fields) || []).filter(f => !f.readOnly).map(f => f.name))
+    const data = {}
+    fields.forEach(field => {
+        const {value, hash} = parsed[field] || {}
+        if (!known.has(field) || hidden.has(field) || typeof value !== 'string' ||
+            typeof e.live[field] !== 'string' || typeof e.doc[field] !== 'string') {
+            throw new Error(`field "${field}" can not be changed here`)
+        }
+        if (hash !== fieldHash(e, field)) throw new Error(`"${field}" was changed in the meantime - load the page again`)
+        if (value !== e.doc[field]) data[field] = value
+    })
+    if (Object.keys(data).length) {
+        await runWithVersion(version, () => GenericResolver.updateEntity(db, context, collection, {_id: String(e._id), ...data}))
+    }
+    return fields
+}
+
+/**
  * resolves the conflict of one entry: fromLive = fields that get the live value, the rest keeps the version.
+ * values: new texts, see writeConflictValues.
  * Only the version is written (live stays as it is), the entry can be applied afterwards
  * @returns {entry, state}
  */
-export const resolveDataVersionConflict = async ({db, context, version, entry, fromLive}) => {
+export const resolveDataVersionConflict = async ({db, context, version, entry, fromLive, values}) => {
     await Util.checkIfUserHasCapability(db, context, CAPABILITY_PUBLISH_STAGING)
     checkVersion(version)
     const {collection, _id} = parseEntry(entry)
     await checkReadable(db, context, collection, version, _id)
     const hidden = hiddenFields(collection)
+    const written = await writeConflictValues({db, context, version, collection, _id, values})
     const after = await resolveVersionConflict(db, collection, version, _id, {
-        fromLive: (fromLive || []).filter(field => typeof field === 'string' && !hidden.has(field))
+        fromLive: (fromLive || []).filter(field => typeof field === 'string' && !hidden.has(field) && !written.includes(field))
     })
     clearCaches([collection])
     return {entry, state: after ? after.state : null}
@@ -272,16 +313,18 @@ export const resolveDataVersionConflict = async ({db, context, version, entry, f
  * (publish_staging) - if conflicts remain only with resolveRemaining (fromLive: remaining fields that take live)
  * @returns {entry, state, hasBase, fromLive, merged, conflicts, written}
  */
-export const mergeDataVersionEntry = async ({db, context, version, entry, fromLive, dryRun = false, resolveRemaining = false}) => {
+export const mergeDataVersionEntry = async ({db, context, version, entry, fromLive, dryRun = false, resolveRemaining = false, values}) => {
     await Util.checkIfUserHasCapability(db, context, dryRun ? CAPABILITY_ACCESS_ADMIN_PAGE : CAPABILITY_PUBLISH_STAGING)
     checkVersion(version)
     const {collection, _id} = parseEntry(entry)
     await checkReadable(db, context, collection, version, _id)
     const hidden = hiddenFields(collection)
+    const written = dryRun ? [] : await writeConflictValues({db, context, version, collection, _id, values})
     const result = await mergeVersionEntry(db, collection, version, _id, {
         fromLive: (fromLive || []).filter(field => typeof field === 'string' && !hidden.has(field)),
         dryRun: !!dryRun,
-        resolveRemaining: !!resolveRemaining
+        resolveRemaining: !!resolveRemaining,
+        keepVersion: written
     })
     if (result.written) {
         clearCaches([collection])

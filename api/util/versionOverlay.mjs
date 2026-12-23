@@ -923,10 +923,10 @@ export const resolveVersionConflict = async (db, collectionName, version, _id, {
  * Three way merge of a conflict with live (base: live when the entry was copied into the version): fields changed
  * only live are taken over, fields changed on both sides are merged where possible (versionMerge.mjs). Fields with
  * a remaining conflict keep the version unless they are in fromLive. Writes nothing with dryRun or when a
- * conflict remains and resolveRemaining is false.
+ * conflict remains and resolveRemaining is false. Fields in keepVersion are decided: they keep the version as it is.
  * @returns {state, hasBase, fromLive, merged, conflicts, written}
  */
-export const mergeVersionEntry = async (db, collectionName, version, _id, {fromLive = [], dryRun = false, resolveRemaining = false} = {}) => {
+export const mergeVersionEntry = async (db, collectionName, version, _id, {fromLive = [], dryRun = false, resolveRemaining = false, keepVersion = []} = {}) => {
     const entry = await versionEntry(db, collectionName, version, _id)
     if (!entry) throw new Error('entry not found in the version')
     const result = {state: entry.state, hasBase: !!entry.base, fromLive: [], merged: [], conflicts: [], written: false}
@@ -936,14 +936,18 @@ export const mergeVersionEntry = async (db, collectionName, version, _id, {fromL
     const {mergeDocuments} = await import('./versionMerge.mjs')
     const runtimeFields = runtimeFieldsOf(collectionName)
     const merge = mergeDocuments(entry.base, entry.live, withLiveRuntimeFields(entry.doc, entry.live, runtimeFields))
-    result.fromLive = merge.fromLive
-    result.merged = merge.merged
-    result.conflicts = merge.conflicts
-    if (dryRun || (merge.conflicts.length && !resolveRemaining)) {
+    const undecided = field => !keepVersion.includes(field)
+    result.fromLive = merge.fromLive.filter(undecided)
+    result.merged = merge.merged.filter(undecided)
+    result.conflicts = merge.conflicts.filter(undecided)
+    if (dryRun || (result.conflicts.length && !resolveRemaining)) {
         return result
     }
     const doc = {...merge.doc}
-    merge.conflicts.filter(field => fromLive.indexOf(field) >= 0).forEach(field => {
+    keepVersion.forEach(field => {
+        if (entry.doc[field] !== undefined) doc[field] = entry.doc[field]
+    })
+    result.conflicts.filter(field => fromLive.indexOf(field) >= 0).forEach(field => {
         if (entry.live[field] === undefined) delete doc[field]
         else doc[field] = entry.live[field]
     })

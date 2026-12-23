@@ -25,6 +25,7 @@ import LastCommit from './LastCommit'
 import Util from 'client/util/index.mjs'
 import styled from '@emotion/styled'
 import {client} from '../../middleware/graphql'
+import {askLlm} from '../../util/llmChat.mjs'
 import {
     GIT_COMMIT_MUTATION, GIT_PUSH_MUTATION, GIT_PULL_MUTATION, GIT_DISCARD_MUTATION, GIT_RESTORE_MUTATION, MAX_DELETE_NAMES,
     GIT_LOG_QUERY, GIT_DIFF_TEXT_QUERY, GIT_IGNORE_MUTATION,
@@ -183,28 +184,16 @@ const StyledCommit = styled('div')(({theme}) => ({
     '& [data-buttons] > *': {flex: 1, whiteSpace: 'nowrap'}
 }))
 
-// ai commit message: chat endpoint of the page system/llm (ollama compatible), not part of the core
-const LLM_CHAT_URL = '/a/system/llm/ollama/api/chat'
+// ai commit message (client/util/llmChat.mjs)
 const COMMIT_PROMPT = 'Write a git commit message for the following changes.\n' +
     'Rules: first line in English, imperative mood, at most 72 characters, no period at the end. ' +
     'If the change is not trivial: a blank line and up to 5 short bullet points ("- ..."). ' +
     'Reply with the commit message only: no explanation, no quotes, no code fences.\n\n'
 
 const suggestMessage = async (diff) => {
-    const headers = {'Content-Type': 'application/json'}
-    const token = Util.getAuthToken()
-    if (token) headers.Authorization = token
-    const response = await fetch(LLM_CHAT_URL, {
-        method: 'POST',
-        credentials: 'include',
-        headers,
-        body: JSON.stringify({stream: false, think: false, lunuc_tools: false, messages: [{role: 'user', content: COMMIT_PROMPT + diff}]})
-    })
-    if (!response.ok) throw new Error('system/llm: HTTP ' + response.status)
-    const json = await response.json()
-    const content = json && json.message && json.message.content
+    const content = await askLlm(COMMIT_PROMPT + diff)
     if (!content) throw new Error('system/llm: ' + tr('git.aiEmpty'))
-    return content.replace(/<think>[\s\S]*?<\/think>/g, '').replace(/^```[a-z]*\n?|```$/gm, '').trim()
+    return content.replace(/^```[a-z]*\n?|```$/gm, '').trim()
 }
 
 // new folder: one entry "dir/" for all its files (git status --untracked-files=normal)

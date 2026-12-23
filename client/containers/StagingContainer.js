@@ -8,6 +8,8 @@ import Util from '../util/index.mjs'
 import {getDataVersionState, subscribeDataVersion, switchDataVersion, versionLink, copyText} from '../util/dataVersion.mjs'
 import {CAPABILITY_PUBLISH_STAGING} from '../../util/capabilities.mjs'
 import {diffLines, diffHunks} from '../util/lineDiff.mjs'
+import {suggestMerge} from '../util/aiMerge.mjs'
+import {askLlm} from '../util/llmChat.mjs'
 import {_t} from 'util/i18n.mjs'
 
 /**
@@ -22,9 +24,11 @@ const APPLY_MUTATION = 'mutation applyDataVersion($version:String!,$entries:[Str
 const RESET_MUTATION = 'mutation resetDataVersion($version:String!,$entries:[String]){resetDataVersion(version:$version,entries:$entries){count}}'
 // diff of one entry: loaded only when it is opened
 const DIFF_QUERY = 'query dataVersionEntryDiff($version:String!,$entry:String!){dataVersionEntryDiff(version:$version,entry:$entry){entry state action reason hasBase fields{field live version text}}}'
+// what the AI suggestion needs in addition: only loaded when it is asked for
+const AI_QUERY = 'query dataVersionEntryDiff($version:String!,$entry:String!){dataVersionEntryDiff(version:$version,entry:$entry){fields{field live version base hash}}}'
 // three way merge with live (dryRun: preview), see api/util/versionMerge.mjs
-const MERGE_MUTATION = 'mutation mergeDataVersionEntry($version:String!,$entry:String!,$fromLive:[String],$dryRun:Boolean,$resolveRemaining:Boolean){mergeDataVersionEntry(version:$version,entry:$entry,fromLive:$fromLive,dryRun:$dryRun,resolveRemaining:$resolveRemaining){entry state hasBase fromLive merged conflicts written}}'
-const RESOLVE_MUTATION = 'mutation resolveDataVersionConflict($version:String!,$entry:String!,$fromLive:[String]){resolveDataVersionConflict(version:$version,entry:$entry,fromLive:$fromLive){entry state}}'
+const MERGE_MUTATION = 'mutation mergeDataVersionEntry($version:String!,$entry:String!,$fromLive:[String],$dryRun:Boolean,$resolveRemaining:Boolean,$values:String){mergeDataVersionEntry(version:$version,entry:$entry,fromLive:$fromLive,dryRun:$dryRun,resolveRemaining:$resolveRemaining,values:$values){entry state hasBase fromLive merged conflicts written}}'
+const RESOLVE_MUTATION = 'mutation resolveDataVersionConflict($version:String!,$entry:String!,$fromLive:[String],$values:String){resolveDataVersionConflict(version:$version,entry:$entry,fromLive:$fromLive,values:$values){entry state}}'
 
 const DEFAULT_VERSION = 'staging'
 const STATE_COLORS = {new: 'success', changed: 'info', deleted: 'error', conflict: 'warning', same: 'default'}
@@ -36,28 +40,32 @@ const reasonText = reason => _t('StagingContainer.reason.' + String(reason).repl
 const notify = message => _app_.dispatcher.addNotification({key: 'staging', message})
 const showError = e => _app_.dispatcher.addError({key: 'staging', msg: e && e.error ? e.error.message : (e && e.message) || String(e)})
 
-// all conflicts opened at once: only a few diffs are loaded at the same time
-const MAX_DIFF_LOADS = 4
-const diffQueue = []
-let diffLoads = 0
-const nextDiffLoad = () => {
-    while (diffLoads < MAX_DIFF_LOADS && diffQueue.length) {
-        diffLoads++
-        diffQueue.shift()().finally(() => {
-            diffLoads--
-            nextDiffLoad()
-        })
+// runs at most max loads at the same time. The returned function adds one (load: returns a promise) and
+// returns a function that takes it out again if it has not started yet
+const createQueue = max => {
+    const waiting = []
+    let running = 0
+    const next = () => {
+        while (running < max && waiting.length) {
+            running++
+            waiting.shift()().finally(() => {
+                running--
+                next()
+            })
+        }
+    }
+    return load => {
+        waiting.push(load)
+        next()
+        return () => {
+            const i = waiting.indexOf(load)
+            if (i >= 0) waiting.splice(i, 1)
+        }
     }
 }
-// load: returns a promise. @returns function that takes it out of the queue if it has not started yet
-const queueDiffLoad = load => {
-    diffQueue.push(load)
-    nextDiffLoad()
-    return () => {
-        const i = diffQueue.indexOf(load)
-        if (i >= 0) diffQueue.splice(i, 1)
-    }
-}
+// all conflicts opened at once: only a few diffs are loaded at the same time, the AI is asked one after the other
+const queueDiffLoad = createQueue(4)
+const queueAi = createQueue(1)
 
 const versionFromUrl = () => new URLSearchParams(window.location.search).get('version')
 
@@ -71,8 +79,12 @@ const StagingContainer = () => {
     const [confirm, setConfirm] = React.useState(null)
     const [force, setForce] = React.useState(false)
     const [busy, setBusy] = React.useState(false)
-    // only the conflicts, all of them opened
+    // filter: only the conflicts
     const [showConflicts, setShowConflicts] = React.useState(false)
+    // all filtered conflicts opened
+    const [expandAll, setExpandAll] = React.useState(false)
+    // counted up: every opened conflict asks the AI for a suggestion
+    const [aiAll, setAiAll] = React.useState(0)
 
     const loadVersions = React.useCallback(() =>
         client.query({query: VERSIONS_QUERY, fetchPolicy: 'network-only'}).then(res => {
@@ -97,6 +109,8 @@ const StagingContainer = () => {
     }, [])
     React.useEffect(() => {
         setShowConflicts(false)
+        setExpandAll(false)
+        setAiAll(0)
         loadEntries()
     }, [version])
 
@@ -240,14 +254,27 @@ const StagingContainer = () => {
                     <Typography variant="body2" color="text.secondary" sx={{flex: 1}}>
                         {canPublish && (selected.length ? tr('selected', {count: selected.length}) : tr('selectHint'))}
                     </Typography>
+                    {onlyConflicts && <Button size="small" onClick={() => {
+                        setAiAll(0)
+                        setExpandAll(!expandAll)
+                    }}>{expandAll ? tr('collapseAll') : tr('expandAll')}</Button>}
+                    {canPublish && onlyConflicts && <Tooltip title={tr('aiHint')}>
+                        <Button size="small" onClick={() => {
+                            // the suggestions are shown in the opened entries
+                            setExpandAll(true)
+                            setAiAll(n => n + 1)
+                        }}>{tr('aiSuggestAll')}</Button>
+                    </Tooltip>}
                     {allConflicts.length > 0 && <Button size="small" color="warning" onClick={() => {
                         // no selected entries that are not visible
                         setSelected([])
+                        setAiAll(0)
+                        setExpandAll(false)
                         setShowConflicts(!onlyConflicts)
                     }}>{onlyConflicts ? tr('showAll', {count: open.length}) : tr('showConflicts', {count: allConflicts.length})}</Button>}
                 </Box>
                 <Divider/>
-                {shown.map(e => <EntryRow key={e.entry} entry={e} opened={onlyConflicts} canPublish={canPublish} version={version}
+                {shown.map(e => <EntryRow key={e.entry} entry={e} opened={onlyConflicts && expandAll} aiAll={aiAll} canPublish={canPublish} version={version}
                                          checked={selected.includes(e.entry)} onToggle={() => toggle(e.entry)}
                                          onResolved={reloadQuiet} onStale={updateEntry}/>)}
             </Box>}
@@ -277,7 +304,7 @@ const StagingContainer = () => {
     </>
 }
 
-const EntryRow = ({entry, canPublish, checked, onToggle, version, onResolved, onStale, opened}) => {
+const EntryRow = ({entry, canPublish, checked, onToggle, version, onResolved, onStale, opened, aiAll}) => {
     const [showDiff, setShowDiff] = React.useState(opened)
     React.useEffect(() => setShowDiff(opened), [opened])
     const fields = (entry.fields || []).filter(f => !HIDDEN_FIELDS.includes(f))
@@ -307,7 +334,7 @@ const EntryRow = ({entry, canPublish, checked, onToggle, version, onResolved, on
         {entry.previewUrl && <Button size="small" href={entry.previewUrl} target="_blank">{tr('viewStaging')}</Button>}
         {entry.url && <Button size="small" color="inherit" href={entry.url} target="_blank">{tr('viewLive')}</Button>}
     </Box>
-    {showDiff && <EntryDiff entry={entry} version={version} canPublish={canPublish} onResolved={onResolved} onStale={onStale}/>}
+    {showDiff && <EntryDiff entry={entry} version={version} canPublish={canPublish} onResolved={onResolved} onStale={onStale} aiAll={aiAll}/>}
     </Box>
 }
 
@@ -324,16 +351,16 @@ const prettyJson = value => {
     }
 }
 
-const FieldDiff = ({field}) => {
-    const lines = React.useMemo(() => field.text ?
-        diffHunks(diffLines(prettyJson(field.live), prettyJson(field.version))) : null, [field])
+const FieldDiff = ({live, version, text}) => {
+    const lines = React.useMemo(() => text ?
+        diffHunks(diffLines(prettyJson(live), prettyJson(version))) : null, [live, version, text])
     const mono = {fontFamily: 'monospace', fontSize: '0.8rem', whiteSpace: 'pre-wrap', wordBreak: 'break-word', m: 0}
     if (!lines) {
         return <Box sx={{display: 'grid', gridTemplateColumns: {xs: '1fr', md: '1fr 1fr'}, gap: 1}}>
-            {['live', 'version'].map(side => <Box key={side} sx={{minWidth: 0}}>
+            {[['live', live], ['version', version]].map(([side, value]) => <Box key={side} sx={{minWidth: 0}}>
                 <Typography variant="caption" color="text.secondary">{tr(side === 'live' ? 'diffLive' : 'diffVersion')}</Typography>
                 <Box component="pre" sx={{...mono, p: 1, borderRadius: 1, bgcolor: 'action.hover', maxHeight: '20rem', overflow: 'auto'}}>
-                    {field[side] === null ? tr('diffNotSet') : field[side]}
+                    {value === null ? tr('diffNotSet') : value}
                 </Box>
             </Box>)}
         </Box>
@@ -352,12 +379,20 @@ const FieldDiff = ({field}) => {
  version or take live, then "Konflikt auflösen" (api/util/dataVersion.mjs resolveDataVersionConflict) - only the
  version is changed, afterwards the entry can be applied as usual.
  */
-const EntryDiff = ({entry, version, canPublish, onResolved, onStale}) => {
+const EntryDiff = ({entry, version, canPublish, onResolved, onStale, aiAll}) => {
     const [diff, setDiff] = React.useState(null)
     const [fromLive, setFromLive] = React.useState([])
     const [busy, setBusy] = React.useState(false)
     // preview of the automatic merge (only with a known base)
     const [merge, setMerge] = React.useState(null)
+    // the preview is loaded (or not needed): it is known which fields need a decision
+    const [ready, setReady] = React.useState(false)
+    // suggestions of the AI: {field: {text, hash, note, places} | {error}}, aiUse: fields that take it
+    const [ai, setAi] = React.useState({})
+    const [aiUse, setAiUse] = React.useState([])
+    const [aiBusy, setAiBusy] = React.useState(false)
+    const aiCancel = React.useRef(null)
+    React.useEffect(() => () => aiCancel.current && aiCancel.current(), [])
     // counted up after resolving: loads the diff again
     const [loads, setLoads] = React.useState(0)
     React.useEffect(() => queueDiffLoad(() =>
@@ -369,7 +404,9 @@ const EntryDiff = ({entry, version, canPublish, onResolved, onStale}) => {
                 if (result && result.state !== entry.state) onStale(entry, result)
                 if (result && result.state === 'conflict' && result.hasBase && result.action === 'replace') {
                     client.mutate({mutation: MERGE_MUTATION, variables: {version, entry: entry.entry, dryRun: true}})
-                        .then(r => setMerge(r.data.mergeDataVersionEntry)).catch(() => setMerge(null))
+                        .then(r => setMerge(r.data.mergeDataVersionEntry)).catch(() => setMerge(null)).finally(() => setReady(true))
+                } else {
+                    setReady(true)
                 }
             })
             .catch(e => setDiff({fields: [], error: (e && e.error && e.error.message) || (e && e.message) || String(e)}))
@@ -379,13 +416,19 @@ const EntryDiff = ({entry, version, canPublish, onResolved, onStale}) => {
     const resolved = () => onResolved().then(() => {
         setMerge(null)
         setFromLive([])
+        setAi({})
+        setAiUse([])
+        setReady(false)
         setLoads(n => n + 1)
     })
 
     const conflict = diff && diff.state === 'conflict'
+    // the accepted suggestions, undefined: none
+    const aiValues = () => aiUse.length ?
+        JSON.stringify(Object.fromEntries(aiUse.map(f => [f, {value: ai[f].text, hash: ai[f].hash}]))) : undefined
     const resolve = () => {
         setBusy(true)
-        client.mutate({mutation: RESOLVE_MUTATION, variables: {version, entry: entry.entry, fromLive}}).then(res => {
+        client.mutate({mutation: RESOLVE_MUTATION, variables: {version, entry: entry.entry, fromLive, values: aiValues()}}).then(res => {
             notify(tr('resolved', {state: tr('state.' + res.data.resolveDataVersionConflict.state)}))
             return resolved()
         }).catch(showError).finally(() => setBusy(false))
@@ -394,7 +437,7 @@ const EntryDiff = ({entry, version, canPublish, onResolved, onStale}) => {
         setBusy(true)
         client.mutate({
             mutation: MERGE_MUTATION,
-            variables: {version, entry: entry.entry, resolveRemaining: true, fromLive: fromLive.filter(f => merge.conflicts.includes(f))}
+            variables: {version, entry: entry.entry, resolveRemaining: true, fromLive: fromLive.filter(f => merge.conflicts.includes(f)), values: aiValues()}
         }).then(res => {
             notify(tr('merged', {state: tr('state.' + res.data.mergeDataVersionEntry.state)}))
             return resolved()
@@ -405,7 +448,57 @@ const EntryDiff = ({entry, version, canPublish, onResolved, onStale}) => {
     const fields = diff ? diff.fields.filter(f => !HIDDEN_FIELDS.includes(f.field)) : []
     // e.g. only modifiedAt differs: say so instead of an empty diff
     const hiddenChanged = diff && !fields.length ? diff.fields.map(f => f.field) : []
-    const choose = (field, live) => setFromLive(list => live ? [...list.filter(f => f !== field), field] : list.filter(f => f !== field))
+    // side: version | live | ai
+    const choose = (field, side) => {
+        const set = on => list => on ? [...list.filter(f => f !== field), field] : list.filter(f => f !== field)
+        setFromLive(set(side === 'live'))
+        setAiUse(set(side === 'ai'))
+    }
+    const sideOf = field => aiUse.includes(field) ? 'ai' : fromLive.includes(field) ? 'live' : 'version'
+
+    // texts changed on both sides. Not KeyValueGlobal: it is saved in its own way (values in files)
+    const aiFields = conflict && ready && canPublish && diff.action === 'replace' && entry.collection !== 'KeyValueGlobal' ?
+        fields.filter(f => f.text && f.live !== null && f.version !== null && !autoField(f.field)).map(f => f.field) : []
+    const suggest = () => {
+        const controller = new AbortController(), {signal} = controller
+        setAiBusy(true)
+        const remove = queueAi(async () => {
+            try {
+                const res = await client.query({query: AI_QUERY, variables: {version, entry: entry.entry}, fetchPolicy: 'no-cache'})
+                for (const f of res.data.dataVersionEntryDiff.fields.filter(f => aiFields.includes(f.field))) {
+                    if (signal.aborted) return
+                    let result
+                    try {
+                        result = await suggestMerge({
+                            // without a stored base (or a field that did not exist then) every difference is decided by the AI
+                            base: diff.hasBase ? f.base : null, live: f.live, version: f.version,
+                            name: `${entry.collection} "${entry.label}", ${f.field}`,
+                            lang: _app_.lang === 'de' ? 'German' : 'English',
+                            ask: prompt => askLlm(prompt, {signal})
+                        })
+                        result.hash = f.hash
+                    } catch (e) {
+                        result = {error: e.code ? tr('aiError.' + e.code) : e.message}
+                    }
+                    if (signal.aborted) return
+                    setAi(all => ({...all, [f.field]: result}))
+                    // selected at once, saved only with "Konflikt auflösen"
+                    choose(f.field, result.error ? 'version' : 'ai')
+                }
+            } catch (e) {
+                if (!signal.aborted) showError(e)
+            } finally {
+                if (!signal.aborted) setAiBusy(false)
+            }
+        })
+        aiCancel.current = () => {
+            controller.abort()
+            remove()
+        }
+    }
+    React.useEffect(() => {
+        if (aiAll && aiFields.length && !aiBusy && !Object.keys(ai).length) suggest()
+    }, [aiAll, ready])
 
     return <Box sx={{pl: {xs: 0, sm: 6}, pb: 2}}>
         {!diff && <LoadingState compact label={tr('loading')}/>}
@@ -425,18 +518,28 @@ const EntryDiff = ({entry, version, canPublish, onResolved, onStale}) => {
                     {conflict && canPublish && diff.action === 'replace' && !autoField(f.field) &&
                     <ButtonGroup size="small">
                         {/* a choice, not an action: the selected one is filled and checked, "Konflikt auflösen" saves */}
-                        <Button variant={fromLive.includes(f.field) ? 'outlined' : 'contained'} aria-pressed={!fromLive.includes(f.field)}
-                                onClick={() => choose(f.field, false)}>
-                            {(fromLive.includes(f.field) ? '' : '✓ ') + tr('keepVersion')}
-                        </Button>
-                        <Button variant={fromLive.includes(f.field) ? 'contained' : 'outlined'} aria-pressed={fromLive.includes(f.field)}
-                                onClick={() => choose(f.field, true)}>
-                            {(fromLive.includes(f.field) ? '✓ ' : '') + tr('takeLive')}
-                        </Button>
+                        {['version', 'live', ...(ai[f.field] && !ai[f.field].error ? ['ai'] : [])].map(side => {
+                            const active = sideOf(f.field) === side
+                            return <Button key={side} variant={active ? 'contained' : 'outlined'} aria-pressed={active}
+                                           onClick={() => choose(f.field, side)}>
+                                {(active ? '✓ ' : '') + tr(side === 'version' ? 'keepVersion' : side === 'live' ? 'takeLive' : 'aiTake')}
+                            </Button>
+                        })}
                     </ButtonGroup>}
                 </Box>
-                <FieldDiff field={f}/>
+                {ai[f.field] && <Typography variant="body2" color={ai[f.field].error ? 'error' : 'text.secondary'} sx={{mb: 0.5}}>
+                    {ai[f.field].error ? tr('aiFailed', {message: ai[f.field].error}) :
+                        tr(ai[f.field].places ? 'aiNote' : 'aiNoteNone', {count: ai[f.field].places}) + ' ' + ai[f.field].note}
+                </Typography>}
+                <FieldDiff live={f.live} version={sideOf(f.field) === 'ai' ? ai[f.field].text : f.version} text={f.text}/>
             </Box>)}
+            {aiFields.length > 0 && <Box sx={{mb: 1.5}}>
+                <Tooltip title={tr('aiHint')}>
+                    <Button size="small" variant="outlined" disabled={busy || aiBusy} onClick={suggest}>
+                        {aiBusy ? tr('aiRunning') : tr('aiSuggest')}
+                    </Button>
+                </Tooltip>
+            </Box>}
             {conflict && merge && <Box sx={{mb: 1.5, p: 1.5, borderRadius: 1, bgcolor: 'action.hover'}}>
                 <Typography variant="body2">{tr('mergePreview', {
                     live: merge.fromLive.join(', ') || '–',
@@ -444,7 +547,7 @@ const EntryDiff = ({entry, version, canPublish, onResolved, onStale}) => {
                     conflicts: merge.conflicts.join(', ') || '–'
                 })}</Typography>
                 {canPublish && <Box sx={{display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, mt: 1}}>
-                    <Button variant="contained" color="warning" disabled={busy} onClick={runMerge}>
+                    <Button variant="contained" color="warning" disabled={busy || aiBusy} onClick={runMerge}>
                         {merge.conflicts.length ? tr('mergeWithChoice') : tr('mergeAuto')}
                     </Button>
                     <Typography variant="body2" color="text.secondary">{tr('resolveHint')}</Typography>
@@ -453,12 +556,12 @@ const EntryDiff = ({entry, version, canPublish, onResolved, onStale}) => {
             {conflict && diff.action === 'replace' && !diff.hasBase && !diff.error &&
             <Typography variant="body2" color="text.secondary" sx={{mb: 1}}>{tr('noBase')}</Typography>}
             {conflict && canPublish && !merge && <Box sx={{display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1}}>
-                <Button variant="contained" color="warning" disabled={busy} onClick={resolve}>{tr('resolve')}</Button>
+                <Button variant="contained" color="warning" disabled={busy || aiBusy} onClick={resolve}>{tr('resolve')}</Button>
                 <Typography variant="body2" color="text.secondary">
                     {diff.action === 'replace' && fields.length > 0 ? tr('resolveSummary', {
-                        version: fields.filter(f => !fromLive.includes(f.field)).map(f => f.field).join(', ') || '–',
-                        live: fields.filter(f => fromLive.includes(f.field)).map(f => f.field).join(', ') || '–'
-                    }) + ' ' : ''}{tr('resolveHint')}
+                        version: fields.filter(f => sideOf(f.field) === 'version').map(f => f.field).join(', ') || '–',
+                        live: fromLive.join(', ') || '–'
+                    }) + ' ' + (aiUse.length ? tr('aiSummary', {list: aiUse.join(', ')}) + ' ' : '') : ''}{tr('resolveHint')}
                 </Typography>
             </Box>}
         </>}

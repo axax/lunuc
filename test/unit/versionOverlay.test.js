@@ -302,6 +302,16 @@ describe('versionOverlay', () => {
         })
     })
 
+    it('merges with fields that are already decided (keepVersion)', async () => {
+        await inVersion(() => live().updateOne({slug: 'a'}, {$set: {title: 'A\nstaging'}}))
+        await live().updateOne({slug: 'a'}, {$set: {title: 'A\nlive', n: 7}})
+        expect((await mergeVersionEntry(db, 'Page', V, id(1))).written).toBe(false)
+        const r = await mergeVersionEntry(db, 'Page', V, id(1), {keepVersion: ['title']})
+        expect([r.written, r.state, r.conflicts]).toEqual([true, 'changed', []])
+        const {doc} = await versionEntry(db, 'Page', V, id(1))
+        expect([doc.title, doc.n]).toEqual(['A\nstaging', 7])
+    })
+
     describe('fields with runtime state (e.g. CronJob.lastRunAt)', () => {
         beforeAll(() => setRuntimeFieldsProvider(name => name === 'Page' ? ['lastRunAt'] : []))
         afterAll(() => setRuntimeFieldsProvider(() => []))

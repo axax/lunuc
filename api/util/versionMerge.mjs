@@ -13,7 +13,7 @@
      what can't be merged is a conflict of this field (the caller decides: version or live)
  Pure functions, no db.
 */
-import {diffLines} from '../../client/util/lineDiff.mjs'
+import {mergeParts} from '../../client/util/lineDiff.mjs'
 
 const SKIP_FIELDS = ['_id', '_v']
 
@@ -38,60 +38,15 @@ const CONFLICT = path => {
 
 // ─── lines (diff3) ────────────────────────────────────────────────────────────────────────────────
 
-// changes of a text against the base: [{start, end, lines}] - base lines [start, end) become lines
-const hunksOf = (baseLines, ops) => {
-    const hunks = []
-    let i = 0, current = null
-    const close = () => {
-        if (current) hunks.push(current)
-        current = null
-    }
-    ops.forEach(op => {
-        if (op.type === 'same') {
-            close()
-            i++
-        } else {
-            if (!current) current = {start: i, end: i, lines: []}
-            if (op.type === 'del') {
-                i++
-                current.end = i
-            } else {
-                current.lines.push(op.text)
-            }
-        }
-    })
-    close()
-    return hunks
-}
-
 /**
  * merges two changed versions of a text line by line
  * @returns the merged text, throws MergeConflict if both changed the same (or neighbouring) lines differently
  */
 export const mergeLines = (base, a, b) => {
-    const baseLines = String(base).split('\n')
-    const ha = hunksOf(baseLines, diffLines(base, a)).map(h => ({...h, side: 'a'}))
-    const hb = hunksOf(baseLines, diffLines(base, b)).map(h => ({...h, side: 'b'}))
-    const all = [...ha, ...hb].sort((x, y) => x.start - y.start || x.end - y.end)
-    const out = []
-    let pos = 0
-    for (let i = 0; i < all.length; i++) {
-        const h = all[i]
-        // the same change on both sides counts once
-        const next = all[i + 1]
-        if (next && next.side !== h.side && next.start === h.start && next.end === h.end && next.lines.join('\n') === h.lines.join('\n')) {
-            i++
-        } else if (next && next.side !== h.side && next.start <= h.end && h.start <= next.end) {
-            // overlapping or touching changes of both sides
-            CONFLICT('line ' + (h.start + 1))
-        }
-        if (h.start < pos) CONFLICT('line ' + (h.start + 1))
-        for (let j = pos; j < h.start; j++) out.push(baseLines[j])
-        h.lines.forEach(l => out.push(l))
-        pos = h.end
-    }
-    for (let j = pos; j < baseLines.length; j++) out.push(baseLines[j])
-    return out.join('\n')
+    const parts = mergeParts(base, a, b)
+    const conflict = parts.find(p => p.conflict)
+    if (conflict) CONFLICT('line ' + (conflict.start + 1))
+    return parts.flatMap(p => p.lines).join('\n')
 }
 
 // ─── json ─────────────────────────────────────────────────────────────────────────────────────────

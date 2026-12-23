@@ -13,9 +13,9 @@ export const dataVersionResolver = (db) => ({
     Mutation: {
         applyDataVersion: ({version, entries, force}, {context}) => applyDataVersion({db, context, version, entries, force: !!force}),
         resetDataVersion: async ({version, entries}, {context}) => ({count: await resetDataVersion({db, context, version, entries})}),
-        resolveDataVersionConflict: ({version, entry, fromLive}, {context}) =>
-            resolveDataVersionConflict({db, context, version, entry, fromLive}),
-        mergeDataVersionEntry: ({version, entry, fromLive, dryRun, resolveRemaining}, {context}) =>
-            mergeDataVersionEntry({db, context, version, entry, fromLive, dryRun, resolveRemaining})
+        resolveDataVersionConflict: ({version, entry, fromLive, values}, {context}) =>
+            resolveDataVersionConflict({db, context, version, entry, fromLive, values}),
+        mergeDataVersionEntry: ({version, entry, fromLive, dryRun, resolveRemaining, values}, {context}) =>
+            mergeDataVersionEntry({db, context, version, entry, fromLive, dryRun, resolveRemaining, values})
     }
 })

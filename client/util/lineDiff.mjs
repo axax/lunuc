@@ -115,3 +115,83 @@ export const diffHunks = (ops, context = 3) => {
     if (skipped) result.push({type: 'skip', count: skipped})
     return result
 }
+
+// changes of a text against the base: [{start, end, lines}] - base lines [start, end) become lines
+const hunksOf = (baseLines, ops) => {
+    const hunks = []
+    let i = 0, current = null
+    const close = () => {
+        if (current) hunks.push(current)
+        current = null
+    }
+    ops.forEach(op => {
+        if (op.type === 'same') {
+            close()
+            i++
+        } else {
+            if (!current) current = {start: i, end: i, lines: []}
+            if (op.type === 'del') {
+                i++
+                current.end = i
+            } else {
+                current.lines.push(op.text)
+            }
+        }
+    })
+    close()
+    return hunks
+}
+
+// base lines [start, end) with the hunks of one side applied
+const applyHunks = (baseLines, hunks, start, end) => {
+    const out = []
+    let pos = start
+    hunks.forEach(h => {
+        out.push(...baseLines.slice(pos, h.start), ...h.lines)
+        pos = h.end
+    })
+    out.push(...baseLines.slice(pos, end))
+    return out
+}
+
+/**
+ * three way merge of two changed versions (a, b) of a text in parts: what can be merged and what is in conflict
+ * (both changed the same or neighbouring lines differently)
+ * @param base null: unknown - every difference between a and b is a conflict
+ * @returns [{lines} | {conflict: true, start, base, a, b}] lists of lines (base: null if unknown), start: line in the base
+ */
+export const mergeParts = (base, a, b) => {
+    const parts = []
+    if (base === null || base === undefined) {
+        diffLines(a, b).forEach(op => {
+            const last = parts[parts.length - 1], conflict = op.type !== 'same'
+            const part = last && !!last.conflict === conflict ? last :
+                conflict ? {conflict: true, start: 0, base: null, a: [], b: []} : {lines: []}
+            if (part !== last) parts.push(part)
+            ;(conflict ? (op.type === 'del' ? part.a : part.b) : part.lines).push(op.text)
+        })
+        return parts
+    }
+    const baseLines = String(base).split('\n')
+    const all = [...hunksOf(baseLines, diffLines(base, a)).map(h => ({...h, side: 'a'})),
+        ...hunksOf(baseLines, diffLines(base, b)).map(h => ({...h, side: 'b'}))].sort((x, y) => x.start - y.start || x.end - y.end)
+    let pos = 0
+    for (let i = 0; i < all.length;) {
+        // overlapping or touching changes belong together
+        const group = [all[i]], start = all[i].start
+        let end = all[i].end
+        for (i++; i < all.length && all[i].start <= end; i++) {
+            group.push(all[i])
+            end = Math.max(end, all[i].end)
+        }
+        if (start > pos) parts.push({lines: baseLines.slice(pos, start)})
+        const hunksA = group.filter(h => h.side === 'a'), hunksB = group.filter(h => h.side === 'b')
+        const linesA = applyHunks(baseLines, hunksA, start, end), linesB = applyHunks(baseLines, hunksB, start, end)
+        if (!hunksB.length) parts.push({lines: linesA})
+        else if (!hunksA.length || linesA.join('\n') === linesB.join('\n')) parts.push({lines: linesB})
+        else parts.push({conflict: true, start, base: baseLines.slice(start, end), a: linesA, b: linesB})
+        pos = end
+    }
+    if (pos < baseLines.length) parts.push({lines: baseLines.slice(pos)})
+    return parts
+}
