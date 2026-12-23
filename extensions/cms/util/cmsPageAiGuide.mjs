@@ -1,7 +1,7 @@
 /*
  * Guide for AI coding assistants (Claude Code, Codex, Cursor, ...) that is added to a
  * CmsPage ZIP export: AGENTS.md (read by most agents), CLAUDE.md (imports AGENTS.md)
- * and the Lunuc framework reference from static/ai/lunuc in _lunuc/.
+ * and the Lunuc framework reference from docs/ai in _lunuc/.
  *
  * The import ignores all of these files (only page folders with page.json and the
  * known page files are read, see readCmsPagesZip), so an edited export can be
@@ -9,22 +9,20 @@
  */
 import fs from 'fs'
 import path from 'path'
-import config from '../../../gensrc/config.mjs'
 
 export const AI_GUIDE_DOCS_FOLDER = '_lunuc'
 
-// static/ai/lunuc files worth shipping, with what they are for. component-changes.md
-// (change format of the in-app chat) and the older components.md / types.md are left out.
+// docs/ai files worth shipping, with what they are for. component-changes.md (change format
+// of the in-app chat), mcp-access.md and remotion-reference.md are left out.
 const AI_GUIDE_DOCS = [
     {file: 'components-specification.md', about: 'main reference: template (JsonDom), dataResolver, script, style, serverScript - read first'},
-    {file: 'architecture.md', about: 'how the five parts of a page work together'},
     {file: 'reduce-reference.md', about: 'the "reduce" block of a dataResolver'},
     {file: 'serverscript-reference.md', about: 'serverScript methods, GenericResolver'},
     {file: 'util-reference.md', about: 'Util / DomUtil helpers (dates, formatting, resources)'},
     {file: 'types-reference.md', about: 'generic data types (GenericDataDefinition)'}
 ]
 
-const docsDir = () => path.join(path.resolve(), config.STATIC_DIR, 'ai', 'lunuc')
+const docsDir = () => path.join(path.resolve(), 'docs', 'ai')
 
 const agentsMd = (docs) => `# Lunuc CmsPages - guide for AI assistants
 
