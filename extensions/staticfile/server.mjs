@@ -3,7 +3,7 @@ import schemaGen from './gensrc/schema.mjs'
 import resolverGen from './gensrc/resolver.mjs'
 import {deepMergeToFirst} from '../../util/deepMerge.mjs'
 import {ObjectId} from 'mongodb'
-import {createOrDeleteStaticFile, createStaticFiles} from './staticfile.mjs'
+import {createOrDeleteStaticFile, createStaticFiles, deleteStaticFile} from './staticfile.mjs'
 
 
 // Hook to add mongodb resolver
@@ -28,4 +28,9 @@ Hook.on(['typeUpdated_StaticFile', 'typeCreated_StaticFile', 'typeCloned_StaticF
     if(staticFile){
         createOrDeleteStaticFile(staticFile,{db})
     }
+})
+
+// Hook when entries of the type StaticFile have been deleted: remove their files too
+Hook.on('typeDeleted_StaticFile', ({deletedDocuments}) => {
+    deletedDocuments.forEach(deleteStaticFile)
 })

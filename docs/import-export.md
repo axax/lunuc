@@ -48,7 +48,7 @@ Per field, compared with the state at export time:
 - Without a usable `_id`, an existing entry with the same import key is updated instead of creating a duplicate (`importKey` of the type, else its first unique index, `api/util/importKey.mjs`): Api `slug`, Hook `hook` + `name`, BotCommand `bot` + `name`, GenericDataDefinition `name`, CronJob `key`. Several matches = error.
 
 **The options are constants at the top of the CronJob scripts; check them before a run:**
-- Export: `FORCE = true` overwrites local changes that were not imported yet, `REMOVE_STALE = true` removes folders of deleted entries. So always import first, then export.
+- Export: with `FORCE = false` entries with local changes that were not imported yet are kept (number in the log). `FORCE = true` resets the folder to the database, these changes are lost. `REMOVE_STALE = true` removes folders of deleted entries.
 - Import: `DRY_RUN`, `FORCE`, `CREATE_NEW_PAGES`, `CREATE_NEW_ENTRIES`.
 
 ## Rights

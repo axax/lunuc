@@ -29,7 +29,7 @@ Not to be confused with **generic types** (`GenericDataDefinition`, created in t
 | Property | Meaning |
 |---|---|
 | `name`, `fields` | name of the type / collection, list of fields |
-| `access` | capability per operation: `create`, `update`, `clone`, `read`, `subscribe`. Value: `"run_script"`, `{"capability": "…"}` or `{"role": "…"}` (also a capability, not a role name). `"anonymous"` = everybody. Without `read`, users see their own entries and those of their groups (`ownerGroup`); `manage_other_users` sees everything |
+| `access` | capability per operation: `create`, `update`, `clone`, `read`, `subscribe`. Value: `"run_script"`, `{"capability": "…"}` or `{"role": "…"}` (also a capability, not a role name). `"anonymous"` = everybody. Without `read`, users see their own entries and those of their groups (`ownerGroup`); `manage_other_users` sees everything. **Whoever has the capability of `read`, `update` or `delete` gets all entries**, not only the own ones: leave these out if users work with their own entries. Without `create` everybody with a login can create entries |
 | `collectionClonable` | the type has versions of its data, see `staging.md` |
 | `entryClonable` | single entries can be copied |
 | `noUserRelation` | no `createdBy` |
@@ -41,7 +41,7 @@ Not to be confused with **generic types** (`GenericDataDefinition`, created in t
 | `backupEssential: false` | deselected with "Essential only" in the db dump dialog (logs, tracking, history) |
 | `browser: false` | left out of the public browser bundle. `getTypeQueries` then only works in the admin |
 | `hideInTypes: true` | not in the admin list of types. Needed if the type has no generated query |
-| `mcp: false` | meant to hide the type from the AI tools. The MCP script (Api `system/ai/mcp`) does **not** read it yet - protect the data with `access` and by leaving fields out |
+| `mcp: false` | hides the type from the AI tools (`getMcpTypes` in the Api `system/ai/mcp`, also used by `system/llm`) |
 
 ## Field properties
 

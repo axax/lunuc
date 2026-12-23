@@ -3,6 +3,17 @@
     {
       "name": "StaticFile",
       "entryClonable": true,
+      "access": {
+        "create": {
+          "capability": "run_script"
+        },
+        "update": {
+          "capability": "run_script"
+        },
+        "clone": {
+          "capability": "run_script"
+        }
+      },
       "onlyRequestedFields": true,
       "fields": [
         {

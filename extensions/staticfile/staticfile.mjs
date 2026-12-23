@@ -11,14 +11,34 @@ const staticDir = path.join(ROOT_DIR, STATIC_DIR)
 const staticPrivateDir = path.join(ROOT_DIR, STATIC_PRIVATE_DIR)
 const staticTemplateDir = path.join(ROOT_DIR, STATIC_TEMPLATE_DIR)
 
+const baseDirOf = (staticFile) => {
+    const dir = staticFile.private ? staticPrivateDir : staticFile.template ? staticTemplateDir : staticDir
+    return dir.endsWith('/') ? dir : dir + '/'
+}
+
+// errors are ignored on purpose: the files may not exist
+const unlinkCompressed = (filePath) => {
+    fs.unlink(filePath + '.br', () => {
+    })
+    fs.unlink(filePath + '.gz', () => {
+    })
+}
+
+// removes the file of an entry (deactivated or deleted) from the disk
+export const deleteStaticFile = (staticFile) => {
+    const filePath = baseDirOf(staticFile) + staticFile.name
+
+    console.log(`delete file ${filePath}`)
+    fs.unlink(filePath, () => {
+    })
+    unlinkCompressed(filePath)
+}
+
 export const createOrDeleteStaticFile = async (staticFile, {db, force}) => {
     const pathParts = staticFile.name.split('/')
     pathParts.pop()
 
-    let currentDir = staticFile.private ? staticPrivateDir : staticFile.template ? staticTemplateDir : staticDir
-    if (!currentDir.endsWith('/')) {
-        currentDir += '/'
-    }
+    const currentDir = baseDirOf(staticFile)
 
     if (Util.ensureDirectoryExistence(currentDir + pathParts.join('/'), true)) {
 
@@ -63,23 +83,13 @@ export const createOrDeleteStaticFile = async (staticFile, {db, force}) => {
                         }
                     })
 
-                    fs.unlink(filePath + '.br', () => {
-                    })
-                    fs.unlink(filePath + '.gz', () => {
-                    })
+                    unlinkCompressed(filePath)
                 }else{
                     console.warn(`Error creating staticfile ${staticFile.name}`)
                 }
             }
         } else {
-
-            console.log(`delete file ${filePath}`)
-            fs.unlink(filePath, () => {
-            })
-            fs.unlink(filePath + '.br', () => {
-            })
-            fs.unlink(filePath + '.gz', () => {
-            })
+            deleteStaticFile(staticFile)
         }
 
     }

@@ -194,6 +194,7 @@ The two differ only in the resolver declaration; the `d` projection syntax is id
 
 * **String** → a direct property: `"_id"` → `entry._id`
 * **Object** `{ "<field>": [ ... ] }` → projects into a nested type: `{ "data": ["title"] }` → `entry.data.title`
+* **Creator** (`createdBy`): always with sub-fields, `{ "createdBy": ["_id", "username"] }`. A plain `"createdBy"` sends the whole user (email, address, phone) to the browser.
 
 ```json
 {

@@ -11,6 +11,9 @@ import {
 } from '../../util/dbquery.mjs'
 import {batchLookups, onlyPerDocumentStages} from './lookupBatching.mjs'
 
+// Credentials of a user. A reference to User (createdBy, ...) joins the whole document, and the result
+// can end up in the browser (dataResolver, serverScript, Api) - these fields never do.
+const USER_SECRET_FIELDS = ['password', 'signupToken', 'resetToken']
 
 export default class AggregationBuilderV2 {
 
@@ -144,6 +147,10 @@ export default class AggregationBuilderV2 {
         }
 
         lookups.push(lookup)
+        if (type === 'User') {
+            // own stage instead of a pipeline in the lookup: that would change the order of a multi reference
+            lookups.push({ $unset: USER_SECRET_FIELDS.map(field => `${asField}.${field}`) })
+        }
         return lookup
     }
 

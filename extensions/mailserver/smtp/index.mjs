@@ -394,7 +394,8 @@ const startListening = async (db, context) => {
                                 const {isSpam, spamScore, reason, threshold: spamThreshold} = await detectSpam(db, context, {
                                     threshold: mailAccount.spamThreshold,
                                     sender: sender.text,
-                                    text: data.subject + (data.html ? decodeHtmlEntities(removeStyleAndScriptTags(data.html)) : '') + data.text,
+                                    // separated by line breaks, otherwise the end of the subject merges with the first word of the body
+                                    text: [data.subject, data.html && decodeHtmlEntities(removeStyleAndScriptTags(data.html)), data.text].filter(Boolean).join('\n'),
                                     html: data.html || '',
                                     attachments: data.attachments,
                                     messageId: data.messageId,

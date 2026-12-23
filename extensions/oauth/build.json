@@ -2,6 +2,14 @@
   "types": [
     {
       "name": "OAuthClient",
+      "access": {
+        "create": {
+          "capability": "manage_user_group"
+        },
+        "clone": {
+          "capability": "manage_user_group"
+        }
+      },
       "browser": false,
       "fields": [
         {
