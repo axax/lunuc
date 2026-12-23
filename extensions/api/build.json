@@ -128,7 +128,6 @@
           "type": "Float"
         },
         {
-          "tab": "elements.generalTab",
           "name": "ownerGroup",
           "type": "UserGroup",
           "multi": true,
