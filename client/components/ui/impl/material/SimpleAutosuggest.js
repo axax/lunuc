@@ -39,6 +39,8 @@ export default function SimpleAutosuggest(props) {
     const [hadFocus, setHadFocus] = React.useState(false)
     const [text, setText] = React.useState(props.value || '')
     const [options, setOptions] = React.useState(props.options || [])
+    // multiple: the text of the input, controlled to be able to clear it once it became a chip
+    const [inputText, setInputText] = React.useState('')
     // loadOptions: only the latest request counts, requests start after a short pause in typing
     const requestRef = React.useRef(0)
     const timerRef = React.useRef(null)
@@ -152,6 +154,7 @@ export default function SimpleAutosuggest(props) {
             fullWidth={props.fullWidth}
             sx={props.sx}
             value={finalValue}
+            inputValue={props.multipleSeparator ? inputText : undefined}
             freeSolo={props.freeSolo}
             clearOnEscape={true}
             open={open}
@@ -173,6 +176,9 @@ export default function SimpleAutosuggest(props) {
                             props.onChange(e,newText , value)
                         }
                     }
+                    // freeSolo keeps the text on blur, but it is a chip now
+                    setInputText('')
+                    getData({text: ''})
                 }
                 if(props.onBlur) {
                     props.onBlur(e)
@@ -215,14 +221,18 @@ export default function SimpleAutosuggest(props) {
             }}
             onInputChange={(event, newInput)=>{
                 getData({text: newInput})
-                if(!props.multipleSeparator){
+                if(props.multipleSeparator){
+                    setInputText(newInput)
+                }else{
                     setText(newInput)
                 }
                 if(props.onInputChange){
                     props.onInputChange(event, newInput)
                 }
             }}
-            isOptionEqualToValue={(option, value) => option.name === value.name}
+            // multiple: the chips are plain strings, without the fallback all of them count as equal (undefined name)
+            isOptionEqualToValue={(option, value) => props.multipleSeparator ?
+                (option.name || option) === (value.name || value) : option.name === value.name}
             getOptionLabel={(option) => {
                 if(option.name){
                     return option.name
