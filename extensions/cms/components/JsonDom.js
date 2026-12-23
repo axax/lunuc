@@ -885,7 +885,8 @@ class JsonDom extends React.Component {
         if (this.error) {
             Hook.call('JsonDomError', {error: this.error, slug: scope.page.slug, editMode: this.props.editMode})
 
-            return <div>Error in <strong>{this.error.type}</strong>: {this.error.e?this.error.e.message:''}
+            // data-jsondom-error: mail templates find the block by it, see util/templateError.mjs
+            return <div data-jsondom-error={scope.page.slug || ''}>Error in <strong>{this.error.type}</strong>: {this.error.e?this.error.e.message:''}
                 <PrettyErrorMessage {...this.error}/></div>
         } else {
 

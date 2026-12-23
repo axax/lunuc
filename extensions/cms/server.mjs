@@ -14,6 +14,7 @@ import {
 import {addVersionedTrigger} from '../../api/subscription.mjs'
 import renderReact from './renderReact.mjs'
 import {renderIsolated, compareIsolated, logIsolatedResult} from './util/isolatedRender.mjs'
+import {removeTemplateErrors} from './util/templateError.mjs'
 import {getHostFromHeaders} from '../../util/host.mjs'
 import {getCmsPage} from './util/cmsPage.mjs'
 import {resolveData} from './util/dataResolver.mjs'
@@ -169,10 +170,14 @@ Hook.on('createUserRoles', ({userRoles}) => {
                   logged ("isolatedRender <slug>: identical / DIFFERENT") - to check before switching on
    on             only the isolated chrome (util/isolatedRender.mjs), no fallback to node
  renderInfo.renderer tells sendMail which one was used (mail header X-Lunuc-Renderer)
+
+ The error text of a page is never sent: if the template itself or its layout fails, the renderer throws (sendMail:
+ no mail, Log entry). If only an included element fails, the mail is sent without it (e.g. the mail of an order must
+ not get lost) and the error is logged.
  */
 const ISOLATED_MAIL_RENDER = process.env.LUNUC_ISOLATED_MAIL_RENDER || 'shadow'
 
-Hook.on('cmsTemplateRenderer', async ({db, context, body, slug, req, renderInfo = {}}) => {
+Hook.on('cmsTemplateRenderer', async ({db, context, body, slug, recipient, subject, req, renderInfo = {}}) => {
     let cmsPages = await getCmsPage({db, context, slug, checkHostrules: false, ignorePublicState: true})
     if (!cmsPages.results || cmsPages.results.length === 0) {
         throw new Error(`Template ${slug} doesn't exist`)
@@ -193,20 +198,39 @@ Hook.on('cmsTemplateRenderer', async ({db, context, body, slug, req, renderInfo 
     const scope = {page: {slug, lang: context.lang}, props: {context:mailContext}}
     const {template, script, dataResolver, style} = cmsPages.results[0]
     const {resolvedData} = await resolveData({db, context, req, dataResolver, scope})
+    if (resolvedData.error) {
+        // the page would only show this error. " -> scope=..." is cut off: data of the mail, e.g. tokens
+        throw new Error(`Error in template: ${slug}: dataResolver: ${String(resolvedData.error).split(' -> scope=')[0]}`)
+    }
+
+    const toMailHtml = (html) => {
+        const {html: mailHtml, errors, empty} = removeTemplateErrors(html)
+        if (empty) {
+            throw new Error(errors.join(', '))
+        }
+        if (errors.length > 0) {
+            Hook.call('OnMailError', {
+                db, context, error: new Error(`Mail is sent without the failed element: ${errors.join(', ')}`), location: 'sendMail',
+                meta: {slug, to: String(recipient), subject, incomplete: true}
+            })
+        }
+        return mailHtml
+    }
 
     const renderProps = {req, template, script, style, slug, mailContext, resolvedData, context}
     if (ISOLATED_MAIL_RENDER === 'on') {
         renderInfo.renderer = 'chrome'
         try {
-            return await renderIsolated(renderProps)
+            return toMailHtml(await renderIsolated(renderProps))
         } catch (e) {
             throw new Error(`Error in template: ${e.message}`)
         }
     }
     renderInfo.renderer = 'node'
-    let html
+    let html, mailHtml
     try {
         html = await renderReact(renderProps)
+        mailHtml = toMailHtml(html)
     } catch (e) {
         throw new Error(`Error in template: ${e.message}`)
     }
@@ -232,7 +256,7 @@ Hook.on('cmsTemplateRenderer', async ({db, context, body, slug, req, renderInfo 
                 })
             })
     }
-    return html
+    return mailHtml
     return body
 
 })

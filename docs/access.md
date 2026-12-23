@@ -49,6 +49,7 @@ Everybody but administrators (`manage_other_users`) only changes own entries and
 - `sendMail` from the browser without `admin_options` goes through `api/util/mailGuard.mjs`: only from the own site, no template of another site, `from` only of the own domain or the domain of MailSettings, `fromName` cleaned.
 - Mail templates can be rendered in an isolated Chrome instead of Node (`extensions/cms/util/isolatedRender.mjs`), env `LUNUC_ISOLATED_MAIL_RENDER`: `shadow` (default) sends the Node result, renders both and logs differences; `on` = only Chrome, a failed rendering means no mail; `off` = only Node.
 - Header `X-Lunuc-Renderer` shows which one was used. A failed rendering is logged (`OnMailError`, `meta.renderError`) and returns `{error, renderError: true}`: not a bounce.
+- The error text of a page is never sent (`extensions/cms/util/templateError.mjs`). The template itself or its layout fails: a failed rendering, no mail. Only an included element fails: the mail is sent without it and logged (`OnMailError`, `meta.incomplete`).
 
 ## Logins limited to scopes
 
