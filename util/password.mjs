@@ -1,10 +1,13 @@
+import crypto from 'crypto'
+
+const PASSWORD_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789@#$'
+const PASSWORD_LENGTH = 8
+
 export const generatePassword = () => {
     let pass = ''
-    let str = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789@#$'
 
-    for (let i = 1; i <= 8; i++) {
-        let char = Math.floor(Math.random()* str.length + 1)
-        pass += str.charAt(char)
+    for (let i = 0; i < PASSWORD_LENGTH; i++) {
+        pass += PASSWORD_CHARS.charAt(crypto.randomInt(PASSWORD_CHARS.length))
     }
     return pass
 }
