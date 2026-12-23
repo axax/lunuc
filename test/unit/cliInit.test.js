@@ -99,6 +99,9 @@ describe('lunuc init', () => {
         const {permissions} = JSON.parse(fs.readFileSync(path.join(cwd, '.claude/settings.local.json'), 'utf8'))
         expect(permissions.allow.filter(rule => rule.startsWith('mcp__'))).toEqual(['mcp__lunuc__queryData', 'mcp__lunuc__readEntity'])
         expect(permissions.allow).toContain('Bash(lunuc push:*)')
+        // deleting and overwriting: Claude Code asks, no allowed prefix covers it
+        expect(permissions.ask).toEqual(['Bash(lunuc confirm-push:*)'])
+        expect(permissions.allow.some(rule => 'Bash(lunuc confirm-push'.startsWith(rule.replace(/:\*\)$/, '')))).toBe(false)
     })
 
     it('connects MCP although the server closed the connection during the pull', async () => {

@@ -8,7 +8,8 @@
  *   lunuc push [pattern...]          preview, confirm, import (conflicts are never overwritten)
  *   lunuc init [host] [folder]       login, pull and connect Claude Code (MCP) in one step
  *
- * Exit codes: 0 ok, 1 error, 2 conflicts (push) / entries kept because of local changes (pull)
+ * Exit codes: 0 ok, 1 error, 2 conflicts (push) / entries kept because of local changes (pull),
+ *             3 push needs the confirmation of a person (deleting entries, --force)
  */
 import fs from 'fs'
 import path from 'path'
@@ -23,7 +24,7 @@ import {pull, status, buildPushZip, classifyResult, refreshAfterPush, importAll}
 import {entryLabel, readLocalFiles} from '../lib/files.mjs'
 import {findClaude} from '../lib/claude.mjs'
 import {createProgress} from '../lib/progress.mjs'
-import {checkMcp, writeMcpConfig, writeAgentPermissions, mcpHeaders, mcpUrl, MCP_SCOPE, AGENT_COMMANDS, AGENT_TOOLS, callMcpTool} from '../lib/mcp.mjs'
+import {checkMcp, writeMcpConfig, writeAgentPermissions, mcpHeaders, mcpUrl, MCP_SCOPE, AGENT_COMMANDS, AGENT_TOOLS, CONFIRM_COMMAND, callMcpTool} from '../lib/mcp.mjs'
 
 const VERSION = CLI_VERSION
 
@@ -40,6 +41,8 @@ const HELP = `lunuc ${VERSION} - lunuc-Seiten, CronJobs, Hooks und APIs als Date
   lunuc push [muster…]             Vorschau, bestätigen, importieren
         --yes        ohne Rückfrage     --dry-run   nur Vorschau
         --force      Konflikte überschreiben (die Änderungen im Admin gehen verloren)
+        Löschen und --force: nur mit Bestätigung im Terminal, --yes reicht nicht
+  lunuc confirm-push [muster…]     wie push, darf mit --yes auch löschen und überschreiben (--force)
   lunuc open <ordner>              Seite im Browser öffnen
   lunuc query <Collection> [filter]  Daten abfragen, mit deinen Rechten, z. B.
         lunuc query Log 'type==mailRenderFailed' --since 24h --sort 'modifiedAt desc'
@@ -50,7 +53,8 @@ const HELP = `lunuc ${VERSION} - lunuc-Seiten, CronJobs, Hooks und APIs als Date
 
   Muster: cmspages/gemeinde, cmspages/gemeinde/*, cronjobs/**
   --json: Ausgabe als JSON (für Skripte und KI-Agents)
-  Exit-Codes: 0 ok · 1 Fehler · 2 Konflikte bzw. lokal geänderte Einträge nicht überschrieben`
+  Exit-Codes: 0 ok · 1 Fehler · 2 Konflikte bzw. lokal geänderte Einträge nicht überschrieben
+               3 push braucht eine Bestätigung (Löschen, --force)`
 
 // ─── arguments ───────────────────────────────────────────────────────────────────────────────
 const parseArgs = (argv) => {
@@ -325,6 +329,100 @@ const printResult = (result) => {
     if (!(result.names || []).length && !(result.errors || []).length) log('  keine Änderungen')
 }
 
+// ─── push ────────────────────────────────────────────────────────────────────────────────────
+const shellQuote = value => /^[\w./-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`
+
+const conflictsWithoutForce = async (host, zip) => {
+    const preview = await withProgress(progress => {
+        progress.step('Konflikte suchen')
+        return importAll(host, zip, {dryRun: true, force: false})
+    })
+    return (preview.names || []).map(parseName).filter(n => n.status === 'conflict').map(n => n.label)
+}
+
+/**
+ * preview, confirm, import. Deleting entries and --force need a person: a question in the terminal, which --yes
+ * does not answer, or confirmed (lunuc confirm-push)
+ * @returns exit code
+ */
+const pushFiles = async ({confirmed = false} = {}) => {
+    const {root, host} = resolveProject()
+    const {entries} = status(root, args._)
+    if (entries.size === 0) {
+        log('Nichts zu pushen - keine lokalen Änderungen.')
+        output({host, pushed: [], result: null})
+        return 0
+    }
+    const {zip, warnings, deletions: marked} = buildPushZip(root, entries)
+    warnings.forEach(w => log(`  Hinweis   ${w}`))
+    if (!zip) {
+        output({host, pushed: [], warnings})
+        return 0
+    }
+    const force = !!args.flags.force
+    await checkCompatible(host)
+
+    const preview = await withProgress(progress => {
+        progress.step('Vorschau erstellen')
+        return importAll(host, zip, {dryRun: true, force})
+    })
+    log(`Vorschau (${host}):`)
+    printResult(preview)
+    // "deleted" is not queried (older servers don't have it): taken from the names, incl. "already deleted"
+    const deleted = (preview.names || []).map(parseName).filter(n => n.status === 'deleted').map(n => n.label)
+    const changes = (preview.created || 0) + (preview.updated || 0) + deleted.length
+    // the marker in the files and what the server says: neither alone decides that nothing is deleted
+    const deletions = [...new Set([...marked, ...deleted])]
+    if (changes === 0 || args.flags['dry-run']) {
+        output({host, dryRun: true, preview})
+        return preview.conflicts ? 2 : (preview.errors || []).length ? 1 : 0
+    }
+    const interactive = process.stdin.isTTY && !json
+    const risky = force || deletions.length > 0
+    if (risky && !confirmed) {
+        // entries changed in the admin since the pull, only a preview without force names them
+        const overwritten = force ? await conflictsWithoutForce(host, zip) : []
+        for (const dir of deletions) log(`  LÖSCHEN       ${dir}`)
+        for (const dir of overwritten) log(`  ÜBERSCHREIBEN ${dir}   (im Admin geändert)`)
+        if (!interactive) {
+            const command = [CONFIRM_COMMAND, ...args._.map(shellQuote), ...(force ? ['--force'] : []), '--yes'].join(' ')
+            log('Nicht importiert: Einträge löschen und --force brauchen die Bestätigung einer Person.')
+            log(`  Nur wenn der Benutzer genau das will: ${command}`)
+            output({host, needsConfirmation: true, deletions, overwritten, command, preview})
+            return 3
+        }
+    }
+    if (!args.flags.yes || (risky && !confirmed)) {
+        if (!interactive) {
+            log('Nur Vorschau. Mit --yes importieren.')
+            output({host, dryRun: true, preview})
+            return preview.conflicts ? 2 : 0
+        }
+        const answer = await ask(`${changes} Einträge übernehmen${deletions.length ? `, davon ${deletions.length} löschen` : ''}${force ? ', Änderungen im Admin überschreiben' : ''}? [j/N] `)
+        if (!['j', 'ja', 'y', 'yes'].includes(answer)) {
+            log('Abgebrochen.')
+            return 0
+        }
+    }
+
+    const result = await withProgress(progress => {
+        progress.step('Änderungen importieren')
+        return importAll(host, zip, {dryRun: false, force})
+    })
+    const classified = classifyResult(root, entries, result)
+    const refresh = await withProgress(progress => refreshAfterPush({root, host, entries, classified, progress}))
+    log(`✓ ${result.created || 0} neu · ${result.updated || 0} geändert · ${classified.deleted.length} gelöscht · ${result.conflicts || 0} Konflikte`)
+    printResult({...result, warnings: []})
+    for (const {from, to} of refresh.moved) log(`  ${from} liegt jetzt unter ${to}`)
+    for (const dir of refresh.missing) log(`  ${dir}: auf dem Server nicht gefunden - lunuc pull ausführen`)
+    for (const dir of refresh.removed) log(`  ${dir}: lokaler Ordner entfernt`)
+    for (const dir of classified.conflicts) {
+        log(`  Konflikt ${dir}: lunuc pull ${dir} --force holt den Server-Stand (lokale Änderungen vorher sichern), oder lunuc push ${dir} --force überschreibt den Admin`)
+    }
+    output({host, result, conflicts: classified.conflicts, failed: classified.failed, refreshed: refresh.refreshed, moved: refresh.moved, removed: refresh.removed})
+    return classified.conflicts.length ? 2 : classified.failed.length || (result.errors || []).length ? 1 : 0
+}
+
 // ─── commands ────────────────────────────────────────────────────────────────────────────────
 const commands = {
     async login() {
@@ -367,6 +465,7 @@ const commands = {
         // 3. Claude Code: may get and send the files itself, and the tools of the site (MCP)
         writeAgentPermissions(root)
         log(`✓ Claude Code darf ohne Rückfrage: ${AGENT_COMMANDS.join(', ')} (.claude/settings.local.json)`)
+        log(`  mit Rückfrage: Einträge löschen und Änderungen im Admin überschreiben (${CONFIRM_COMMAND})`)
         const mcp = await connectMcp(root, host, credential)
 
         printStart(root, start, mcp)
@@ -454,65 +553,16 @@ const commands = {
         output({host, entries: list, unknown})
     },
 
-    async push() {
-        const {root, host} = resolveProject()
-        const {entries} = status(root, args._)
-        if (entries.size === 0) {
-            log('Nichts zu pushen - keine lokalen Änderungen.')
-            output({host, pushed: [], result: null})
-            return 0
-        }
-        const {zip, warnings} = buildPushZip(root, entries)
-        warnings.forEach(w => log(`  Hinweis   ${w}`))
-        if (!zip) {
-            output({host, pushed: [], warnings})
-            return 0
-        }
-        const force = !!args.flags.force
-        await checkCompatible(host)
+    push() {
+        return pushFiles()
+    },
 
-        const preview = await withProgress(progress => {
-            progress.step('Vorschau erstellen')
-            return importAll(host, zip, {dryRun: true, force})
-        })
-        log(`Vorschau (${host}):`)
-        printResult(preview)
-        // "deleted" is not queried (older servers don't have it): counted from the names, incl. "already deleted"
-        const deletions = (preview.names || []).filter(n => parseName(n).status === 'deleted').length
-        const changes = (preview.created || 0) + (preview.updated || 0) + deletions
-        if (changes === 0 || args.flags['dry-run']) {
-            output({host, dryRun: true, preview})
-            return preview.conflicts ? 2 : (preview.errors || []).length ? 1 : 0
-        }
-        if (!args.flags.yes) {
-            if (!process.stdin.isTTY || json) {
-                log('Nur Vorschau. Mit --yes importieren.')
-                output({host, dryRun: true, preview})
-                return preview.conflicts ? 2 : 0
-            }
-            const answer = await ask(`${changes} Einträge übernehmen? [j/N] `)
-            if (!['j', 'ja', 'y', 'yes'].includes(answer)) {
-                log('Abgebrochen.')
-                return 0
-            }
-        }
-
-        const result = await withProgress(progress => {
-            progress.step('Änderungen importieren')
-            return importAll(host, zip, {dryRun: false, force})
-        })
-        const classified = classifyResult(root, entries, result)
-        const refresh = await withProgress(progress => refreshAfterPush({root, host, entries, classified, progress}))
-        log(`✓ ${result.created || 0} neu · ${result.updated || 0} geändert · ${classified.deleted.length} gelöscht · ${result.conflicts || 0} Konflikte`)
-        printResult({...result, warnings: []})
-        for (const {from, to} of refresh.moved) log(`  ${from} liegt jetzt unter ${to}`)
-        for (const dir of refresh.missing) log(`  ${dir}: auf dem Server nicht gefunden - lunuc pull ausführen`)
-        for (const dir of refresh.removed) log(`  ${dir}: lokaler Ordner entfernt`)
-        for (const dir of classified.conflicts) {
-            log(`  Konflikt ${dir}: lunuc pull ${dir} --force holt den Server-Stand (lokale Änderungen vorher sichern), oder lunuc push ${dir} --force überschreibt den Admin`)
-        }
-        output({host, result, conflicts: classified.conflicts, failed: classified.failed, refreshed: refresh.refreshed, moved: refresh.moved, removed: refresh.removed})
-        return classified.conflicts.length ? 2 : classified.failed.length || (result.errors || []).length ? 1 : 0
+    /**
+     * push that may delete entries and overwrite changes of the admin without a question of its own: not in
+     * the commands an agent may run unasked (AGENT_COMMANDS), so Claude Code asks the user
+     */
+    'confirm-push'() {
+        return pushFiles({confirmed: true})
     },
 
     async update() {

@@ -52,7 +52,8 @@ With the Claude desktop app instead of the terminal: open the folder in a new se
 `"headersHelper": "lunuc mcp-headers"`: Claude Code gets the token at connect time from
 `~/.config/lunuc`, the token is never stored in the project. `.claude/settings.local.json` approves the
 server and allows the agent to run `lunuc pull`, `lunuc status`, `lunuc push` and `lunuc whoami` without
-asking - it gets and sends the files itself (nothing else: no other shell commands, no login). Of the MCP
+asking - it gets and sends the files itself (nothing else: no other shell commands, no login). Deleting entries and
+overwriting changes of the admin needs `lunuc confirm-push`, Claude Code asks for it every time. Of the MCP
 tools only those that read data of the site are allowed (`AGENT_TOOLS` in `lib/mcp.mjs`), Claude Code asks for the others. Without
 `lunuc:mcp` (role without the capability `access_tokens`, older server) the agent works with the files only.
 `lunuc mcp` writes and tests the connection again in an existing project.
@@ -86,13 +87,15 @@ lunuc push                         # preview, confirm, import
 | `lunuc whoami` | User of the current project. |
 | `lunuc pull [pattern…]` | Gets the files. Entries with local changes are **not** overwritten (`--force` does). Creates the project on the first pull (`--host`, or the only host you are logged in to). |
 | `lunuc status [pattern…]` | Local changes per entry (M modified, A added, D deleted). |
-| `lunuc push [pattern…]` | Dry run, confirmation, import. Only changed entries are sent. `--yes` without question, `--dry-run` only the preview, `--force` overwrites conflicts. |
+| `lunuc push [pattern…]` | Dry run, confirmation, import. Only changed entries are sent. `--yes` without question, `--dry-run` only the preview, `--force` overwrites conflicts. Deleting entries and `--force` are always asked in the terminal, `--yes` is not enough; without a terminal nothing is imported (exit code 3). |
+| `lunuc confirm-push [pattern…]` | Like `push`, but `--yes` also covers deleting entries and `--force` (scripts, agents after the user agreed). |
 | `lunuc open <folder>` | Opens a page in the browser. |
 
 Patterns: `cmspages/gemeinde` (and everything below), `cmspages/gemeinde/*`, `cronjobs/**`.
 `--json` prints machine readable output.
 
-Exit codes: `0` ok · `1` error · `2` conflicts (push) or locally changed entries kept (pull).
+Exit codes: `0` ok · `1` error · `2` conflicts (push) or locally changed entries kept (pull) ·
+`3` push needs a confirmation (deleting entries, `--force`), nothing was imported.
 
 ## Query data
 
@@ -128,7 +131,7 @@ Rules for editing (also in `AGENTS.md` of the project, written by `pull`):
 - entries are found by `_id` / `slug`, not by folder name; a new page = new folder with a `page.json` without `_id`
 - to delete an entry: keep the folder, set `"_delete": true` in its `page.json` / `meta.json` and push. The server deletes it
   (only if it was not changed in the admin since the pull, otherwise conflict; `--force` deletes anyway) and `push` removes
-  the local folder. Deleting the folder itself deletes nothing on the server.
+  the local folder. It asks in the terminal, without one use `lunuc confirm-push`. Deleting the folder itself deletes nothing on the server.
 - `hostrules/<domain>/meta.json`: redirects, sitemap, robots.txt, llms.txt and link preview of the domains
   your user has rights on (only these fields). `null` = not set. Domains can't be created or deleted, and a
   push is live at once (no staging) - every change is in the history of the domain (`system/hostrules`,
@@ -139,6 +142,7 @@ Rules for editing (also in `AGENTS.md` of the project, written by `pull`):
 ```bash
 lunuc status --json
 lunuc push --yes --json      # exit code 2: conflict -> lunuc pull <entry> --force, apply the change again, push
+                             # exit code 3: deletes entries or --force -> ask the user, then run "command" of the output
 ```
 
 Analysing data (e.g. logs): write it to a file with `--json`, then count / group with a short script

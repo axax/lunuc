@@ -126,7 +126,10 @@ changes; when you are done, tell the user that the changes wait for approval and
 
 If this folder was created with the lunuc cli (there is a \`.lunuc/\` folder): \`lunuc status\` shows
 the changes, \`lunuc push --yes --json\` imports them. Exit code 2 = conflict (the page was also
-changed in the admin): tell the user, don't use \`--force\` on your own.
+changed in the admin): tell the user, don't use \`--force\` on your own. Exit code 3 = the push
+would delete entries or overwrite the admin, nothing was imported: name the entries to the user
+and run the \`command\` of the output (\`lunuc confirm-push …\`) only if they agree. Older versions
+of the cli don't stop here: ask before you push a deletion or use \`--force\` anyway.
 
 Otherwise: zip the edited folders (the structure may sit inside one top folder) and import
 the ZIP in the Lunuc admin. Only page folders and their known files are read;

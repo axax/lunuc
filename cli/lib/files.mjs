@@ -107,6 +107,17 @@ export const entryId = (files, dir) => {
 }
 
 /**
+ * "_delete": true in page.json / meta.json: the import deletes the entry
+ */
+export const isMarkedForDeletion = (files, dir) => ENTRY_META_FILES.some(name => {
+    try {
+        return JSON.parse(files[dir + '/' + name].toString('utf8'))._delete === true
+    } catch (e) {
+        return false
+    }
+})
+
+/**
  * changes since the last pull / push
  * @returns {files: [{path, status: 'modified'|'added'|'deleted'}], entries: Map(dir -> [file changes]), unknown: [path]}
  */

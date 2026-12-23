@@ -27,10 +27,10 @@ const writeJson = (file, data) => {
     fs.writeFileSync(file, JSON.stringify(data, null, 2) + '\n')
 }
 
-// permissions.allow of a Claude Code settings file, other entries stay
-const allowInSettings = (settings, rules) => {
+// adds rules to permissions.allow / ask of a Claude Code settings file, other entries stay
+const addPermissions = (settings, list, rules) => {
     settings.permissions = settings.permissions || {}
-    settings.permissions.allow = [...new Set([...(settings.permissions.allow || []), ...rules])]
+    settings.permissions[list] = [...new Set([...(settings.permissions[list] || []), ...rules])]
 }
 
 const rpc = async (host, token, method, params, id) => {
@@ -126,7 +126,7 @@ export const writeMcpConfig = (root, host, tools = []) => {
     const enabled = new Set(settings.enabledMcpjsonServers || [])
     enabled.add(MCP_SERVER_NAME)
     settings.enabledMcpjsonServers = [...enabled]
-    allowInSettings(settings, AGENT_TOOLS.filter(name => tools.includes(name)).map(name => `mcp__${MCP_SERVER_NAME}__${name}`))
+    addPermissions(settings, 'allow', AGENT_TOOLS.filter(name => tools.includes(name)).map(name => `mcp__${MCP_SERVER_NAME}__${name}`))
     writeJson(settingsFile, settings)
     return ['.mcp.json', '.claude/settings.local.json']
 }
@@ -134,18 +134,27 @@ export const writeMcpConfig = (root, host, tools = []) => {
 /*
  * commands Claude Code may run in the project without asking (.claude/settings.local.json): the agent gets
  * and sends the files itself. Nothing else (no shell commands, no lunuc login / logout / update): the token
- * can only export / import with the rights of the user. That includes deleting entries ("_delete": true)
+ * can only export / import with the rights of the user. "lunuc push" refuses to delete entries and to
+ * overwrite changes of the admin (--force) without a person at the terminal, see CONFIRM_COMMAND
  */
 export const AGENT_COMMANDS = ['lunuc pull', 'lunuc status', 'lunuc push', 'lunuc whoami', 'lunuc query']
 
+/*
+ * deletes entries and overwrites conflicts: Claude Code asks every time (permissions.ask, wins over allow).
+ * The name must not start with one of the AGENT_COMMANDS, they are prefixes
+ */
+export const CONFIRM_COMMAND = 'lunuc confirm-push'
+
 /**
- * .claude/settings.local.json: permissions.allow gets the AGENT_COMMANDS (merged, other entries stay)
+ * .claude/settings.local.json: permissions.allow gets the AGENT_COMMANDS, permissions.ask the
+ * CONFIRM_COMMAND (merged, other entries stay)
  * @returns [path] the written files
  */
 export const writeAgentPermissions = (root) => {
     const settingsFile = path.join(root, '.claude', 'settings.local.json')
     const settings = readJson(settingsFile) || {}
-    allowInSettings(settings, AGENT_COMMANDS.map(command => `Bash(${command}:*)`))
+    addPermissions(settings, 'allow', AGENT_COMMANDS.map(command => `Bash(${command}:*)`))
+    addPermissions(settings, 'ask', [`Bash(${CONFIRM_COMMAND}:*)`])
     writeJson(settingsFile, settings)
     return ['.claude/settings.local.json']
 }

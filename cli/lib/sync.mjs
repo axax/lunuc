@@ -8,7 +8,7 @@ import {exportAll, importAll} from './api.mjs'
 import {hashContent, readState, saveState} from './config.mjs'
 import {noProgress} from './progress.mjs'
 import {
-    ZIP_STATE_FILE, dirOf, baseName, typeOf, entryDirsOf, entryOf, entryLabel, entryId, localChanges, entryMatcher,
+    ZIP_STATE_FILE, dirOf, baseName, typeOf, entryDirsOf, entryOf, entryLabel, entryId, isMarkedForDeletion, localChanges, entryMatcher,
     writeFile, removeFile
 } from './files.mjs'
 
@@ -179,6 +179,7 @@ export const status = (root, patterns) => {
 
 /**
  * builds the zip of the changed entries: all files of the entry folder and the baseline of each type
+ * @returns {zip, warnings, count, deletions: [dir] entries marked with "_delete": true}
  */
 export const buildPushZip = (root, entries) => {
     const state = readState(root)
@@ -205,7 +206,8 @@ export const buildPushZip = (root, entries) => {
             files.push({path: p, content: fs.readFileSync(abs)})
         }
     }
-    return {zip: files.length ? createZip(files) : null, warnings, count: [...entries.keys()].length}
+    return {zip: files.length ? createZip(files) : null, warnings, count: entries.size,
+        deletions: [...entries.keys()].filter(dir => isMarkedForDeletion(local, dir))}
 }
 
 /**

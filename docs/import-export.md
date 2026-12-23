@@ -44,7 +44,7 @@ Per field, compared with the state at export time:
 
 - An entry whose `_id` is in the db but has no baseline: the CronJob skips it ("run the export first"). The ZIP import lets the file win and reports a warning.
 - An entry deleted in the admin is not created again by the CronJob.
-- `_delete` only deletes if the entry is unchanged in the admin since the export, otherwise it is a conflict. Without baseline only with force.
+- `_delete` only deletes if the entry is unchanged in the admin since the export, otherwise it is a conflict. Without baseline only with force. The cli asks before it deletes (`lunuc push`, see `cli/README.md`).
 - Without a usable `_id`, an existing entry with the same import key is updated instead of creating a duplicate (`importKey` of the type, else its first unique index, `api/util/importKey.mjs`): Api `slug`, Hook `hook` + `name`, BotCommand `bot` + `name`, GenericDataDefinition `name`, CronJob `key`. Several matches = error.
 
 **The options are constants at the top of the CronJob scripts; check them before a run:**
