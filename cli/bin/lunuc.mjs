@@ -22,6 +22,7 @@ import {browserLogin, tokenLogin, promptSecret, openBrowser} from '../lib/login.
 import {pull, status, buildPushZip, classifyResult, refreshAfterPush, importAll} from '../lib/sync.mjs'
 import {entryLabel, readLocalFiles} from '../lib/files.mjs'
 import {findClaude} from '../lib/claude.mjs'
+import {createProgress} from '../lib/progress.mjs'
 import {checkMcp, writeMcpConfig, writeAgentPermissions, mcpHeaders, mcpUrl, MCP_SCOPE, AGENT_COMMANDS, AGENT_TOOLS, callMcpTool} from '../lib/mcp.mjs'
 
 const VERSION = CLI_VERSION
@@ -86,6 +87,18 @@ const log = (...m) => {
 }
 const output = (data) => {
     if (json) console.log(JSON.stringify(data, null, 2))
+}
+
+/**
+ * runs fn(progress) with the status line of the terminal, which is removed before anything else is printed
+ */
+const withProgress = async (fn) => {
+    const progress = createProgress(json ? {enabled: false} : {})
+    try {
+        return await fn(progress)
+    } finally {
+        progress.end()
+    }
 }
 
 class CliError extends Error {
@@ -180,6 +193,7 @@ const connectMcp = async (root, host, credential) => {
     const check = await checkMcp(host, credential.token)
     if (!check.ok) {
         log(`  KI-Werkzeuge (MCP): ${mcpUrl(host)} antwortet nicht (${check.error}) - Claude Code arbeitet nur mit den Dateien.`)
+        log('  Nochmals versuchen: lunuc mcp')
         return check
     }
     const files = writeMcpConfig(root, host, check.tools)
@@ -266,7 +280,10 @@ const printStart = (root, start, mcp) => {
  */
 const pullFiles = async ({root, host, patterns = [], force = false, print = false}) => {
     await checkCompatible(host)
-    const result = await pull({root, host, patterns, force})
+    const result = await withProgress(progress => {
+        if (!progress.enabled) log(`Dateien von ${host} werden geholt …`)
+        return pull({root, host, patterns, force, progress})
+    })
     log(`✓ ${result.written.length} Einträge von ${host} geholt (${result.folders.join(', ')})`)
     for (const dir of result.keptLocal) {
         log(`  lokal geändert, nicht überschrieben: ${dir}   (erst pushen, oder lunuc pull ${dir} --force)`)
@@ -454,7 +471,10 @@ const commands = {
         const force = !!args.flags.force
         await checkCompatible(host)
 
-        const preview = await importAll(host, zip, {dryRun: true, force})
+        const preview = await withProgress(progress => {
+            progress.step('Vorschau erstellen')
+            return importAll(host, zip, {dryRun: true, force})
+        })
         log(`Vorschau (${host}):`)
         printResult(preview)
         // "deleted" is not queried (older servers don't have it): counted from the names, incl. "already deleted"
@@ -477,9 +497,12 @@ const commands = {
             }
         }
 
-        const result = await importAll(host, zip, {dryRun: false, force})
+        const result = await withProgress(progress => {
+            progress.step('Änderungen importieren')
+            return importAll(host, zip, {dryRun: false, force})
+        })
         const classified = classifyResult(root, entries, result)
-        const refresh = await refreshAfterPush({root, host, entries, classified})
+        const refresh = await withProgress(progress => refreshAfterPush({root, host, entries, classified, progress}))
         log(`✓ ${result.created || 0} neu · ${result.updated || 0} geändert · ${classified.deleted.length} gelöscht · ${result.conflicts || 0} Konflikte`)
         printResult({...result, warnings: []})
         for (const {from, to} of refresh.moved) log(`  ${from} liegt jetzt unter ${to}`)

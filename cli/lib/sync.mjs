@@ -6,6 +6,7 @@ import path from 'path'
 import {readZip, createZip} from './zip.mjs'
 import {exportAll, importAll} from './api.mjs'
 import {hashContent, readState, saveState} from './config.mjs'
+import {noProgress} from './progress.mjs'
 import {
     ZIP_STATE_FILE, dirOf, baseName, typeOf, entryDirsOf, entryOf, entryLabel, entryId, localChanges, entryMatcher,
     writeFile, removeFile
@@ -16,9 +17,19 @@ const isEntryFolder = name => !name.startsWith('_') && !name.includes('.')
 /**
  * export of the server as {files: {path: Buffer}, folders: [type folders], entries: Set, guide: [path]}
  */
-export const fetchServerFiles = async (host) => {
+export const fetchServerFiles = async (host, progress = noProgress) => {
     const files = {}
-    for (const f of readZip(await exportAll(host))) {
+    const mb = bytes => (bytes / 1e6).toFixed(1)
+    progress.step('Server stellt die Dateien zusammen')
+    let downloading = false
+    const zip = await exportAll(host, progress.enabled ? (received, total) => {
+        if (!downloading) {
+            downloading = true
+            progress.step('Dateien herunterladen')
+        }
+        progress.detail(total ? `${mb(received)} / ${mb(total)} MB` : `${mb(received)} MB`)
+    } : undefined)
+    for (const f of readZip(zip)) {
         files[f.path] = f.content
     }
     const folders = [...new Set(Object.keys(files).filter(p => p.includes('/')).map(typeOf))]
@@ -40,23 +51,26 @@ const readJsonBuffer = (buf, fallback) => {
  * - <type>/_export-state.json: the server baseline of the written entries, the other entries keep
  *   their local baseline (otherwise a later push of an entry that was not pulled again would look
  *   like "changed in the file" and overwrite the newer server version)
+ * Files that already have the content of the server are not written again.
+ * @param local the local files {path: Buffer} if they are already read
  * @returns [dir] the written entries
  */
-export const writeServerEntries = (root, server, dirs, state) => {
+export const writeServerEntries = (root, server, dirs, state, {local = readLocalFilesOfEntries(root, dirs), progress = noProgress} = {}) => {
     const written = []
-    const local = readLocalFilesOfEntries(root, dirs)
+    const serverByDir = groupByDir(Object.keys(server.files)), localByDir = groupByDir(Object.keys(local))
     const idsByType = {}
+    progress.step('Dateien speichern')
     for (const dir of dirs) {
-        const serverPaths = Object.keys(server.files).filter(p => dirOf(p) === dir)
+        const serverPaths = serverByDir.get(dir) || []
         // files of the entry that are no longer exported (e.g. emptied manual.md)
-        for (const p of Object.keys(local).filter(p => dirOf(p) === dir)) {
+        for (const p of localByDir.get(dir) || []) {
             if (!server.files[p]) {
                 removeFile(root, p)
                 delete state.files[p]
             }
         }
         for (const p of serverPaths) {
-            writeFile(root, p, server.files[p])
+            if (!local[p] || !server.files[p].equals(local[p])) writeFile(root, p, server.files[p])
             state.files[p] = hashContent(server.files[p])
         }
         const id = entryId(server.files, dir)
@@ -64,6 +78,7 @@ export const writeServerEntries = (root, server, dirs, state) => {
             (idsByType[typeOf(dir)] = idsByType[typeOf(dir)] || []).push(id)
         }
         written.push(dir)
+        progress.detail(`${written.length}/${dirs.length}`)
     }
 
     // baseline of the server for the written entries
@@ -83,6 +98,16 @@ export const writeServerEntries = (root, server, dirs, state) => {
     return written
 }
 
+const groupByDir = (paths) => {
+    const byDir = new Map()
+    for (const p of paths) {
+        const dir = dirOf(p)
+        if (!byDir.has(dir)) byDir.set(dir, [])
+        byDir.get(dir).push(p)
+    }
+    return byDir
+}
+
 const readLocalFilesOfEntries = (root, dirs) => {
     const files = {}
     for (const dir of dirs) {
@@ -90,7 +115,7 @@ const readLocalFilesOfEntries = (root, dirs) => {
         if (!fs.existsSync(abs)) continue
         for (const entry of fs.readdirSync(abs, {withFileTypes: true})) {
             if (entry.isFile() && !entry.name.startsWith('.')) {
-                files[dir + '/' + entry.name] = true
+                files[dir + '/' + entry.name] = fs.readFileSync(path.join(abs, entry.name))
             }
         }
     }
@@ -115,11 +140,12 @@ const writeGuideFiles = (root, server) => {
 /**
  * @returns {written: [dir], keptLocal: [dir], localOnly: [dir]}
  */
-export const pull = async ({root, host, patterns, force = false}) => {
+export const pull = async ({root, host, patterns, force = false, progress = noProgress}) => {
     const state = readState(root)
-    const server = await fetchServerFiles(host)
+    const server = await fetchServerFiles(host, progress)
     const match = entryMatcher(patterns)
-    const {entries: changed} = localChanges(root, {...state, folders: [...new Set([...(state.folders || []), ...server.folders])]})
+    progress.step('Lokale Dateien vergleichen')
+    const {local, entries: changed} = localChanges(root, {...state, folders: [...new Set([...(state.folders || []), ...server.folders])]})
 
     const selected = [...server.entries].filter(match).sort()
     const keptLocal = force ? [] : selected.filter(dir => changed.has(dir))
@@ -127,7 +153,7 @@ export const pull = async ({root, host, patterns, force = false}) => {
 
     state.folders = [...new Set([...(state.folders || []), ...server.folders])].sort()
     writeGuideFiles(root, server)
-    const written = writeServerEntries(root, server, toWrite, state)
+    const written = writeServerEntries(root, server, toWrite, state, {local, progress})
 
     // entries of earlier pulls that the export no longer has (deleted or renamed on the server)
     const known = entryDirsOf(Object.keys(state.files))
@@ -212,8 +238,8 @@ export const classifyResult = (root, entries, result) => {
  * Entries with a conflict or an error keep their local files and baseline.
  * @returns {refreshed: [dir], moved: [{from, to}], missing: [dir]}
  */
-export const refreshAfterPush = async ({root, host, entries, classified}) => {
-    const server = await fetchServerFiles(host)
+export const refreshAfterPush = async ({root, host, entries, classified, progress = noProgress}) => {
+    const server = await fetchServerFiles(host, progress)
     const state = readState(root)
     const removed = removeDeletedEntries(root, state, classified.deleted || [])
     const skip = new Set([...classified.conflicts, ...classified.failed, ...removed])
@@ -235,7 +261,7 @@ export const refreshAfterPush = async ({root, host, entries, classified}) => {
         }
     }
     state.folders = [...new Set([...(state.folders || []), ...server.folders])].sort()
-    const refreshed = writeServerEntries(root, server, toWrite, state)
+    const refreshed = writeServerEntries(root, server, toWrite, state, {progress})
     for (const {from} of moved) {
         for (const p of Object.keys(state.files)) {
             if (dirOf(p) === from) delete state.files[p]

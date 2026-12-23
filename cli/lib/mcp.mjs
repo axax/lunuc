@@ -6,7 +6,7 @@
 import fs from 'fs'
 import path from 'path'
 import {getCredential} from './config.mjs'
-import {CLI_VERSION} from './api.mjs'
+import {CLI_VERSION, fetchServer} from './api.mjs'
 
 export const MCP_SCOPE = 'lunuc:mcp'
 export const MCP_SERVER_NAME = 'lunuc'
@@ -36,7 +36,7 @@ const allowInSettings = (settings, rules) => {
 const rpc = async (host, token, method, params, id) => {
     let response
     try {
-        response = await fetch(mcpUrl(host), {
+        response = await fetchServer(mcpUrl(host), {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -45,7 +45,7 @@ const rpc = async (host, token, method, params, id) => {
                 'User-Agent': 'lunuc-cli/' + CLI_VERSION
             },
             body: JSON.stringify({jsonrpc: '2.0', id, method, params})
-        })
+        }, {repeatable: method !== 'tools/call' || params.name === 'queryData'})
     } catch (e) {
         return {status: 0, error: `${host} ist nicht erreichbar (${e.cause && e.cause.code || e.message})`}
     }

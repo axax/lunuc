@@ -27,9 +27,44 @@ export class ApiError extends Error {
     }
 }
 
+const CONNECTION_LOST = ['UND_ERR_SOCKET', 'ECONNRESET', 'EPIPE']
+
+/**
+ * fetch that repeats a request once if the connection was lost: while the cli writes the files of a pull it
+ * does not notice that the server closed the idle connection, and the next request would fail on it.
+ * @param repeatable only for requests that change nothing (the server may have received the first one)
+ */
+export const fetchServer = async (url, options, {repeatable = false} = {}) => {
+    try {
+        return await fetch(url, options)
+    } catch (e) {
+        if (repeatable && e.cause && CONNECTION_LOST.includes(e.cause.code)) {
+            return fetch(url, options)
+        }
+        throw e
+    }
+}
+
 const AUTH_RE = /logged in|not logged|missing permission|Berechtigung|nicht angemeldet|scopes of this login/i
 
-export const graphql = async (host, query, variables, {token} = {}) => {
+/**
+ * body of a response as JSON; onProgress(received bytes, total bytes or 0) while it is downloaded
+ */
+const readJsonBody = async (response, onProgress) => {
+    if (!onProgress || !response.body) return response.json()
+    // with a content-encoding the length is the one of the compressed body
+    const total = response.headers.get('content-encoding') ? 0 : parseInt(response.headers.get('content-length'), 10) || 0
+    const chunks = []
+    let received = 0
+    for await (const chunk of response.body) {
+        chunks.push(chunk)
+        received += chunk.length
+        onProgress(received, total)
+    }
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+}
+
+export const graphql = async (host, query, variables, {token, onProgress} = {}) => {
     if (!token) {
         const credential = getCredential(host)
         if (!credential) {
@@ -39,7 +74,7 @@ export const graphql = async (host, query, variables, {token} = {}) => {
     }
     let response
     try {
-        response = await fetch(host + '/graphql', {
+        response = await fetchServer(host + '/graphql', {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -47,13 +82,13 @@ export const graphql = async (host, query, variables, {token} = {}) => {
                 'User-Agent': 'lunuc-cli/' + CLI_VERSION
             },
             body: JSON.stringify({query, variables})
-        })
+        }, {repeatable: !/^\s*mutation\b/.test(query)})
     } catch (e) {
         throw new ApiError(`${host} ist nicht erreichbar (${e.cause && e.cause.code || e.message})`)
     }
     let body
     try {
-        body = await response.json()
+        body = await readJsonBody(response, onProgress)
     } catch (e) {
         throw new ApiError(`Unerwartete Antwort von ${host} (HTTP ${response.status})`, {status: response.status})
     }
@@ -111,8 +146,8 @@ export const whoami = async (host, options) => {
     return data.me && data.me.username
 }
 
-export const exportAll = async (host) => {
-    const data = await graphql(host, 'query exportAllTypeFiles($aiGuide:Boolean){exportAllTypeFiles(aiGuide:$aiGuide){name count data}}', {aiGuide: true})
+export const exportAll = async (host, onProgress) => {
+    const data = await graphql(host, 'query exportAllTypeFiles($aiGuide:Boolean){exportAllTypeFiles(aiGuide:$aiGuide){name count data}}', {aiGuide: true}, {onProgress})
     return Buffer.from(data.exportAllTypeFiles.data, 'base64')
 }
 

@@ -5,6 +5,7 @@ import path from 'path'
 import {spawn} from 'child_process'
 import {createZip} from '../../cli/lib/zip.mjs'
 import {findClaude} from '../../cli/lib/claude.mjs'
+import {createProgress} from '../../cli/lib/progress.mjs'
 
 const CLI = path.join(process.cwd(), 'cli/bin/lunuc.mjs')
 const TOKEN = 'lunuc_pat_' + 'a'.repeat(43)
@@ -38,6 +39,10 @@ const startServer = () => new Promise(resolve => {
                 }})
             }
             if (req.url === '/lunucapi/system/ai/mcp') {
+                if (server.dropNextMcp) {
+                    server.dropNextMcp = false
+                    return req.socket.destroy()
+                }
                 const {method, id} = JSON.parse(data)
                 return send({jsonrpc: '2.0', id, result: method === 'tools/list' ?
                     {tools: MCP_TOOLS.map(name => ({name}))} : {serverInfo: {name: 'lunuc'}}})
@@ -94,6 +99,42 @@ describe('lunuc init', () => {
         const {permissions} = JSON.parse(fs.readFileSync(path.join(cwd, '.claude/settings.local.json'), 'utf8'))
         expect(permissions.allow.filter(rule => rule.startsWith('mcp__'))).toEqual(['mcp__lunuc__queryData', 'mcp__lunuc__readEntity'])
         expect(permissions.allow).toContain('Bash(lunuc push:*)')
+    })
+
+    it('connects MCP although the server closed the connection during the pull', async () => {
+        server.dropNextMcp = true
+        const {out} = await run(['init', host])
+        expect(server.dropNextMcp).toBe(false)
+        expect(out).toContain('✓ Claude Code verbunden')
+        expect(fs.existsSync(path.join(cwd, '.mcp.json'))).toBe(true)
+    })
+
+    it('writes only the files that differ from the server', async () => {
+        await run(['init', host])
+        const page = path.join(cwd, 'cmspages/home/page.json'), css = path.join(cwd, 'cmspages/home/style.css')
+        const old = new Date(2020, 0, 1)
+        fs.utimesSync(page, old, old)
+        fs.writeFileSync(css, 'changed')
+        fs.writeFileSync(path.join(cwd, 'cmspages/home/script.js'), 'not on the server')
+        expect((await run(['pull'])).code).toBe(2)
+        expect(fs.readFileSync(css, 'utf8')).toBe('changed')
+        expect((await run(['pull', '--force'])).code).toBe(0)
+        expect(fs.readFileSync(css, 'utf8')).toBe('a{}')
+        expect(fs.existsSync(path.join(cwd, 'cmspages/home/script.js'))).toBe(false)
+        expect(fs.statSync(page).mtimeMs).toBe(old.getTime())
+        expect((await run(['status'])).out).toContain('Keine lokalen Änderungen')
+    })
+
+    it('shows the status line only in a terminal', () => {
+        const lines = []
+        const stream = {isTTY: true, columns: 40, write: s => lines.push(s)}
+        const progress = createProgress({stream})
+        progress.step('Dateien speichern')
+        progress.detail('1/2')
+        progress.end()
+        expect(lines[0]).toContain('Dateien speichern')
+        expect(lines[lines.length - 1]).toBe('\r\x1b[K')
+        expect(createProgress({stream: {isTTY: false}}).enabled).toBe(false)
     })
 
     it('creates a folder if the current one is not empty, without host for the only login', async () => {
