@@ -50,6 +50,25 @@ const setHeader = (headers, name, value) => {
     return {...Object.fromEntries(Object.entries(headers || {}).filter(([key]) => isOther(key))), [name]: value}
 }
 
+// Mails with the same smtp settings share up to 5 connections. One connection + login per mail ran into the limits
+// of the mail server when many mails were sent at once (e.g. job mails), most of them were refused and lost.
+// Further mails wait for a free connection. An unused connection is closed after 5s
+const SMTP_POOL_OPTIONS = {pool: true, maxConnections: 5, idleTimeout: 5000}
+const smtpPools = new Map()
+
+const getSmtpPool = (options) => {
+    // all options incl. the changes of beforeMailSend hooks -> other settings never share a connection
+    const key = JSON.stringify(options)
+    let pool = smtpPools.get(key)
+    if (!pool) {
+        pool = nodemailer.createTransport({...options, ...SMTP_POOL_OPTIONS})
+        // no connection left -> don't keep pools of settings that may not be used anymore
+        pool.once('clear', () => smtpPools.delete(key))
+        smtpPools.set(key, pool)
+    }
+    return pool
+}
+
 /*
  A very basic implementation for sending emails
  it uses the mail settings from the global key value store
@@ -247,7 +266,8 @@ ${finalHtml}
 
             Hook.call('beforeMailSend', {db, context, slug, message, transporter, req})
 
-            const transporterResult = nodemailer.createTransport(transporter)
+            const transporterResult = currentMailSettings.directTransport ?
+                nodemailer.createTransport(transporter) : getSmtpPool(transporter)
             mailResponse = await transporterResult.sendMail(message)
 
             break

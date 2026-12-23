@@ -86,6 +86,10 @@ const isOwnServerConnection = (session) => {
     return !!remote && (remote === normalizeIp(session.localAddress) || remote === '127.0.0.1' || remote === '::1')
 }
 
+// Who may name another client address with XCLIENT / XFORWARD: only a proxy on this server. If everybody may,
+// a client can invent its address and get around the login limit per ip (onAuth) and the spam checks
+const TRUSTED_PROXIES = ['127.0.0.1', '::1']
+
 // how long to wait for a connection to the mail server of the recipient (default of smtp-connection)
 const CONNECTION_TIMEOUT_MS = 2 * 60 * 1000
 
@@ -132,9 +136,9 @@ const startListening = async (db, context) => {
             ciphers: MAIL_TLS_CIPHERS, // ECDSA first, see MAIL_TLS_CIPHERS
             banner: 'Welcome to Lunuc SMTP Server',
             authMethods: ['PLAIN', 'LOGIN', /*'CRAM-MD5','XOAUTH2'*/ ],
-            useXClient: true,
+            useXClient: TRUSTED_PROXIES,
             hidePIPELINING: true,
-            useXForward: true,
+            useXForward: TRUSTED_PROXIES,
             size: MAX_EMAIL_SIZE,
             authOptional: true,
             /*needsUpgrade:true,*/
@@ -211,8 +215,8 @@ const startListening = async (db, context) => {
                     console.debug('SMTP onConnect', session)
                 }
 
-                // not for this server itself: it opens one connection per mail (e.g. 40 job mails at once),
-                // everything after the 8th would be refused and lost
+                // not for this server itself: it uses up to 5 connections per mail account (api/util/mail.mjs). If several
+                // accounts send at once, everything after the 8th would be refused and lost
                 if(!isOwnServerConnection(session) &&
                     isTemporarilyBlocked({requestTimeInMs: 3000, requestPerTime: 8,requestBlockForInMs:60000, key:'smtpConnection-'+session.remoteAddress})){
                     return callback(new Error("No connections allowed"))
