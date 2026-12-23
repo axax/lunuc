@@ -38,17 +38,22 @@ tokens of all users.
 ## Quick start (one step)
 
 ```bash
-mkdir lixs && cd lixs
 lunuc init lixs.ch      # sign in, pull, connect Claude Code (MCP)
-claude                  # trust the folder once - "/mcp" shows the server "lunuc"
+cd lixs.ch && claude    # trust the folder once - "/mcp" shows the server "lunuc"
 ```
+
+In an empty folder `lunuc init` sets up the project right there, else in a new folder with the name of the site
+(`lunuc init lixs.ch my-folder` = own name, `--here` = the current folder although it is not empty). Without a host
+it takes the project of the folder or the only host you are logged in to. An expired or revoked login is renewed.
+With the Claude desktop app instead of the terminal: open the folder in a new session under "Code".
 
 `lunuc init` asks for the scopes `lunuc:files` (files) and `lunuc:mcp` (tools of the MCP server
 `system/ai/mcp`, with the rights of the user's role, never the shell). It writes `.mcp.json` with
 `"headersHelper": "lunuc mcp-headers"`: Claude Code gets the token at connect time from
 `~/.config/lunuc`, the token is never stored in the project. `.claude/settings.local.json` approves the
 server and allows the agent to run `lunuc pull`, `lunuc status`, `lunuc push` and `lunuc whoami` without
-asking - it gets and sends the files itself (nothing else: no other shell commands, no login). Without
+asking - it gets and sends the files itself (nothing else: no other shell commands, no login). Of the MCP
+tools only those that read data of the site are allowed (`AGENT_TOOLS` in `lib/mcp.mjs`), Claude Code asks for the others. Without
 `lunuc:mcp` (role without the capability `access_tokens`, older server) the agent works with the files only.
 `lunuc mcp` writes and tests the connection again in an existing project.
 The headers of the connection mark it as coming from a project folder: the server then refuses changes to

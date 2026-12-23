@@ -22,8 +22,8 @@ Good to know:
 For working on the code of pages as files in a project folder:
 
 1. Install the CLI once (Node 18+): `curl -fsSL https://<host>/cli.sh | sh`
-2. In an empty folder: `lunuc init <host>` - login in the browser ("Allow"), downloads the pages, sets up MCP for Claude Code and allows `lunuc pull / status / push / whoami`.
-3. Start `claude` in the folder. The agent edits the files and uploads them with `lunuc push`.
+2. `lunuc init <host>` - login in the browser ("Allow"), downloads the pages, sets up MCP for Claude Code and allows `lunuc pull / status / push / whoami / query` and the reading MCP tools. In an empty folder the project is created right there, else in a new folder with the name of the site.
+3. Start `claude` in the folder, or open the folder in the Claude desktop app under "Code". The agent edits the files and uploads them with `lunuc push`.
 
 In such a folder code fields (template, script, style, serverScript, dataResolver) are changed through the files, not through MCP.
 

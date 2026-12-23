@@ -27,6 +27,12 @@ const writeJson = (file, data) => {
     fs.writeFileSync(file, JSON.stringify(data, null, 2) + '\n')
 }
 
+// permissions.allow of a Claude Code settings file, other entries stay
+const allowInSettings = (settings, rules) => {
+    settings.permissions = settings.permissions || {}
+    settings.permissions.allow = [...new Set([...(settings.permissions.allow || []), ...rules])]
+}
+
 const rpc = async (host, token, method, params, id) => {
     let response
     try {
@@ -90,12 +96,20 @@ export const checkMcp = async (host, token) => {
     }
 }
 
+/*
+ * tools of the MCP server Claude Code may use without asking: they only read data of this site. Left out:
+ * tools that write, tools that reach other hosts (webRead, ...: site data could leave with the url) and
+ * renderComponent (runs the scripts of a page with the login of the user)
+ */
+export const AGENT_TOOLS = ['queryData', 'readEntity', 'search', 'describeCollection', 'getDocumentation', 'validateComponent', 'stagingStatus']
+
 /**
  * .mcp.json (server "lunuc", merged into an existing file) and .claude/settings.local.json (the server
- * is approved, so Claude Code does not ask on every new project)
+ * is approved and its reading tools are allowed, so Claude Code does not ask on every new project)
+ * @param tools names of the tools the server offers this user
  * @returns [path] the written files
  */
-export const writeMcpConfig = (root, host) => {
+export const writeMcpConfig = (root, host, tools = []) => {
     const mcpFile = path.join(root, '.mcp.json')
     const mcp = readJson(mcpFile) || {}
     mcp.mcpServers = mcp.mcpServers || {}
@@ -112,6 +126,7 @@ export const writeMcpConfig = (root, host) => {
     const enabled = new Set(settings.enabledMcpjsonServers || [])
     enabled.add(MCP_SERVER_NAME)
     settings.enabledMcpjsonServers = [...enabled]
+    allowInSettings(settings, AGENT_TOOLS.filter(name => tools.includes(name)).map(name => `mcp__${MCP_SERVER_NAME}__${name}`))
     writeJson(settingsFile, settings)
     return ['.mcp.json', '.claude/settings.local.json']
 }
@@ -119,7 +134,7 @@ export const writeMcpConfig = (root, host) => {
 /*
  * commands Claude Code may run in the project without asking (.claude/settings.local.json): the agent gets
  * and sends the files itself. Nothing else (no shell commands, no lunuc login / logout / update): the token
- * can only export / import with the rights of the user, deleting is only possible in the admin
+ * can only export / import with the rights of the user. That includes deleting entries ("_delete": true)
  */
 export const AGENT_COMMANDS = ['lunuc pull', 'lunuc status', 'lunuc push', 'lunuc whoami', 'lunuc query']
 
@@ -130,10 +145,7 @@ export const AGENT_COMMANDS = ['lunuc pull', 'lunuc status', 'lunuc push', 'lunu
 export const writeAgentPermissions = (root) => {
     const settingsFile = path.join(root, '.claude', 'settings.local.json')
     const settings = readJson(settingsFile) || {}
-    settings.permissions = settings.permissions || {}
-    const allow = new Set(settings.permissions.allow || [])
-    AGENT_COMMANDS.forEach(command => allow.add(`Bash(${command}:*)`))
-    settings.permissions.allow = [...allow]
+    allowInSettings(settings, AGENT_COMMANDS.map(command => `Bash(${command}:*)`))
     writeJson(settingsFile, settings)
     return ['.claude/settings.local.json']
 }

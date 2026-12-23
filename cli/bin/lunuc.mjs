@@ -6,11 +6,12 @@
  *   lunuc pull [pattern...]          get the files (only entries without local changes)
  *   lunuc status [pattern...]        local changes since the last pull / push
  *   lunuc push [pattern...]          preview, confirm, import (conflicts are never overwritten)
- *   lunuc init <host>                login, pull and connect Claude Code (MCP) in one step
+ *   lunuc init [host] [folder]       login, pull and connect Claude Code (MCP) in one step
  *
  * Exit codes: 0 ok, 1 error, 2 conflicts (push) / entries kept because of local changes (pull)
  */
 import fs from 'fs'
+import path from 'path'
 import readline from 'readline'
 import {spawn} from 'child_process'
 import {
@@ -20,13 +21,16 @@ import {whoami, checkServer, resolveHost, ApiError, CLI_VERSION} from '../lib/ap
 import {browserLogin, tokenLogin, promptSecret, openBrowser} from '../lib/login.mjs'
 import {pull, status, buildPushZip, classifyResult, refreshAfterPush, importAll} from '../lib/sync.mjs'
 import {entryLabel, readLocalFiles} from '../lib/files.mjs'
-import {checkMcp, writeMcpConfig, writeAgentPermissions, mcpHeaders, mcpUrl, MCP_SCOPE, AGENT_COMMANDS, callMcpTool} from '../lib/mcp.mjs'
+import {findClaude} from '../lib/claude.mjs'
+import {checkMcp, writeMcpConfig, writeAgentPermissions, mcpHeaders, mcpUrl, MCP_SCOPE, AGENT_COMMANDS, AGENT_TOOLS, callMcpTool} from '../lib/mcp.mjs'
 
 const VERSION = CLI_VERSION
 
 const HELP = `lunuc ${VERSION} - lunuc-Seiten, CronJobs, Hooks und APIs als Dateien bearbeiten
 
-  lunuc init <host>                alles in einem: anmelden, Dateien holen, Claude Code verbinden
+  lunuc init [host] [ordner]       alles in einem: anmelden, Dateien holen, Claude Code verbinden
+        in einem leeren Ordner direkt dort, sonst in einem neuen Ordner mit dem Namen der Website
+        --here       im aktuellen Ordner, auch wenn er nicht leer ist
   lunuc login <host> [--token]     anmelden (Browser, oder Token aus dem Profil)
   lunuc logout [host]              lokale Anmeldung entfernen
   lunuc whoami                     angemeldeter Benutzer
@@ -178,9 +182,100 @@ const connectMcp = async (root, host, credential) => {
         log(`  KI-Werkzeuge (MCP): ${mcpUrl(host)} antwortet nicht (${check.error}) - Claude Code arbeitet nur mit den Dateien.`)
         return check
     }
-    const files = writeMcpConfig(root, host)
+    const files = writeMcpConfig(root, host, check.tools)
     log(`✓ Claude Code verbunden: MCP-Server "lunuc" mit ${check.tools.length} Werkzeugen (${files.join(', ')})`)
+    const allowed = AGENT_TOOLS.filter(name => check.tools.includes(name))
+    if (allowed.length) log(`  ohne Rückfrage nur lesende: ${allowed.join(', ')}`)
     return {ok: true, tools: check.tools, files}
+}
+
+// ─── init ────────────────────────────────────────────────────────────────────────────────────
+/**
+ * host of "lunuc init": the argument, the project of the current folder or the only login
+ */
+const initHost = async () => {
+    const given = normalizeHost(args._[0] || args.flags.host)
+    if (given) return resolveHost(given)
+    const root = findProjectRoot()
+    if (root) return readProject(root).host
+    const hosts = Object.keys(readCredentials())
+    if (hosts.length === 1) return hosts[0]
+    return fail(hosts.length ? `Mehrere Anmeldungen (${hosts.join(', ')}) - bitte angeben: lunuc init <host>` :
+        'Bitte die Website angeben: lunuc init lixs.ch')
+}
+
+const isEmptyFolder = dir => !fs.existsSync(dir) || !fs.readdirSync(dir).some(n => !n.startsWith('.'))
+
+/**
+ * folder of the project: the existing project, the given folder, the current folder if it is empty
+ * (or --here), else a new folder with the name of the site. Creates nothing.
+ */
+const initFolder = (host, name) => {
+    const cwd = process.cwd()
+    const existing = name ? null : findProjectRoot()
+    if (existing) {
+        const project = readProject(existing)
+        if (project.host === host) return existing
+        fail(`Dieser Ordner gehört schon zu ${project.host}. Für ${host} in einem anderen Ordner starten.`)
+    }
+    if (!name && (args.flags.here || isEmptyFolder(cwd))) return cwd
+
+    const root = path.resolve(cwd, name || new URL(host).hostname.replace(/^www\./, ''))
+    if (fs.existsSync(root) && !fs.statSync(root).isDirectory()) fail(`${root} ist kein Ordner.`)
+    const project = readProject(root)
+    if (project && project.host !== host) fail(`Der Ordner ${root} gehört schon zu ${project.host}.`)
+    if (!project && !args.flags.here && !isEmptyFolder(root)) {
+        fail(`Der Ordner ${root} ist nicht leer. Einen anderen angeben: lunuc init ${host} <ordner>`)
+    }
+    return root
+}
+
+/**
+ * is the stored token still accepted? Other errors (server not reachable, ...) are thrown
+ */
+const loginWorks = async (host) => {
+    try {
+        return !!await whoami(host)
+    } catch (e) {
+        if (e instanceof ApiError && e.auth) return false
+        throw e
+    }
+}
+
+/**
+ * last lines of init: how to start the agent that is installed on this computer
+ */
+const printStart = (root, start, mcp) => {
+    const claude = findClaude()
+    const cd = root === start ? '' : `cd "${path.relative(start, root) || root}"`
+    log('')
+    log(`Fertig: ${root}`)
+    if (claude.app) log('  Claude-App: unter "Code" eine neue Sitzung mit diesem Ordner starten')
+    if (claude.cli) log(`  Terminal:   ${cd ? cd + ' && ' : ''}claude`)
+    if (!claude.app && !claude.cli) {
+        log('  Claude ist auf diesem Computer nicht gefunden worden: https://claude.com/download')
+        log('  Danach diesen Ordner in Claude Code öffnen. Andere KI-Agents lesen AGENTS.md.')
+    }
+    if (mcp.ok) log('  Beim ersten Start den Ordner als vertrauenswürdig bestätigen - dann ist "lunuc" verbunden.')
+    log(`Änderungen ansehen und übernehmen${cd ? ` (im Ordner)` : ''}: lunuc status · lunuc push`)
+}
+
+/**
+ * gets the files into the project and reports the result
+ * @returns exit code
+ */
+const pullFiles = async ({root, host, patterns = [], force = false, print = false}) => {
+    await checkCompatible(host)
+    const result = await pull({root, host, patterns, force})
+    log(`✓ ${result.written.length} Einträge von ${host} geholt (${result.folders.join(', ')})`)
+    for (const dir of result.keptLocal) {
+        log(`  lokal geändert, nicht überschrieben: ${dir}   (erst pushen, oder lunuc pull ${dir} --force)`)
+    }
+    for (const dir of result.localOnly) {
+        log(`  nur noch lokal: ${dir}   (auf dem Server gelöscht oder umbenannt)`)
+    }
+    if (print) output({host, ...result})
+    return result.keptLocal.length ? 2 : 0
 }
 
 // ─── output of an import result ──────────────────────────────────────────────────────────────
@@ -223,25 +318,21 @@ const commands = {
     },
 
     /**
-     * the way in for a new person: sign in, get the files, connect Claude Code - in an empty folder
+     * the way in for a new person: sign in, get the files, connect Claude Code. In an empty folder right
+     * there, else in a new folder (like git clone)
      */
     async init() {
-        const given = normalizeHost(args._[0] || args.flags.host)
-        if (!given) fail('Bitte die Website angeben: lunuc init lixs.ch')
-        const host = await resolveHost(given)
-        const existing = findProjectRoot()
-        if (existing && readProject(existing).host !== host) {
-            fail(`Dieser Ordner gehört schon zu ${readProject(existing).host}. Für ${host} einen neuen Ordner anlegen.`)
-        }
-        if (!existing && !args.flags.here && fs.readdirSync(process.cwd()).some(n => !n.startsWith('.'))) {
-            fail('Der Ordner ist nicht leer. In einem leeren Ordner starten (mkdir lixs && cd lixs), oder mit --here hier anlegen.')
-        }
-        args.flags.host = host
+        const host = await initHost()
+        const start = process.cwd()
+        const root = initFolder(host, args._[1])
 
-        // 1. login - again if the token has no lunuc:mcp yet (from an older "lunuc login")
+        // 1. login - again if the token does not work any more or has no lunuc:mcp yet (from an older "lunuc login")
         let credential = readCredentials()[host]
         if (credential && !(credential.scopes || []).includes(MCP_SCOPE)) {
             log(`Die Anmeldung für ${host} hat noch keinen Zugriff für KI-Agents - neu anmelden.`)
+            credential = null
+        } else if (credential && !await loginWorks(host)) {
+            log(`Die Anmeldung für ${host} ist abgelaufen oder widerrufen - neu anmelden.`)
             credential = null
         }
         if (!credential) {
@@ -250,20 +341,19 @@ const commands = {
             log(`✓ Angemeldet als ${credential.username} auf ${host}`)
         }
 
-        // 2. files and guide (AGENTS.md, CLAUDE.md, _lunuc/)
-        const pullCode = await commands.pull()
+        // 2. files and guide (AGENTS.md, CLAUDE.md, _lunuc/); the folder is only created after the login
+        fs.mkdirSync(root, {recursive: true})
+        process.chdir(root)
+        if (!readProject(root)) saveProject(root, {host})
+        const pullCode = await pullFiles({root, host})
 
         // 3. Claude Code: may get and send the files itself, and the tools of the site (MCP)
-        writeAgentPermissions(findProjectRoot())
+        writeAgentPermissions(root)
         log(`✓ Claude Code darf ohne Rückfrage: ${AGENT_COMMANDS.join(', ')} (.claude/settings.local.json)`)
-        const mcp = await connectMcp(findProjectRoot(), host, credential)
+        const mcp = await connectMcp(root, host, credential)
 
-        log('')
-        log('Fertig. Jetzt in diesem Ordner Claude Code starten:')
-        log('  claude')
-        if (mcp.ok) log('  (beim ersten Start den Ordner als vertrauenswürdig bestätigen - dann ist "lunuc" verbunden, prüfen mit /mcp)')
-        log('Änderungen ansehen und übernehmen: lunuc status · lunuc push')
-        output({host, username: credential.username, mcp})
+        printStart(root, start, mcp)
+        output({host, root, username: credential.username, mcp})
         return pullCode
     },
 
@@ -328,17 +418,7 @@ const commands = {
 
     async pull() {
         const {root, host} = resolveProject({create: true})
-        await checkCompatible(host)
-        const result = await pull({root, host, patterns: args._, force: !!args.flags.force})
-        log(`✓ ${result.written.length} Einträge von ${host} geholt (${result.folders.join(', ')})`)
-        for (const dir of result.keptLocal) {
-            log(`  lokal geändert, nicht überschrieben: ${dir}   (erst pushen, oder lunuc pull ${dir} --force)`)
-        }
-        for (const dir of result.localOnly) {
-            log(`  nur noch lokal: ${dir}   (auf dem Server gelöscht oder umbenannt)`)
-        }
-        output({host, ...result})
-        return result.keptLocal.length ? 2 : 0
+        return pullFiles({root, host, patterns: args._, force: !!args.flags.force, print: true})
     },
 
     async status() {

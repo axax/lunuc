@@ -1,6 +1,6 @@
 {
   "name": "lunuc-cli",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Edit lunuc pages, cronjobs, hooks and apis as local files (also with AI coding agents)",
   "type": "module",
   "bin": {

@@ -105,5 +105,6 @@ Usage: `cli/README.md`. When changing it:
 - No dependencies, Node 18+. Login: `/admin/profile/cli-login?port=&state=&device=&scopes=` creates the token and posts it to `http://127.0.0.1:<port>/callback`.
 - If the export / import format changes, raise `CLI_PROTOCOL` in `cli/lib/api.mjs` **and** `extensions/accesstoken/constants.mjs`.
 - `classifyResult` (`cli/lib/sync.mjs`) reads the result texts of the import (`"<folder>/<slug or folder>: …"`, `" (…)"`): keep both in sync.
+- `lunuc init` allows Claude Code `AGENT_COMMANDS` and `AGENT_TOOLS` (`cli/lib/mcp.mjs`) without asking. A tool belongs there only if it just reads data of the site: nothing that writes, reaches other hosts or runs page scripts (`renderComponent`).
 - Pull never overwrites locally changed entries and merges `_export-state.json` per entry. Push sends only changed entries, dry run first, then pulls them again (new baseline).
 - Install: `GET /cli.sh` and `/cli.ps1` = `static_template/` (StaticFile in the db, the server fills in the host). The files are evaluated as JavaScript template literals, so shell code must not contain `${`, backticks or backslashes. `GET /cli/lunuc.tar.gz` = the folder `cli/` of the installation (`server/util/cliDownload.mjs`).
