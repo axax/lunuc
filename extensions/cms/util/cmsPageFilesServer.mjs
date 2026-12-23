@@ -177,11 +177,11 @@ export const cmsPagesToZipFiles = (pages) => {
 }
 
 /**
- * @returns Buffer with a zip containing one folder per page, README.md, the baseline
+ * @returns Promise of a Buffer with a zip containing one folder per page, README.md, the baseline
  * _export-state.json and - with aiGuide (default) - AGENTS.md / CLAUDE.md plus the Lunuc
  * reference for AI assistants
  */
-export const createCmsPagesZip = (pages, {rootFolder, aiGuide = true} = {}) => {
+export const createCmsPagesZip = async (pages, {rootFolder, aiGuide = true} = {}) => {
     const files = cmsPagesToZipFiles(pages)
     if (aiGuide && pages.length > 0) {
         files.push(...buildAiGuideFiles())

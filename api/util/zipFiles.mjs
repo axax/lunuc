@@ -8,12 +8,22 @@ import path from 'path'
 export const MAX_ZIP_ENTRIES = 50000
 export const MAX_UNCOMPRESSED_SIZE = 100 * 1024 * 1024
 
-export const filesToZip = (files, {rootFolder} = {}) => {
+/**
+ * Performance: a full export has about 10000 files. Adding them (checksums) is interrupted regularly
+ * and the compression runs in the thread pool - with zip.toBuffer() no other request was answered
+ * for several seconds.
+ */
+export const filesToZip = async (files, {rootFolder} = {}) => {
     const zip = new AdmZip()
-    files.forEach(file => {
+    let start = performance.now()
+    for (const file of files) {
         zip.addFile((rootFolder ? rootFolder + '/' : '') + file.path, Buffer.from(file.content, 'utf8'))
-    })
-    return zip.toBuffer()
+        if (performance.now() - start > 20) {
+            await new Promise(resolve => setImmediate(resolve))
+            start = performance.now()
+        }
+    }
+    return zip.toBufferPromise()
 }
 
 /**

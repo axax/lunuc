@@ -106,7 +106,7 @@ export const exportTypeFiles = async ({db, context, type, ids, aiGuide = false})
     return {
         name: `${type.toLowerCase()}-${count}-${date}.zip`,
         count,
-        data: filesToZip(files).toString('base64')
+        data: (await filesToZip(files)).toString('base64')
     }
 }
 
@@ -206,7 +206,7 @@ export const exportAllTypeFiles = async ({db, context, aiGuide = false}) => {
     return {
         name: `export-${count}-${date}.zip`,
         count,
-        data: filesToZip(files).toString('base64')
+        data: (await filesToZip(files)).toString('base64')
     }
 }
 

@@ -221,7 +221,7 @@ export default db => ({
                 name: `${baseName}-${date}.zip`,
                 count: pages.length,
                 // aiGuide: AGENTS.md / CLAUDE.md + Lunuc reference for AI assistants (default on)
-                data: createCmsPagesZip(pages, {aiGuide: aiGuide !== false}).toString('base64')
+                data: (await createCmsPagesZip(pages, {aiGuide: aiGuide !== false})).toString('base64')
             }
         },
         cmsPages: async ({limit, page, offset, filter, sort, _version}, {headers, context}) => {
