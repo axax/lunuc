@@ -153,6 +153,14 @@ const getNodeInfo = async (force, launcher) => {
     return result
 }
 
+/**
+ * The release series offered as upgrade (releases: ascending). 8.0 goes directly to 9.0: this is a supported path
+ * and the minor releases in between are no alternative (8.2 is end of life since July 2026).
+ * 8.1 / 8.2 have to take every step (8.2 -> 8.3 -> 9.0).
+ */
+const nextMongoRelease = (releases, series) => series && releases.find(r =>
+    compareVersions(r.series, series) > 0 && !(series === '8.0' && majorOf(r.series) === 8))
+
 const mongoCommand = (db, command) => db.admin().command(command)
 
 const getMongoInfo = async (db, force, launcher) => {
@@ -180,7 +188,7 @@ const getMongoInfo = async (db, force, launcher) => {
         result.releases = releases
         result.latest = releases.length ? releases[releases.length - 1].version : null
         result.latestPatch = releases.find(r => r.series === result.series)?.version || null
-        const next = result.series && releases.find(r => compareVersions(r.series, result.series) > 0)
+        const next = nextMongoRelease(releases, result.series)
         result.nextSeries = next ? next.series : null
         result.nextVersion = next ? next.version : null
     }

@@ -27,6 +27,11 @@ export const DEFAULT_STRUCTURAL = {
     pressurePhrases: 2,          // per category hit (deadline, threat, action, pretext) if >= 2 categories
     brandSender: 4,              // display name uses a known brand, sender domain doesn't belong to it
     genericBrandSender: 3,       // "<Name> Client Services/Support/Team" but domain doesn't contain <Name>
+    nameInForeignHost: 3,        // display name is only a subdomain of a foreign link host ("Airbnb" <x@other.com> -> airbnb.unrelated.es)
+    borrowedLogo: 3,             // logo of the claimed sender is loaded from wikipedia or a logo collection, no company does that
+    borrowedLogoHosts: ['wikimedia.org', 'wikipedia.org', 'logo.clearbit.com', 'seeklogo.com', 'logos-world.net', '1000logos.net',
+        'worldvectorlogo.com', 'freepnglogos.com', 'pngimg.com', 'brandfetch.io', 'logolynx.com', 'logodownload.org', 'vectorlogo.zone'],
+    unnamedServer: 2,            // sent by a local script of a server without a real host name (x.82-223-100-148.plesk.page), unrelated to the sender
     foreignLinks: 2,             // sender claims a brand and all links go to an unrelated domain
     claimedDomain: 4,            // title or copyright name a domain ("© example.ch"), but neither the sender nor any link belongs to it
     claimedDomainSender: 2,      // ... and the display name claims it too ("Example AG <x@other.nl>")
@@ -56,6 +61,7 @@ export const DEFAULT_STRUCTURAL = {
     fakePhone: 2,                // placeholder phone number (+442012345678)
     htmlInPlainText: 1,
     selfDomainSender: 3,         // unauthenticated mail claims to come from the same domain it is delivered to (spoofed own domain)
+    selfAddressed: 1,            // sender wrote to himself, the real recipient is only in Bcc (bulk scam). Clubs do it too, hence only 1
     selfDomainLinks: 2,          // ... and all links of that mail lead to another domain, with another phishing sign ("support@your-domain" -> foreign login page)
     recipientInLink: 3,          // link to a foreign domain carries the recipient address (…/?email=info@example.ch), prefilled phishing form
     mailboxLure: 4,              // >= 2 mailbox/webmail lure terms (quota, validate, cpanel, ...) and all links point away from the sender
@@ -157,9 +163,12 @@ export const DEFAULT_STRUCTURAL = {
         swissquote: [], revolut: [], wise: [], n26: [], binance: [], coinbase: [], kraken: [], degiro: [], postbank: [],
         sparkasse: [], stripe: [], 'zürcher kantonalbank': ['zkb'], zkb: [], 'valiant': [], 'bancastato': [], yuh: [], neon: [], openai: ['openai', 'chatgpt.com'], chatgpt: ['openai', 'chatgpt.com'],
         quickbooks: ['intuit', 'quickbooks'], intuit: [],
+        airbnb: [], expedia: [], tripadvisor: [], vinted: [], docusign: [], ebay: ['ebay', 'kleinanzeigen'],
         // hosting providers ("your php version / mailbox / domain expires")
         metanet: [], hostpoint: [], infomaniak: [], hosttech: [], cyon: [], hoststar: [], ionos: ['ionos', '1und1'], strato: []
     },
+    // private hosts and sellers name the platform ("Airbnb Haus Sonne"): only counted if a link leads somewhere else
+    platformBrands: ['airbnb', 'expedia', 'tripadvisor', 'vinted', 'ebay'],
     // entries with a dot are domains (root domain must match), others are fragments of the sender domain
     maxAttachmentScan: 200000,   // bytes of attachment content to inspect
     maxBodyScan: 500000,         // chars of text/html to inspect
@@ -212,6 +221,16 @@ const PRESSURE = {
     action: /((daten|angaben|kontodaten|informationen|identitaet)\b.{0,60}\b(ueberpruefen|bestaetigen|aktualisieren|verifizieren)|konto (bestaetigen|verifizieren|aktualisieren)|jetzt (bestaetigen|verifizieren|aktualisieren|bezahlen|begleichen)|jetzt (den |ihren )?(vorgang|zahlung|sendung|details).{0,30}(pruefen|einsehen|bestaetigen|freigeben)|begleichen sie|(betrag|gebuehr|rechnung) (jetzt |online )?(begleichen|bezahlen)|verify your|update your (account|details|information)|pay (the |your )?invoice( now)?|check your (card|payment) details|confirm your|pay now|settle the (outstanding )?(payment|balance|amount|invoice)|update (your )?(payment|billing) (method|details|information)|review your billing|enable (passkey|2fa|two-factor)|complete the .{0,30}(verification|configuration|setup)|mettre a jour|mettre à jour)/i
 }
 PRESSURE.pretext = /(unbekannte[sn]? geraet|neue[sn]? geraet .{0,20}(erkannt|angemeldet)|unknown device|new device (detected|sign)|sicherheitsstandard|zwei-faktor|\b2fa\b|schutz ihres (online-banking|kontos)|systemaktualisierung|systemumstellung|sicherheitsupdate|sicherheitsueberpruefung|aus sicherheitsgruenden|ungewoehnliche (aktivitaet|anmeldung)|verdaechtige (aktivitaet|anmeldung)|unbefugte|unusual (activity|sign-in)|suspicious activity|security reasons|security (notice|policy|department|alert)|phishing threats|account (protection|security)|verifizierung erforderlich|activite inhabituelle)/i
+// common in mails of real services too, hence only counted if all links lead away from the sender
+const PRESSURE_FOREIGN = {
+    deadline: /within (the next )?(<[^<>]{0,300}>)?\d+ ?(hours|hrs|h)\b|before the deadline|(innerhalb( von)?|innert|binnen) (<[^<>]{0,300}>)?\d+ ?(stunden|std|h)\b|dans les \d+ heures|entro \d+ ore/,
+    threat: /(account|service|profile|access) (suspension|restriction|termination|closure|deactivation)|suspension (of|de) |restrict(ing)? your (ability|access|account)|(konto|zugang|zugriff)\w{0,10} .{0,30}(sperren|gesperrt|einschraenk|deaktivier)|will be (blocked|disabled|deactivated)/,
+    action: /(verify|confirm|validate|review|re-?activate) (and confirm )?(my|your) (account|identity|information|details|profile|payment)|identitaet .{0,30}(bestaetigen|verifizieren|pruefen)|verifiez votre|confirmez votre|verifica il tuo/,
+    pretext: /identity verification|verification standards|compliance notification|identitaetspruefung|verification d'identite|verifica dell'identita/
+}
+// words of a display name that say nothing about the company
+const GENERIC_NAME = /^(team|support|service|services|info|news|newsletter|shop|store|mail|email|webmail|online|kundendienst|kundenservice|login|account|accounts|konto|security|secure|noreply|reply|office|blog|portal|admin|help|hilfe|contact|kontakt|billing|customer|client|from|your|ihre?|gmbh|group|gruppe|schweiz|suisse|switzerland|swiss|deutschland|europe|international|jobs|career|events?|media|docs|cloud|static|images?|links?|click|track|tracking|marketing|campaign|test|demo|http|https)$/
+
 const domainBelongsToBrand = (domain, brand, frags) =>
     (frags && frags.length ? frags : [brand]).map(f => f.replace(/\s+/g, ''))
         .some(f => f.includes('.') ? rootDomainsRelated(domain, f) : domain.includes(f))
@@ -248,7 +267,7 @@ const COLD_OUTREACH = [
     /(1st|first) page (of|on|in) google|google('s)? (1st|first) page|rank(ing)? (higher|on google)|top of google/,
     /(more|targeted|increase( your)?) (targeted |organic |website )?(visitors|traffic)/,
     /(may|can|could|shall|should) i (send|share|email) (you )?(a |an |our |the |some |more )?(quote|proposal|pric(e|es|ing)|packages?|audit|samples?|details)/,
-    /i can share (a few|some) (simple )?ideas|free (audit|consultation|quote|proposal)|if you(['’]re| are) interested in our (\w+ ){0,3}services?|let me know if you(['’]re| are) interested|would you be (open|interested)/,
+    /i can share (a few|some) (simple )?ideas|free (audit|consultation|quote|proposal)|if you(['’]re| are) interested in our (\w{1,40} ){0,3}services?|let me know if you(['’]re| are) interested|would you be (open|interested)/,
     /unverbindliche(s|n)? (angebot|beratung)|kurzes (telefonat|gespraech)|unverbindlich [^.\n]{0,40}(pruefen|ansehen|analysieren|beraten)|kostenlosen? (website-?(check|analyse)|erstgespraech|analyse)/,
     // german: follow-up, "no answer needed", what we do, what your site needs, opt-out by answering "no"
     /(darf|wollte|moechte) ich (noch ?mals?|noch einmal|kurz|hoeflich)(?:[^.\n]|\.(?=\S)){0,60}\bnach(fragen|haken|fassen)/,
@@ -263,7 +282,7 @@ const COLD_OUTREACH = [
     /(send|share|let us know) (us |me )?(your|the) requirements?|send you (our|a|the) price ?list|reference (site|website)|(discuss|understand|based on) your (ideas?|requirements?|project)|share (a few|some|your) (more )?(project )?details/,
     /estimated (budget|pric(e|ing)|costs?)|budget (and|&|or) (timeline|deadline)/,
     // who we are / what your site needs / how to reach you
-    /\b[a-z]{3,15}-based [^.\n]{0,40}(company|agency|firm|team)\b|offshore (team|development|company)|team of \d{1,4}\+? (\w+ )?(professionals|developers|experts|designers|engineers|specialists)/,
+    /\b[a-z]{3,15}-based [^.\n]{0,40}(company|agency|firm|team)\b|offshore (team|development|company)|team of \d{1,4}\+? (\w{1,40} )?(professionals|developers|experts|designers|engineers|specialists)/,
     /(redesign|revamp|upgrade|modernize|rebuild)(\/\w{1,15}| or \w{1,15})? your (existing |current |old |outdated )?(web ?site|site|online presence)|(planning|need|want) (a |to create a )(new )?(company )?website( upgrade| redesign|\?)|your (current )?(web ?site|site) (looks|is|seems) (outdated|old)/,
     /(reply|respond|get back|share|send)[^.\n]{0,25}\byour (whatsapp|phone|contact|mobile)( number)?\b/,
     /share (some |a few |our |my )?(relevant |recent |previous )?(examples|portfolio|work samples|case studies|pricing)/
@@ -311,7 +330,7 @@ const FAKE_PHONE = /(?:tel|phone|contact|mobile|whatsapp|telefon|fon|mobil)\b[^\
 // weight loss products (umlaut folded). The topic alone is fine (gyms, health insurances)
 const DIET_TOPIC = /gewichts(management|verlust|reduktion|abnahme)|gewicht (verlieren|reduzieren)|\babnehm(en|kur|trick|spritze|pille)|fett(verbrennung|verbrenner|weg)|bauchfett|(kilos?|pfunde) (verlieren|verloren|purzeln|abnehmen)|weight[- ](loss|management)|\blos(e|ing) (weight|\d+ (pounds|lbs|kg))|(burn|melt)(s|ing)? (away )?(belly )?fat|fat[- ](burn|loss|melt)|belly fat|stoffwechsel (ankurbeln|anregen|booster)|metabolism/
 const DIET_LURE = [
-    /(morgen|abend|nacht)[- ]?(routine|ritual|trick)|(morning|bedtime|evening|night(ly)?|\d+[- ]second) (routine|ritual|trick|hack)/,
+    /(morgen|abend|nacht)[- ]?(routine|ritual|trick)|(morning|bedtime|evening|night(ly)?|\d{1,3}[- ]second) (routine|ritual|trick|hack)/,
     /(salz|gelatine|eis|kaffee|zitronen|essig|salt|gelatin|ice|coffee|lemon|vinegar|water)[- ]?(trick|hack|ritual)|hausmittel/,
     /video (jetzt )?(ansehen|anschauen|starten)|videovorstellung|videopraesentation|watch (the|this) (free |short )?(video|presentation)/,
     /gumm(y|ies)\b|\bketo\b|nahrungsergaenzung|dietary supplement|ozempic|\bglp-?1\b/
@@ -323,7 +342,7 @@ const HYPE = [
     /gab es (so )?noch nie|einmalige (chance|gelegenheit)|nur (noch )?fuer kurze zeit|solange (der )?vorrat/,
     /fast (umsonst|geschenkt|gratis)|(komplett|voellig|nahezu) kostenlos|zum nulltarif|doppelt kassieren/,
     /verschenkt bares geld|laesst geld liegen|wer (jetzt nicht|spaeter kommt|wartet)|bares geld/,
-    /(foerdertoepfe|foerderung|angebot)\w* .{0,30}(auslaufen|enden|begrenzt)|niemand weiss, was/,
+    /(foerdertoepfe|foerderung|angebot)\w{0,30} .{0,30}(auslaufen|enden|begrenzt)|niemand weiss, was/,
     /kostenlos\s*[·|•-]\s*unverbindlich|unverbindlich\s*[·|•-]\s*kostenlos|in nur \d+ minuten|dauert (nur )?(drei|zwei|\d+) minuten/,
     /das ist kein tippfehler|wir sagen es direkt|klartext fuer/
 ]
@@ -344,17 +363,18 @@ const PERSONAL_DATA = [
 const VIRTUAL_OFFICE = /(8 the green\b|dover,? de,? 19901|1309 coffeen ave|sheridan,? wy,? 82801|30 n\.? gould st|2093 philadelphia pike|1621 central ave,? cheyenne|5900 balcones dr|3 germay dr|251 little falls dr|16192 coastal hwy|lewes,? de,? 19958|1007 n\.? orange st|99 wall st(reet)?,? (suite|#)\s?\d)/
 
 // trading / investment scams (umlaut folded)
-const INVEST_SCAM = /(ki-?handels(tool|plattform|software|bot)|ki-?trading|ai[- ]trading|trading[- ]?(bot|tool|software)|krypto-?(handels?plattform|investment|gewinn)|passive[sn]? einkommen|bitcoin (code|era|profit|revolution|evolution|prime)|quantum ai|immediate (edge|connect|fortune|momentum)|(\d{3,}|tausende?) (euro|franken|chf) (am|pro) tag)/
+// \d{3} instead of \d{3,}: matches the same mails, but stays linear for long runs of digits
+const INVEST_SCAM = /(ki-?handels(tool|plattform|software|bot)|ki-?trading|ai[- ]trading|trading[- ]?(bot|tool|software)|krypto-?(handels?plattform|investment|gewinn)|passive[sn]? einkommen|bitcoin (code|era|profit|revolution|evolution|prime)|quantum ai|immediate (edge|connect|fortune|momentum)|(\d{3}|tausende?) (euro|franken|chf) (am|pro) tag)/
 const GENERIC_LOCAL_PARTS = ['info', 'office', 'kontakt', 'contact', 'admin', 'mail', 'support', 'sales', 'hello', 'team', 'verwaltung', 'buchhaltung', 'empfang', 'post', 'service', 'webmaster']
 
 // subscription / payment phishing (umlaut folded)
 const PAYMENT_PROBLEM = /(zahlung(smethode)?.{0,40}(nicht (bestaetigt|verarbeitet|durchgefuehrt|akzeptiert)|fehlgeschlagen|abgelehnt)|zahlungsmethode konnte nicht|zahlung (ist )?ueberfaellig|(verlaengerung|abonnement).{0,60}problem|payment (method )?(failed|declined|overdue|could not be (processed|confirmed|verified))|(subscription|renewal).{0,40}(failed|problem|declined))/
-const PAYMENT_UPDATE = /((zahlungs(methode|informationen|daten|mittel)|kreditkarte).{0,20}(aktualisieren|bestaetigen|hinterlegen)|(aktualisieren|bestaetigen) sie (jetzt )?ihre (zahlungs\w+|kreditkarte)|update (your )?(payment|billing|card)( method| details| information)?|add a (new )?(payment method|card)|check your (card|payment) details|pay (the |your )?invoice)/
+const PAYMENT_UPDATE = /((zahlungs(methode|informationen|daten|mittel)|kreditkarte).{0,20}(aktualisieren|bestaetigen|hinterlegen)|(aktualisieren|bestaetigen) sie (jetzt )?ihre (zahlungs\w{1,30}|kreditkarte)|update (your )?(payment|billing|card)( method| details| information)?|add a (new )?(payment method|card)|check your (card|payment) details|pay (the |your )?invoice)/
 
 // mailbox / webmail credential phishing (applied to umlaut folded lower case text)
 const MAILBOX_LURE = [
     /(mail(box)?|storage|disk) (storage )?quota|quota .{0,30}(limit|exceed|full)|mailbox (is )?full|speicherplatz|postfach (ist )?voll/,
-    /re-?validate|re-?verify|re-?activate|revalidier|bestaetig\w* sie ihr(e|en)? (postfach|konto|e-?mail)/,
+    /re-?validate|re-?verify|re-?activate|revalidier|bestaetig\w{0,30} sie ihr(e|en)? (postfach|konto|e-?mail)/,
     /\bcpanel\b|\bwebmail\b|\broundcube\b|\bzimbra\b|\bplesk\b/,
     /ssl\/?tls|certificate (expir|renew)|zertifikat (laeuft|ablauf)/,
     /(resolve|restore|upgrade|increase|unlock|release) (your |the )?(mailbox|account|storage|quota|pending (mail|message)s?)|held (mail|message)s?|pending (mail|message)s?/,
@@ -630,6 +650,9 @@ export const structuralScore = ({text = '', sender, html, attachments, messageId
         deliveredTo.some(r => String(r || '').toLowerCase().endsWith('@' + fromDomainLc))
     if (isSelfDomain) {
         add(w.selfDomainSender, `sender domain "${fromDomainLc}" equals recipient domain (unauthenticated)`)
+    } else if (!ownServer && !isList && envelopeTo?.length && recipients?.length && recipients.every(r => String(r || '').toLowerCase() === fromAddress) &&
+        !envelopeTo.some(r => String(r || '').toLowerCase() === fromAddress)) {
+        add(w.selfAddressed, 'sender wrote to himself, recipient only in bcc')
     }
 
     if (sender && !isOfficial && w.authorityTerms?.length) {
@@ -650,6 +673,9 @@ export const structuralScore = ({text = '', sender, html, attachments, messageId
         const displayOnly = sender.replace(/<[^>]{0,500}>/, ' ').toLowerCase()
         for (const [brand, frags, brandRe] of brandList(w.brands)) {
             if (!brandRe.test(displayOnly)) continue
+            // the real domain is compared here, not "airbnb.unrelated.es"
+            if (w.platformBrands.includes(brand) && [...(html || '').matchAll(/<a\s[^>]{0,1000}?href\s*=\s*["']?https?:\/\/+([^/"'?#:\s>]{1,253})/gi)]
+                .every(m => secondLevelLabel(m[1].toLowerCase()) === brand)) break
             if (!domainBelongsToBrand(fromDomainLc, brand, frags)) {
                 add(w.brandSender, `sender name "${brand}" but domain "${fromDomainLc}"`)
                 break
@@ -745,6 +771,30 @@ export const structuralScore = ({text = '', sender, html, attachments, messageId
                     add(w.brandLookalike, `link host "${h}" imitates "${brand}"`)
                     break outerLook
                 }
+            }
+        }
+
+        // works without a list of brands: "Airbnb" <airbnb@articfactory.com> with a link to airbnb.unrelated.es
+        // (not if the link host belongs to the service that sends the mail: "Example Jobs" <x@tool.com> -> example.tool.io)
+        if (sender && fromDomainLc && !isOfficial && !ownServer) {
+            const letters = (x) => x.toLowerCase().replace(/[^a-z0-9]/g, '')
+            const display = sender.replace(/<[^>]{0,500}>/, ' ').replace(/\S{1,200}@\S{1,200}/g, ' ').toLowerCase()
+            const fromLetters = letters(fromDomainLc), fromLabel = letters(secondLevelLabel(fromDomainLc) || '')
+            const nameWords = [...new Set([...(display.match(/[a-z0-9]{4,40}/g) || []).slice(0, 10), letters(display).slice(0, 40)])]
+                .filter(x => x.length >= 4 && !GENERIC_NAME.test(x) && !/^\d+$/.test(x) && !fromLetters.includes(x))
+            if (nameWords.length) {
+                const borrowed = linkHosts.slice(0, 200).find(h => {
+                    if (rootDomainsRelated(h, fromDomainLc) || w.trackingDomains.some(d => h === d || h.endsWith('.' + d))) return false
+                    const root = secondLevelLabel(h) || '', rootLetters = letters(root)
+                    if (!rootLetters || (fromLabel && (rootLetters.includes(fromLabel) || fromLabel.includes(rootLetters)))) return false
+                    const sub = h.split('.' + root + '.')[0]
+                    return sub !== h && nameWords.some(x => !rootLetters.includes(x) && sub.split('.').some(l => l === x || l.split('-').includes(x)))
+                })
+                if (borrowed) add(w.nameInForeignHost, `sender name is only a subdomain of "${borrowed}"`)
+
+                const logo = [...html.matchAll(/<img\s([^<>]{1,3000})>/gi)].slice(0, 200).map(m => (m[1].match(/src\s{0,5}=\s{0,5}["']?(https?:[^"'\s]{1,2048})/i) || [])[1])
+                    .find(u => u && w.borrowedLogoHosts.some(d => hostOf(u) === d || (hostOf(u) || '').endsWith('.' + d)) && nameWords.some(x => letters(u).includes(x)))
+                if (logo) add(w.borrowedLogo, `logo of the sender is loaded from "${hostOf(logo)}"`)
             }
         }
 
@@ -1107,7 +1157,12 @@ export const structuralScore = ({text = '', sender, html, attachments, messageId
         }
     }
 
-    const categories = Object.keys(PRESSURE).filter(k => PRESSURE[k].test(foldedText))
+    const localScript = !ownServer && fromDomainLc && (head.match(/^received:\s{0,5}by\s{1,5}([a-z0-9.-]{1,253})\s{1,5}\(postfix, from userid \d{1,10}\)/im) || [])[1]
+    if (localScript && !rootDomainsRelated(localScript.toLowerCase(), fromDomainLc) && /\d{1,3}[.-]\d{1,3}[.-]\d{1,3}[.-]\d{1,3}/.test(localScript)) {
+        add(w.unnamedServer, `sent by a script on "${localScript}"`)
+    }
+
+    const categories = Object.keys(PRESSURE).filter(k => PRESSURE[k].test(foldedText) || (allLinksForeign && !ownServer && PRESSURE_FOREIGN[k].test(foldedText)))
     if (categories.length >= 2) {
         add(w.pressurePhrases * categories.length, `pressure language (${categories.join(', ')})`)
     }

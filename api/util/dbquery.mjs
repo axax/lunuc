@@ -33,6 +33,37 @@ const deepSearchFunctionBody = (negate) => `function(data, patterns) {
                 return true;
             }`
 
+// $regexMatch refuses long patterns (from about 7900 characters) and null bytes, the whole query would fail.
+// Nobody searches for that, but bots send it to public searches. 5000 = about 1500 characters of normal text
+const MAX_NATIVE_PATTERN_LENGTH = 5000
+
+/**
+ * Condition of a deep search: the value of the field as JSON text contains every pattern (negate: none).
+ * MongoDB converts the value itself, 6-9x faster than the server-side JavaScript above. That is only the
+ * fallback: for patterns MongoDB refuses, and per document if a value can't be converted (text over 16 MB,
+ * and every object with MongoDB < 8.3 or an older featureCompatibilityVersion).
+ */
+export const createDeepSearchExpr = ({field, negate, patterns}) => {
+    const input = '$' + field
+    const fallback = {$function: {body: deepSearchFunctionBody(negate), args: [input, {$literal: patterns}], lang: 'js'}}
+    if (patterns.some(pattern => pattern.length > MAX_NATIVE_PATTERN_LENGTH || pattern.includes('\0'))) return fallback
+
+    const matches = patterns.map(pattern => ({$regexMatch: {input: '$$text', regex: {$literal: pattern}, options: 'i'}}))
+    return {
+        $let: {
+            vars: {text: {$convert: {input, to: 'string', onError: false, onNull: null}}},
+            in: {
+                $cond: [
+                    {$eq: ['$$text', false]},
+                    fallback,
+                    // a document without a value never matches, also not if negated
+                    {$and: negate ? [{$ne: ['$$text', null]}, ...matches.map(match => ({$not: [match]}))] : matches}
+                ]
+            }
+        }
+    }
+}
+
 /**
  * Splits the inner part of an array filter value ("a, \"b, c\"") at commas
  * that are not inside double quotes, trims each item and removes the quotes:
@@ -173,17 +204,10 @@ export const addFilterToMatchV2 = async ({ db, debugInfo, filterKey, filterValue
             ? makeAccentInsensitive(escapedValue)
             : escapedValue
 
-        filterValue = {
-            body: deepSearchFunctionBody(negate),
-            args: ['$' + filterKey, {$literal: [escapedPattern]}],
-            lang: 'js'
-        }
-
         // Remember what this expression tests, so several deep searches on the
-        // same field can be collapsed into one $function call downstream.
-        deepSearchMeta = { field: filterKey, negate }
+        // same field can be collapsed into one downstream.
+        deepSearchMeta = { field: filterKey, negate, patterns: [escapedPattern] }
 
-        comparator = '$function'
         filterKey  = '$expr'
 
     } else if (type === 'ID') {
@@ -273,7 +297,10 @@ export const addFilterToMatchV2 = async ({ db, debugInfo, filterKey, filterValue
 
     let matchExpression
 
-    if (RANGE_COMPARATORS.has(comparator)) {
+    if (deepSearchMeta) {
+        matchExpression = createDeepSearchExpr(deepSearchMeta)
+
+    } else if (RANGE_COMPARATORS.has(comparator)) {
         matchExpression = { [comparator]: type === 'ID' ? filterValue : parseFloat(filterValue) }
 
     } else if (comparator === '$ne' || comparator === '$eq') {

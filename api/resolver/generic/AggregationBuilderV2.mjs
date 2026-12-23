@@ -7,6 +7,7 @@ import Hook from '../../../util/hook.cjs'
 import {
     addFilterToMatchV2,
     makeAllMatchAnAndMatch,
+    createDeepSearchExpr,
     DEEP_SEARCH_META
 } from '../../util/dbquery.mjs'
 import {batchLookups, onlyPerDocumentStages} from './lookupBatching.mjs'
@@ -1249,14 +1250,13 @@ export default class AggregationBuilderV2 {
     }
 
     /**
-     * Merges several deep search $expr entries on the same field into one
-     * $function call.
+     * Merges several deep search $expr entries on the same field into one.
      *
      * Entries sitting directly in an $and are combined with AND semantics, and
-     * that is precisely what the generated function body implements for an array
+     * that is precisely what createDeepSearchExpr implements for an array
      * of patterns - so the rewrite is semantically transparent. The win is per
-     * document and per additional search term: one JSON.stringify of the whole
-     * field instead of N, and one JS invocation instead of N. That matters most
+     * document and per additional search term: the whole field is converted to
+     * text once instead of N times. That matters most
      * during plan selection, where the trial phase runs this filter once per
      * candidate plan.
      */
@@ -1282,15 +1282,13 @@ export default class AggregationBuilderV2 {
             if (group.length < 2) continue
 
             const [target, ...rest] = group
-            const patterns = target.$expr?.$function?.args?.[1]?.$literal
-            if (patterns?.constructor !== Array) continue
+            const meta = target[DEEP_SEARCH_META]
 
             for (const condition of rest) {
-                const additional = condition.$expr?.$function?.args?.[1]?.$literal
-                if (additional?.constructor !== Array) continue
-                patterns.push(...additional)
+                meta.patterns.push(...condition[DEEP_SEARCH_META].patterns)
                 merged.add(condition)
             }
+            target.$expr = createDeepSearchExpr(meta)
         }
 
         if (merged.size > 0) {
@@ -1307,7 +1305,7 @@ export default class AggregationBuilderV2 {
         this.flattenSameOperator(match, '$or')
 
         // Collapse several deep searches on the same field into a single
-        // $function call. Must run after flattening, so all $and members sit at
+        // one. Must run after flattening, so all $and members sit at
         // one level, and before the unwrap steps, which may dissolve $and.
         this.mergeDeepSearchExpressions(match)
 

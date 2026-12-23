@@ -170,6 +170,16 @@ const readStatusFile = () => {
     }
 }
 
+/**
+ * Progress output (apt, dpkg, npm, git ...) overwrites its line with \r: only keep the last state of each line,
+ * like a terminal would show it.
+ */
+const collapseProgress = text => text.includes('\r') ? text.split('\n').map(line => {
+    let end = line.length
+    while (end > 0 && line[end - 1] === '\r') end--
+    return line.slice(end > 0 ? line.lastIndexOf('\r', end - 1) + 1 : 0, end)
+}).join('\n') : text
+
 const readLogTail = () => {
     try {
         const stat = fs.statSync(LOG_FILE)
@@ -178,7 +188,7 @@ const readLogTail = () => {
         const buffer = Buffer.alloc(stat.size - start)
         fs.readSync(fd, buffer, 0, buffer.length, start)
         fs.closeSync(fd)
-        return (start > 0 ? '…\n' : '') + buffer.toString('utf8')
+        return (start > 0 ? '…\n' : '') + collapseProgress(buffer.toString('utf8'))
     } catch (e) {
         return ''
     }

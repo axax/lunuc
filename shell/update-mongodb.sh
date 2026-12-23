@@ -120,10 +120,11 @@ if [ "$SERIES" != "$CURRENT_SERIES" ]; then
     fi
 
     echo "=== apt source mongodb-org/$CURRENT_SERIES -> mongodb-org/$SERIES"
-    # signing key: per series up to 8.x (server-8.0.asc), per major version since 9 (server-9.asc)
+    # signing key: own key of the series (server-8.0.asc), minor releases use the key of x.0 (8.2 -> server-8.0.asc),
+    # since 9 one key per major version (server-9.asc)
     KEY_FILE=$(mktemp)
     KEYRING=""
-    for name in "$SERIES" "${SERIES%%.*}"; do
+    for name in "$SERIES" "${SERIES%%.*}.0" "${SERIES%%.*}"; do
         if curl -fsSL "https://pgp.mongodb.com/server-$name.asc" -o "$KEY_FILE"; then
             KEYRING="/usr/share/keyrings/mongodb-server-$name.gpg"
             echo "key: https://pgp.mongodb.com/server-$name.asc"
