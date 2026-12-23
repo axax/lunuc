@@ -2,6 +2,7 @@ import React from "react";
 
 export const translations = {
     de: {
+        'CronJob.field.ownerGroup': 'Besitzergruppe',
         'CronJob.cron.hint': 'Zeitplan wählen oder Cron-Expression eingeben (Minute Stunde Tag Monat Wochentag)',
         'CronJob.cron.preset.everyMinute': 'Jede Minute',
         'CronJob.cron.preset.every5Minutes': 'Alle 5 Min.',
@@ -93,6 +94,7 @@ export const translations = {
         'CronJob.list.monthly': 'monatlich am %day%. %time%'
     },
     en: {
+        'CronJob.field.ownerGroup': 'Owner group',
         'CronJob.cron.hint': 'Pick a schedule or enter a cron expression (minute hour day month weekday)',
         'CronJob.cron.preset.everyMinute': 'Every minute',
         'CronJob.cron.preset.every5Minutes': 'Every 5 min',

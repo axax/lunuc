@@ -126,6 +126,23 @@
           "label": "Geändert am",
           "hidden": false,
           "type": "Float"
+        },
+        {
+          "tab": "elements.generalTab",
+          "name": "ownerGroup",
+          "type": "UserGroup",
+          "multi": true,
+          "fields": [
+            "name"
+          ],
+          "access": {
+            "ui": {
+              "role": "manage_user_group"
+            }
+          },
+          "bulkEditable": true,
+          "hideColumnInTypes": true,
+          "index": 1
         }
       ]
     },

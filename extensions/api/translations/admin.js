@@ -2,6 +2,7 @@ import React from "react";
 
 export const translations = {
     de: {
+        'Api.field.ownerGroup': 'Besitzergruppe',
         'Api.field.basicAuth': 'Basic-Auth',
         'Api.field.baPassword': 'Passwort',
         'Api.field.baUser': 'Benutzername',
@@ -19,6 +20,7 @@ export const translations = {
         "Api.securityTab":"Sicherheit"
     },
     en: {
+        'Api.field.ownerGroup': 'Owner group',
         'Api.field.basicAuth': 'Basic-Auth',
         'Api.field.baPassword': 'Password',
         'Api.field.baUser': 'User',
