@@ -132,7 +132,18 @@ export const assertLiveWritable = collectionName => {
 // the collection of the version, from the same db as the live collection
 const versionCollectionOf = (live, version) => live.s.db.collection(versionCollectionName(live.collectionName, version))
 
-const call = (method, collection, ...args) => ORIGINAL[method].apply(collection, args)
+// findOne of the driver calls this.find, which is wrapped: in a request of a version it returned the document of the
+// version instead of the live one. So it is built from the original find here
+const originalFindOne = async (collection, filter = {}, options = {}) => {
+    const cursor = ORIGINAL.find.call(collection, filter, {...options, singleBatch: true}).limit(1)
+    try {
+        return await cursor.next()
+    } finally {
+        await cursor.close()
+    }
+}
+const call = (method, collection, ...args) => method === 'findOne' ?
+    originalFindOne(collection, ...args) : ORIGINAL[method].apply(collection, args)
 // the base of an entry (_v.base, copy of live when the entry was copied into the version) is large and only
 // needed for the merge: left out of every other read of a version collection
 const BASE_EXCLUDED = {projection: {'_v.base': 0}}

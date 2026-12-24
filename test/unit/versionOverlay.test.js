@@ -312,6 +312,17 @@ describe('versionOverlay', () => {
         expect([doc.title, doc.n]).toEqual(['A\nstaging', 7])
     })
 
+    it('compares with live also in a request of the version (admin on the staging host)', async () => {
+        await inVersion(() => live().updateOne({slug: 'a'}, {$set: {title: 'A\nstaging'}}))
+        expect((await inVersion(() => versionEntry(db, 'Page', V, id(1)))).state).toBe('changed')
+        await live().updateOne({slug: 'a'}, {$set: {n: 7}})
+        const entry = await inVersion(() => versionEntry(db, 'Page', V, id(1)))
+        expect([entry.state, entry.live.title, entry.live.n]).toEqual(['conflict', 'A', 7])
+        const r = await inVersion(() => mergeVersionEntry(db, 'Page', V, id(1)))
+        expect([r.written, r.fromLive, r.state]).toEqual([true, ['n'], 'changed'])
+        expect((await live().findOne({_id: id(1)})).title).toBe('A')
+    })
+
     describe('fields with runtime state (e.g. CronJob.lastRunAt)', () => {
         beforeAll(() => setRuntimeFieldsProvider(name => name === 'Page' ? ['lastRunAt'] : []))
         afterAll(() => setRuntimeFieldsProvider(() => []))
