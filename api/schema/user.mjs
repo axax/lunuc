@@ -222,7 +222,6 @@ export const userSchemaRaw = `
 			password: String
 			passwordConfirm:String
 			picture: ID
-            role: ID
             language: String
             meta: String
 		): User

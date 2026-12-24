@@ -558,8 +558,31 @@ export const userResolver = (db) => ({
         }
     },
     Mutation: {
-        createUser: async ({username, password, email, language, meta, domain, hostrule, picture, emailConfirmed, blocked, requestNewPassword, role, junior, group, setting}, {context}) => {
+        createUser: async ({username, password, email, language, meta, domain, hostrule, picture, emailConfirmed, blocked, requestNewPassword, role, junior, group, setting}, req) => {
+            const {context} = req
 
+            // createUser is also the public sign-up entry (client SignUpContainer), so it stays callable
+            // without login. But a caller without manage_other_users (incl. anonymous visitors) may only
+            // create a plain account - the same guards as signUp: rate limited per ip, privileged flags
+            // ignored and meta restricted to the whitelist. Server-side callers (e.g. oauth) use the
+            // createUser helper directly and are not affected. role / junior / group / hostrule are
+            // already capability-checked inside the helper.
+            if (!await Util.userHasCapability(db, context, CAPABILITY_MANAGE_OTHER_USERS)) {
+                if (isTemporarilyBlocked({requestTimeInMs: 600000, requestPerTime: 10, requestBlockForInMs: 600000, key: 'createUser-' + clientAddress(req)})) {
+                    throw new ApiError('Too many requests. Please try again later.', 'general.error')
+                }
+                // these are only set by the server / admins, never from the browser
+                emailConfirmed = undefined
+                blocked = undefined
+                requestNewPassword = undefined
+                setting = undefined
+                picture = undefined
+                // only keys a user may set himself (e.g. not virtualId, mobileVerified, newsletterConsent)
+                if (meta !== undefined && meta !== null) {
+                    const metaObj = meta.constructor === Object ? meta : JSON.parse(meta)
+                    meta = applyUserMetaWhitelist(metaObj, null, await getUserMetaWhitelist(db, domain)).meta
+                }
+            }
 
             if(!await Util.userHasAccessRights(db,context,{typeName:'User', access:'create'})){
                 throw new Error('Benutzer hat keine Berechtigung um neue Benutzer zu erstellen')
@@ -946,9 +969,14 @@ export const userResolver = (db) => ({
             })
 
         },
-        updateMe: async ({password, passwordConfirm, ...user}, req) => {
+        updateMe: async ({password, passwordConfirm, role, ...user}, req) => {
             const {context} = req
             Util.checkIfUserIsLoggedIn(context)
+
+            // role is intentionally destructured out and never written: a user must not change
+            // their own role here (that would be privilege escalation up to administrator).
+            // Role changes go through updateUser, which checks the capability. See also the
+            // removed `role` field in the updateMe schema (api/schema/user.mjs).
 
             if(!await Util.userHasAccessRights(db,context,{typeName:'User', access:'update'})){
                 throw new Error('Benutzer hat keine Berechtigung um Benutzer zu beabeiten')
