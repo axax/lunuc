@@ -518,6 +518,16 @@ export const createMatchForCurrentUser = async ({ typeName, db, context, operati
     return match
 }
 
+// ids of the documents that fulfil the match, an empty match needs no query
+const filterIdsByMatch = async ({db, collectionName, ids, match}) => {
+    if (Object.keys(match).length === 0) {
+        return new Set(ids.map(id => id.toString()))
+    }
+    const docs = await db.collection(collectionName)
+        .find({$and: [{_id: {$in: ids}}, match]}, {projection: {_id: 1}}).toArray()
+    return new Set(docs.map(doc => doc._id.toString()))
+}
+
 /**
  * The ids of the given documents the user may read (same match as the lists use, users with
  * manage_other_users read everything). Imports check this before they compare anything with
@@ -537,32 +547,29 @@ export const filterReadableIds = async ({db, context, typeName, collectionName, 
     // user restrictions (extension userrestriction) - like GenericResolver, also for users who see everything
     match = {...match}
     Hook.call('enhanceTypeMatch', {type: typeName, context, match})
-    if (Object.keys(match).length === 0) {
-        return new Set(ids.map(id => id.toString()))
-    }
-    const docs = await db.collection(collectionName || typeName)
-        .find({$and: [{_id: {$in: ids}}, match]}, {projection: {_id: 1}}).toArray()
-    return new Set(docs.map(doc => doc._id.toString()))
+    return filterIdsByMatch({db, collectionName: collectionName || typeName, ids, match})
 }
 
 /**
- * Same rights check as GenericResolver.updateEntity does, without writing (e.g. for dry runs).
- * Keep in sync with updateEntity.
+ * The ids of the given documents the user may change: same rights check as GenericResolver.updateEntity
+ * does, without writing (e.g. for imports and dry runs), one query for all ids. Keep in sync with updateEntity.
+ * @param ids [ObjectId]
+ * @returns {Promise<Set<string>>}
+ */
+export const filterUpdatableIds = async ({db, context, typeName, collectionName, ids}) => {
+    if (!ids || ids.length === 0 || !await Util.userHasAccessRights(db, context, {typeName, access: 'update'})) {
+        return new Set()
+    }
+    const match = await Util.userHasCapability(db, context, CAPABILITY_MANAGE_OTHER_USERS) ?
+        {} : await createMatchForCurrentUser({typeName, db, context, operation: 'update'})
+    return match ? filterIdsByMatch({db, collectionName: collectionName || typeName, ids, match}) : new Set()
+}
+
+/**
+ * filterUpdatableIds for one document
  * @returns {Promise<boolean>}
  */
-export const userCanUpdateDoc = async ({db, context, typeName, collectionName, _id}) => {
-    if (!await Util.userHasAccessRights(db, context, {typeName, access: 'update'})) {
-        return false
-    }
-    if (await Util.userHasCapability(db, context, CAPABILITY_MANAGE_OTHER_USERS)) {
-        return true
-    }
-    const match = await createMatchForCurrentUser({typeName, db, context, operation: 'update'})
-    if (!match) {
-        return false
-    }
-    return await db.collection(collectionName || typeName).countDocuments({$and: [{_id}, match]}, {limit: 1}) > 0
-}
+export const userCanUpdateDoc = async ({_id, ...args}) => (await filterUpdatableIds({...args, ids: [_id]})).size > 0
 
 /**
  * Same rights check as GenericResolver.deleteEnity does, without deleting (e.g. for dry runs).

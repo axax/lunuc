@@ -114,6 +114,13 @@ export const addInvalidLoginAttempt = (ip) => {
     enforceMaxTrackedKeys()
 }
 
+// takes back an attempt that was counted in advance (addInvalidLoginAttempt before the password check)
+export const releaseLoginAttempt = (key) => {
+    if (LOGIN_ATTEMPTS_MAP[key] && --LOGIN_ATTEMPTS_MAP[key].count <= 0) {
+        delete LOGIN_ATTEMPTS_MAP[key]
+    }
+}
+
 export const clearInvalidLoginAttempt = (ip) => {
     if (LOGIN_ATTEMPTS_MAP[ip]) {
         delete LOGIN_ATTEMPTS_MAP[ip]

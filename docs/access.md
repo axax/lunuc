@@ -1,11 +1,11 @@
 # Rights, tokens, MCP access
 
-The same rules apply to every way of writing: admin, GraphQL, MCP / AI, cli / ZIP import, clone.
+The same rules apply to every way of writing: admin, GraphQL, MCP / AI, cli / ZIP import, JSON / CSV import, clone.
 
 ## Basics
 
 - `Util.checkIfUserIsLoggedIn(context)`, `Util.checkIfUserHasCapability(db, context, capability)` (throw), `Util.userHasCapability(…)` (boolean). In the client `Util.hasCapability(user, capability)`: only for the display, never as the protection.
-- Core capabilities: `util/capabilities.mjs`. Extensions add theirs with the hooks `userCapabilities` and `createUserRoles`.
+- Core capabilities: `util/capabilities.mjs`. Extensions add theirs with the hooks `userCapabilities` and `createUserRoles`. A capability removed from the code has to be added to `OBSOLETE_CAPABILITIES` (`api/data/initialData.mjs`), otherwise it stays in the roles of existing installations.
 - `GenericResolver` checks login, ownership (`createdBy`, `ownerGroup`) and the `access` of the type. `{skipCheck: true}` turns **all** of this off: only for server code that did its own check, never with unchecked values of a client.
 
 | Role | In short |
@@ -24,6 +24,16 @@ Everybody but administrators (`manage_other_users`) only changes own entries and
 `createEntity`, `updateEntity` and `cloneEntity` (`api/resolver/generic/genericResolver.mjs`) check, unless `skipCheck`:
 1. the capability in `access` of the type (`build.json`), see `types.md`
 2. the hook `typeCheckWriteAccess` (`WRITE_ACCESS_HOOK`, `api/util/writeAccess.mjs`) for rules that need the values: throw to refuse.
+
+The JSON / CSV import (`importCollection`, `api/resolver/system.mjs`) writes in batches without `GenericResolver` and does the same checks itself, the ownership of a batch with one query (`filterUpdatableIds`, `api/util/dbquery.mjs`). Without `manage_other_users`:
+- existing entries keep their owner; new ones belong to the user and, if the file sets no `ownerGroup`, to the own groups
+- User, UserGroup and KeyValueGlobal can't be imported.
+
+### User
+
+`api/resolver/user.mjs`:
+- Without `manage_user_role` only `subscriber` and roles with no more capabilities than the own one can be assigned (`isRoleWithinOwn`).
+- Without `manage_other_users` users with more rights than oneself can't be changed, and only groups one is a member of or has created can be assigned (`resolveGroupIds`). Other groups a user already has are kept.
 
 ### CmsPage
 

@@ -24,11 +24,14 @@ import config from '../../gensrc/config.mjs'
 import fs from 'fs'
 import zipper from 'zip-local'
 import Hook from '../../util/hook.cjs'
+import Cache from '../../util/cache.mjs'
 import {execSync} from 'child_process'
 import {MONGO_URL} from '../database.mjs'
 import {createAllIndexes} from '../index/indexes.mjs'
 const {UPLOAD_DIR} = config
 
+// capabilities of old versions that no longer exist, still stored in the roles of older installations
+const OBSOLETE_CAPABILITIES = ['manage_subscribers', 'read_everything']
 
 // https://github.com/apollographql/apollo-server/issues/1633
 ObjectId.prototype.valueOf = function () {
@@ -152,6 +155,16 @@ export const createUserRoles = async (db) => {
                 upsert: true
             }
         )
+    }
+
+    // the updates above only add capabilities
+    const {modifiedCount} = await userRoleCollection.updateMany(
+        {capabilities: {$in: OBSOLETE_CAPABILITIES}},
+        {$pull: {capabilities: {$in: OBSOLETE_CAPABILITIES}}}
+    )
+    if (modifiedCount > 0) {
+        // nobody waits for this function at startup: a request may already have loaded a role
+        Cache.clearStartWith('UserRole')
     }
 }
 

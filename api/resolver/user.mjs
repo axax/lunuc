@@ -24,6 +24,7 @@ import {
     clearInvalidLoginAttempt,
     hasTooManyInvalidLoginAttempts,
     ipBlockKey,
+    releaseLoginAttempt,
     USERNAME_LOCKOUT_OPTIONS
 } from '../util/loginBlocker.mjs'
 import HookAsync from '../../util/hookAsync.mjs'
@@ -35,6 +36,40 @@ import {applyUserMetaWhitelist, getUserMetaWhitelist} from '../util/userMetaWhit
 
 // leading/trailing spaces (mobile keyboards, copy & paste) never belong to a username
 const normalizeUsername = (username) => typeof username === 'string' ? username.trim() : username
+
+// true if the role has no capability the user himself does not have
+const isRoleWithinOwn = async (db, context, roleEntry) => {
+    const ownUser = await Util.userById(db, context.id)
+    const ownRole = ownUser && await Util.getUserRoles(db, ownUser.role)
+    return !!ownRole && (roleEntry.capabilities || []).every(c => ownRole.capabilities.includes(c))
+}
+
+/*
+ Groups for a user without manage_other_users: he can assign and remove the groups he is in and the ones he
+ created. All other groups the edited user already has (current) are kept, so nobody gets access to a group -
+ or loses it - through somebody who has nothing to do with that group.
+ */
+const resolveGroupIds = async (db, context, group, current) => {
+    const requestedIds = [...new Set((group || []).map(String))]
+    const currentIds = (current || []).map(String)
+    const ownUser = await Util.userById(db, context.id)
+    const memberIds = ((ownUser && ownUser.group) || []).map(String)
+
+    const allowed = new Set(memberIds)
+    const otherIds = [...requestedIds, ...currentIds].filter(id => !allowed.has(id))
+    if (otherIds.length > 0) {
+        const created = await db.collection('UserGroup').find({
+            _id: {$in: otherIds.map(id => new ObjectId(id))}, createdBy: new ObjectId(context.id)
+        }, {projection: {_id: 1}}).toArray()
+        created.forEach(g => allowed.add(String(g._id)))
+    }
+
+    if (requestedIds.some(id => !allowed.has(id) && !currentIds.includes(id))) {
+        throw new ApiError('You can only assign groups you are a member of or have created')
+    }
+    const ids = [...new Set([...requestedIds, ...currentIds.filter(id => !allowed.has(id))])]
+    return {ids, hasCommonGroup: memberIds.some(id => ids.includes(id))}
+}
 
 /*
  The reset link in the password mail must point to one of our own hosts.
@@ -155,7 +190,9 @@ export const createUser = async ({username, role, junior, group, setting, passwo
     }
     const groupIds = []
     if (group && (opts.skipCheck || await Util.userHasCapability(db, context, CAPABILITY_MANAGE_USER_GROUP))) {
-        group.forEach(sup => {
+        const ids = opts.skipCheck || await Util.userHasCapability(db, context, CAPABILITY_MANAGE_OTHER_USERS) ?
+            group : (await resolveGroupIds(db, context, group)).ids
+        ids.forEach(sup => {
             groupIds.push(new ObjectId(sup))
         })
     } else if (context.group && await Util.userHasCapability(db, context, CAPABILITY_MANAGE_SAME_GROUP)) {
@@ -403,7 +440,20 @@ export const userResolver = (db) => ({
                 return {error: _t('core.login.blocked.temporarily', context.lang), token: null, user: null}
             }
 
-            const result = await auth.createToken({username, password, domain, db, context})
+            // count the attempt before the (slow) password check, otherwise parallel requests all pass
+            // the check above. Cleared after a successful login.
+            addInvalidLoginAttempt(ipKey)
+            addInvalidLoginAttempt(userKey)
+
+            let result
+            try {
+                result = await auth.createToken({username, password, domain, db, context})
+            } catch (e) {
+                // e.g. db error, not a wrong password
+                releaseLoginAttempt(ipKey)
+                releaseLoginAttempt(userKey)
+                throw e
+            }
             const knownUser = result.knownUser
             delete result.knownUser
 
@@ -420,10 +470,9 @@ export const userResolver = (db) => ({
                 clearInvalidLoginAttempt(userKey)
             } else if (!result.token) {
 
-                addInvalidLoginAttempt(ipKey)
                 // only existing accounts - unknown usernames would just fill the map
-                if (knownUser) {
-                    addInvalidLoginAttempt(userKey)
+                if (!knownUser) {
+                    releaseLoginAttempt(userKey)
                 }
 
                 console.log(`Invalid login attempt from ${username}`)
@@ -628,7 +677,8 @@ export const userResolver = (db) => ({
 
                     if (await Util.userHasCapability(db, context, CAPABILITY_MANAGE_OTHER_USERS) || (
                         await Util.userHasCapability(db, context, CAPABILITY_MANAGE_SAME_GROUP) &&
-                            user.group && context.group && user.group.some(item => context.group.includes(item.toString()))
+                            user.group && context.group && user.group.some(item => context.group.includes(item.toString())) &&
+                            await isRoleWithinOwn(db, context, await Util.getUserRoles(db, user.role))
                     )) {
                         const password = generatePassword()
                         const hashedPw = await Util.hashPasswordAsync(password)
@@ -728,6 +778,8 @@ export const userResolver = (db) => ({
         updateUser: async ({_id, username, email, password, picture, language, emailConfirmed, blocked, requestNewPassword, role, junior, meta, domain, hostrule, group, setting}, req) => {
             const {context} = req
             Util.checkIfUserIsLoggedIn(context)
+            // an ObjectId if called by bulkEdit
+            _id = String(_id)
 
             if(!await Util.userHasAccessRights(db,context,{typeName:'User', access:'update'})){
                 throw new Error('Benutzer hat keine Berechtigung um Benutzer zu bearbeiten')
@@ -811,8 +863,13 @@ export const userResolver = (db) => ({
             if (role) {
                 const roleEntry = await Util.getUserRoles(db, role)
 
-                if(['subscriber',context.role].indexOf(roleEntry.name)<0) {
+                if(['subscriber',context.role].indexOf(roleEntry.name)<0 &&
+                    !await Util.userHasCapability(db, context, CAPABILITY_MANAGE_USER_ROLE)) {
                     await Util.checkIfUserHasCapability(db, context, CAPABILITY_MANAGE_SAME_GROUP)
+                    // nobody can assign more rights than he has himself
+                    if (!await isRoleWithinOwn(db, context, roleEntry)) {
+                        throw new ApiError('Role has more rights than your own role')
+                    }
                 }
                 user.role = new ObjectId(role)
             }
@@ -836,31 +893,43 @@ export const userResolver = (db) => ({
 
 
             const userCanManageOthers = await Util.userHasCapability(db, context, CAPABILITY_MANAGE_OTHER_USERS)
+            const match = {_id: new ObjectId(_id)}
 
+            // values before the update for the checks below - users with manage_other_users need none of them
+            const current = userCanManageOthers ? null :
+                await userCollection.findOne(match, {projection: {role: 1, group: 1, meta: 1, domain: 1}})
+
+            if (!userCanManageOthers && _id !== context.id) {
+
+                const userCanManageSameGroup = await Util.userHasCapability(db, context, CAPABILITY_MANAGE_SAME_GROUP)
+
+                if (userCanManageSameGroup) {
+                    match.group = {$in: (context.group || []).map(f => new ObjectId(f))}
+                    // otherwise the password of a user with more rights could be changed
+                    if (current && !await isRoleWithinOwn(db, context, await Util.getUserRoles(db, current.role))) {
+                        throw new ApiError('User has more rights than you')
+                    }
+                } else {
+                    throw new ApiError('User can not change other users')
+                }
+            }
 
             if (group !== undefined) {
                 await Util.checkIfUserHasCapability(db, context, CAPABILITY_MANAGE_USER_GROUP)
 
-                const newGroupIdsAsString = []
-
-                if (group) {
-                    group.forEach(sup => {
-                        if(!newGroupIdsAsString.includes(sup)) {
-                            newGroupIdsAsString.push(sup)
-                        }
-                    })
-                }
-
-                if(!userCanManageOthers){
-
-                    const refreshedUser = await Util.userById(db,context.id)
+                let newGroupIds
+                if (userCanManageOthers) {
+                    newGroupIds = [...new Set((group || []).map(String))]
+                } else {
+                    const {ids, hasCommonGroup} = await resolveGroupIds(db, context, group, current && current.group)
                     // make sure edit user has at lease on common group
-                    if(!refreshedUser || !refreshedUser.group || !refreshedUser.group.some(id => newGroupIdsAsString.includes(id.toString()))){
+                    if (!hasCommonGroup) {
                         throw new ApiError('User must be in the same group to change other users group.')
                     }
+                    newGroupIds = ids
                 }
 
-                user.group = newGroupIdsAsString.map(f => new ObjectId(f))
+                user.group = newGroupIds.map(f => new ObjectId(f))
             }
 
 
@@ -877,25 +946,21 @@ export const userResolver = (db) => ({
             }
 
 
-            const match = {_id: new ObjectId(_id)}
-
-            if (!userCanManageOthers && _id !== context.id) {
-
-                const userCanManageSameGroup = await Util.userHasCapability(db, context, CAPABILITY_MANAGE_SAME_GROUP)
-
-                if (userCanManageSameGroup) {
-                    match.group = {$in: context.group.map(f => new ObjectId(f))}
-                } else {
-                    throw new ApiError('User can not change other users')
-                }
-            }
-
-
-            if (meta !== undefined) {
+            if (meta !== undefined && meta !== null) {
                 if (meta.constructor === Object) {
                     user.meta = meta
                 } else {
                     user.meta = JSON.parse(meta)
+                }
+            }
+
+            if (!userCanManageOthers && _id === context.id) {
+                // own account: same limits as updateMe
+                delete user.emailConfirmed
+                delete user.blocked
+                if (user.meta !== undefined) {
+                    user.meta = applyUserMetaWhitelist(user.meta, current && current.meta,
+                        await getUserMetaWhitelist(db, current && current.domain)).meta
                 }
             }
 

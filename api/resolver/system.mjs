@@ -5,7 +5,8 @@ import {
     CAPABILITY_MANAGE_BACKUPS,
     CAPABILITY_MANAGE_COLLECTION,
     CAPABILITY_RUN_COMMAND,
-    CAPABILITY_BULK_EDIT, CAPABILITY_BULK_EDIT_SCRIPT, CAPABILITY_ADMIN_OPTIONS
+    CAPABILITY_BULK_EDIT, CAPABILITY_BULK_EDIT_SCRIPT, CAPABILITY_ADMIN_OPTIONS, CAPABILITY_MANAGE_OTHER_USERS,
+    CAPABILITY_MANAGE_USER_GROUP
 } from '../../util/capabilities.mjs'
 import Cache from '../../util/cache.mjs'
 import {pubsub} from '../subscription.mjs'
@@ -24,8 +25,15 @@ import {createRequireForScript} from '../../util/require.mjs'
 import {csvToObjects} from '../../util/csv.mjs'
 
 const IMPORT_BATCH_SIZE = 500
+// types without "access" whose own mutations check more than the import can (role, groups, server settings)
+const IMPORT_ADMIN_TYPES = ['User', 'UserGroup', 'KeyValueGlobal']
+// column names (dot notation) that would write outside of the entry, into every object of the process
+const IMPORT_UNSAFE_PATH = /(^|\.)(__proto__|constructor|prototype)(\.|$)/
 import {setPropertyByPath} from '../../client/util/json.mjs'
 import Hook from '../../util/hook.cjs'
+import HookAsync from '../../util/hookAsync.mjs'
+import {WRITE_ACCESS_HOOK} from '../util/writeAccess.mjs'
+import {filterUpdatableIds} from '../util/dbquery.mjs'
 import {createAllIndexes} from '../index/indexes.mjs'
 import {
     getTypeFilesTypes, exportTypeFiles, importTypeFiles, getExportAllSources, listAllTypeFilesEntries, exportAllTypeFiles, importAllTypeFiles
@@ -409,6 +417,36 @@ export const systemResolver = (db) => ({
                 return {result: 'imported', created: 0, updated: 0, skipped: 0, errors: []}
             }
 
+            // The import writes directly into the collection: same rights as a write with GenericResolver
+            // (api/util/writeAccess.mjs), otherwise it would be a way around them
+            const canManageOthers = await Util.userHasCapability(db, context, CAPABILITY_MANAGE_OTHER_USERS)
+            const {create, update} = typeDefinition.access || {}
+            for (const access of [create, update, IMPORT_ADMIN_TYPES.includes(collection) && CAPABILITY_MANAGE_OTHER_USERS]) {
+                if (access && !await Util.userHasCapability(db, context, access)) {
+                    throw new Error(`No permission to import ${collection}`)
+                }
+            }
+            const checkWrite = (set, uniqueMatch, _id) => HookAsync.call(WRITE_ACCESS_HOOK, {
+                db, context, typeName: collection, data: {...uniqueMatch, ...set}, _id, operation: _id ? 'update' : 'create'
+            })
+            const ownGroups = typeDefinition.fields.some(f => f.name === 'ownerGroup') && context.group || []
+            const canManageGroups = await Util.userHasCapability(db, context, CAPABILITY_MANAGE_USER_GROUP)
+            const groupsOf = set => [].concat(set.ownerGroup || []).map(String)
+            // a new entry belongs to the groups of the user if it has none
+            const prepareCreate = set => {
+                if (ownGroups.length > 0 && context.role !== 'administrator' && groupsOf(set).length === 0) {
+                    set.ownerGroup = ownGroups.map(g => new ObjectId(g))
+                }
+            }
+            // an existing entry keeps its owner, and its groups unless one of the new ones is a group of the user
+            const prepareUpdate = set => {
+                if (canManageOthers) return
+                delete set.createdBy
+                if (!canManageGroups || !groupsOf(set).some(g => ownGroups.includes(g))) {
+                    delete set.ownerGroup
+                }
+            }
+
             // BOM of files saved by Excel / of our own csv export
             json = (json || '').replace(/^\ufeff/, '')
 
@@ -470,7 +508,7 @@ export const systemResolver = (db) => ({
                 Object.keys(entry).forEach(k => {
                     if (entry[k] && entry[k].constructor === String && OBJECT_ID.test(entry[k])) {
                         entry[k] = new ObjectId(entry[k])
-                    } else if (k.indexOf('.') >= 0) {
+                    } else if (k.indexOf('.') >= 0 && !IMPORT_UNSAFE_PATH.test(k)) {
                         //dot notation
                         setPropertyByPath(entry[k], k, entry)
                     }
@@ -525,7 +563,8 @@ export const systemResolver = (db) => ({
                     }
                 })
 
-                set.createdBy = entry.createdBy || new ObjectId(context.id)
+                // only with manage_other_users entries can be created for somebody else
+                set.createdBy = (canManageOthers && entry.createdBy) || new ObjectId(context.id)
 
                 const aggHook = Hook.hooks['SystemBeforeCollectionImport']
                 if (aggHook && aggHook.length) {
@@ -548,15 +587,17 @@ export const systemResolver = (db) => ({
                     found.forEach(e => existingIds.add(String(e._id)))
                 }
 
-                const ops = [], opInfo = []
+                // existingId: the entry that is updated, a new entry has none
+                let ops = []
                 for (const {match, set, label} of batch) {
                     try {
                         if (Object.keys(match).length === 0) {
                             if (!createMissing) {
                                 stats.skipped++
                             } else {
-                                ops.push({insertOne: {document: set}})
-                                opInfo.push({label, created: true})
+                                prepareCreate(set)
+                                await checkWrite(set)
+                                ops.push({label, op: {insertOne: {document: set}}})
                             }
                             continue
                         }
@@ -567,52 +608,62 @@ export const systemResolver = (db) => ({
                         // 2. otherwise an entry with the same _id exists -> update it, incl. the unique fields
                         // 3. otherwise insert it
                         const {_id, ...uniqueMatch} = match
-                        let filter = match, exists
+                        let existing
                         if (_id !== undefined && Object.keys(uniqueMatch).length === 0) {
-                            exists = existingIds.has(String(_id))
+                            existing = existingIds.has(String(_id)) ? [match] : []
                         } else if (_id !== undefined) {
-                            const byUnique = await col.find(uniqueMatch, {projection: {_id: 1}}).limit(10).toArray()
-                            if (byUnique.length > 1) {
+                            existing = await col.find(uniqueMatch, {projection: {_id: 1}}).toArray()
+                            if (existing.length > 1) {
                                 // duplicates (e.g. from an earlier import): update all of them, otherwise it is
                                 // random whether the entry that is actually used gets the new content
-                                if (dryRun) {
-                                    stats.updated += byUnique.length
-                                } else {
-                                    const res = await col.updateMany(uniqueMatch, {$set: set})
-                                    stats.updated += res.matchedCount
+                                stats.errors.push(`${match.slug || JSON.stringify(uniqueMatch)} exists ${existing.length} times (${existing.slice(0, 10).map(e => e._id).join(', ')}) - please delete the duplicates`)
+                            } else if (existing.length === 0) {
+                                existing = await col.find({_id}, {projection: {_id: 1}}).limit(1).toArray()
+                                if (existing.length > 0) {
+                                    Object.assign(set, uniqueMatch)
                                 }
-                                stats.errors.push(`${match.slug || JSON.stringify(uniqueMatch)} exists ${byUnique.length} times (${byUnique.map(e => e._id).join(', ')}), all updated - please delete the duplicates`)
-                                continue
-                            }
-                            if (byUnique.length === 1) {
-                                filter = {_id: byUnique[0]._id}
-                                exists = true
-                            } else if (await col.findOne({_id}, {projection: {_id: 1}})) {
-                                filter = {_id}
-                                Object.assign(set, uniqueMatch)
-                                exists = true
-                            } else {
-                                exists = false
                             }
                         } else {
-                            exists = !!(await col.findOne(match, {projection: {_id: 1}}))
+                            existing = await col.find(match, {projection: {_id: 1}}).limit(1).toArray()
                         }
 
-                        if (!exists && !createMissing) {
-                            stats.skipped++
+                        if (existing.length === 0) {
+                            if (!createMissing) {
+                                stats.skipped++
+                                continue
+                            }
+                            prepareCreate(set)
+                            await checkWrite(set, uniqueMatch)
+                            ops.push({label, op: {updateOne: {filter: match, update: {$set: set}, upsert: true}}})
                             continue
                         }
-                        ops.push({updateOne: {filter, update: {$set: set}, upsert: true}})
-                        opInfo.push({label, created: !exists})
+                        prepareUpdate(set)
+                        // written by _id: exactly the entries that were checked
+                        for (const {_id: existingId} of existing) {
+                            await checkWrite(set, uniqueMatch, existingId)
+                            ops.push({label, existingId, op: {updateOne: {filter: {_id: existingId}, update: {$set: set}}}})
+                        }
                     } catch (e) {
                         stats.errors.push(label + ': ' + e.message)
                     }
                 }
 
+                // without manage_other_users only own entries and those of the own groups, like GenericResolver.updateEntity
+                const updatableIds = await filterUpdatableIds({
+                    db, context, typeName: collection, ids: ops.filter(o => o.existingId).map(o => o.existingId)
+                })
+                ops = ops.filter(({label, existingId}) => {
+                    if (!existingId || updatableIds.has(String(existingId))) {
+                        return true
+                    }
+                    stats.errors.push(label + ': no permission to update')
+                    return false
+                })
+
                 const failed = new Set()
                 if (!dryRun && ops.length > 0) {
                     try {
-                        await col.bulkWrite(ops, {ordered: false})
+                        await col.bulkWrite(ops.map(o => o.op), {ordered: false})
                     } catch (e) {
                         const writeErrors = e.writeErrors || []
                         if (writeErrors.length === 0) {
@@ -620,13 +671,13 @@ export const systemResolver = (db) => ({
                         }
                         writeErrors.forEach(we => {
                             failed.add(we.index)
-                            stats.errors.push(opInfo[we.index].label + ': ' + (we.errmsg || we.message))
+                            stats.errors.push(ops[we.index].label + ': ' + (we.errmsg || we.message))
                         })
                     }
                 }
-                opInfo.forEach((info, index) => {
+                ops.forEach((o, index) => {
                     if (!failed.has(index)) {
-                        info.created ? stats.created++ : stats.updated++
+                        o.existingId ? stats.updated++ : stats.created++
                     }
                 })
             }
