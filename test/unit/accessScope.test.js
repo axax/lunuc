@@ -29,6 +29,7 @@ describe('accessScope', () => {
 
     it('allows only the operations of the scope', () => {
         expect(checkScopedOperation(files, parse('query{exportAllTypeFiles(aiGuide:true){name data}}'))).toBe(null)
+        expect(checkScopedOperation(files, parse('query{exportAllTypeFilesEntries{path hash}}'))).toBe(null)
         expect(checkScopedOperation(files, parse('mutation x($d:String!){importAllTypeFiles(data:$d,dryRun:true){created conflicts}}'))).toBe(null)
         expect(checkScopedOperation(files, parse('query{__typename me{username} cliInfo{protocol version}}'))).toBe(null)
         expect(checkScopedOperation(files, parse('mutation{setKeyValue(key:"a",value:"b"){key}}'))).toMatch(/setKeyValue/)

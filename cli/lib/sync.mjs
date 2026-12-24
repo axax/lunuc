@@ -4,7 +4,7 @@
 import fs from 'fs'
 import path from 'path'
 import {readZip, createZip} from './zip.mjs'
-import {exportAll, importAll} from './api.mjs'
+import {exportAll, importAll, listEntries} from './api.mjs'
 import {hashContent, readState, saveState, removeState} from './config.mjs'
 import {noProgress} from './progress.mjs'
 import {
@@ -13,28 +13,40 @@ import {
 } from './files.mjs'
 
 const isEntryFolder = name => !name.startsWith('_') && !name.includes('.')
+const typeFoldersOf = paths => [...new Set(paths.filter(p => p.includes('/')).map(typeOf))].filter(isEntryFolder).sort()
 
 /**
- * export of the server as {files: {path: Buffer}, folders: [type folders], entries: Set, guide: [path]}
+ * export of the server as {files: {path: Buffer}, folders: [type folders], entries: Set}
+ * @param entries only these entries (see exportAll)
  */
-export const fetchServerFiles = async (host, progress = noProgress) => {
+export const fetchServerFiles = async (host, {entries, aiGuide, progress = noProgress} = {}) => {
     const files = {}
     const mb = bytes => (bytes / 1e6).toFixed(1)
     progress.step('Server stellt die Dateien zusammen')
     let downloading = false
-    const zip = await exportAll(host, progress.enabled ? (received, total) => {
+    const onProgress = progress.enabled ? (received, total) => {
         if (!downloading) {
             downloading = true
             progress.step('Dateien herunterladen')
         }
         progress.detail(total ? `${mb(received)} / ${mb(total)} MB` : `${mb(received)} MB`)
-    } : undefined)
-    for (const f of readZip(zip)) {
+    } : undefined
+    for (const f of readZip(await exportAll(host, {entries, aiGuide, onProgress}))) {
         files[f.path] = f.content
     }
-    const folders = [...new Set(Object.keys(files).filter(p => p.includes('/')).map(typeOf))]
-        .filter(isEntryFolder).sort()
-    return {files, folders, entries: entryDirsOf(Object.keys(files))}
+    return {files, folders: typeFoldersOf(Object.keys(files)), entries: entryDirsOf(Object.keys(files))}
+}
+
+/**
+ * what the server has, without the content: {folders, entries: Set, hashes: {dir: hash}}. An older server can only
+ * send everything, then the result is the one of fetchServerFiles (files instead of hashes).
+ */
+const fetchServerEntries = async (host, progress) => {
+    progress.step('Änderungen auf dem Server suchen')
+    const list = await listEntries(host)
+    if (!list) return fetchServerFiles(host, {aiGuide: true, progress})
+    const hashes = Object.fromEntries(list.map(e => [e.path, e.hash]))
+    return {folders: typeFoldersOf(Object.keys(hashes)), entries: new Set(Object.keys(hashes)), hashes}
 }
 
 const readJsonBuffer = (buf, fallback) => {
@@ -46,6 +58,27 @@ const readJsonBuffer = (buf, fallback) => {
 }
 
 /**
+ * the baseline of a type folder or null. Without it a push could overwrite changes of the admin: if the file is not the
+ * one the cli has written (changed, removed), the hashes of its entries are forgotten, so that pull loads them again
+ */
+const readBaseline = (root, state, type) => {
+    const file = path.join(root, type, ZIP_STATE_FILE)
+    const content = fs.existsSync(file) ? fs.readFileSync(file) : null
+    if ((content ? hashContent(content) : undefined) !== (state.baselines || {})[type]) {
+        for (const dir of Object.keys(state.hashes || {})) {
+            if (typeOf(dir) === type) delete state.hashes[dir]
+        }
+    }
+    return content && readJsonBuffer(content, null)
+}
+
+const writeBaseline = (root, state, type, baseline) => {
+    const content = JSON.stringify(baseline, null, 1) + '\n'
+    writeFile(root, type + '/' + ZIP_STATE_FILE, content)
+    state.baselines = {...state.baselines, [type]: hashContent(content)}
+}
+
+/**
  * writes the given server entries into the project and updates the baselines:
  * - state.json: hashes of the written files
  * - <type>/_export-state.json: the server baseline of the written entries, the other entries keep
@@ -53,9 +86,10 @@ const readJsonBuffer = (buf, fallback) => {
  *   like "changed in the file" and overwrite the newer server version)
  * Files that already have the content of the server are not written again.
  * @param local the local files {path: Buffer} if they are already read
+ * @param hashes {dir: hash} of the server (pull). Not known after a push: the next pull loads these entries again
  * @returns [dir] the written entries
  */
-export const writeServerEntries = (root, server, dirs, state, {local = readLocalFilesOfEntries(root, dirs), progress = noProgress} = {}) => {
+export const writeServerEntries = (root, server, dirs, state, {local = readLocalFilesOfEntries(root, dirs), hashes = {}, progress = noProgress} = {}) => {
     const written = []
     const serverByDir = groupByDir(Object.keys(server.files)), localByDir = groupByDir(Object.keys(local))
     const idsByType = {}
@@ -85,16 +119,16 @@ export const writeServerEntries = (root, server, dirs, state, {local = readLocal
     for (const type of Object.keys(idsByType)) {
         const serverState = readJsonBuffer(server.files[type + '/' + ZIP_STATE_FILE] || Buffer.from(''), null)
         if (!serverState || !serverState.items) continue
-        const localPath = path.join(root, type, ZIP_STATE_FILE)
-        const localState = fs.existsSync(localPath) ? readJsonBuffer(fs.readFileSync(localPath), {}) : {}
-        const items = {...(localState.items || {})}
+        const items = {...(readBaseline(root, state, type) || {}).items}
         for (const id of idsByType[type]) {
             if (serverState.items[id]) {
                 items[id] = serverState.items[id]
             }
         }
-        writeFile(root, type + '/' + ZIP_STATE_FILE, JSON.stringify({...serverState, items}, null, 1) + '\n')
+        writeBaseline(root, state, type, {...serverState, items})
     }
+    state.hashes = state.hashes || {}
+    for (const dir of written) state.hashes[dir] = hashes[dir]
     return written
 }
 
@@ -142,11 +176,13 @@ const writeGuideFiles = (root, server) => {
 }
 
 /**
- * @returns {written: [dir], keptLocal: [dir], localOnly: [dir], emptied: all files of the last pull were gone}
+ * gets the entries that are new or changed on the server (force: all, also locally changed ones)
+ * @returns {written: [dir], unchanged: number of entries that did not have to be loaded, keptLocal: [dir],
+ *           localOnly: [dir], emptied: all files of the last pull were gone}
  */
 export const pull = async ({root, host, patterns, force = false, progress = noProgress}) => {
     const state = readState(root)
-    const server = await fetchServerFiles(host, progress)
+    const server = await fetchServerEntries(host, progress)
     const match = entryMatcher(patterns)
     progress.step('Lokale Dateien vergleichen')
     state.folders = [...new Set([...(state.folders || []), ...server.folders])].sort()
@@ -162,17 +198,24 @@ export const pull = async ({root, host, patterns, force = false, progress = noPr
 
     const selected = [...server.entries].filter(match).sort()
     const keptLocal = force ? [] : selected.filter(dir => changed.has(dir))
-    const toWrite = selected.filter(dir => keptLocal.indexOf(dir) < 0)
+    // same hash as at the last pull and not changed here: the files are those of the server
+    state.folders.forEach(type => readBaseline(root, state, type))
+    const known = entryDirsOf(Object.keys(state.files)), {hashes = {}} = state
+    const upToDate = new Set(server.hashes && !force ? selected.filter(dir => known.has(dir) && !changed.has(dir) && hashes[dir] === server.hashes[dir]) : [])
+    const toLoad = selected.filter(dir => force || !(changed.has(dir) || upToDate.has(dir)))
+    const loaded = server.files ? server :
+        await fetchServerFiles(host, {entries: toLoad.length < server.entries.size ? toLoad : undefined, aiGuide: true, progress})
 
-    state.guide = {...state.guide, ...writeGuideFiles(root, server)}
-    const written = writeServerEntries(root, server, toWrite, state, {local, progress})
+    state.guide = {...state.guide, ...writeGuideFiles(root, loaded)}
+    // an entry can be deleted between the two requests: the next pull reports it
+    const toWrite = toLoad.filter(dir => loaded.entries.has(dir))
+    const written = writeServerEntries(root, loaded, toWrite, state, {local, hashes: server.hashes, progress})
 
     // entries of earlier pulls that the export no longer has (deleted or renamed on the server)
-    const known = entryDirsOf(Object.keys(state.files))
     const localOnly = [...known].filter(dir => match(dir) && !server.entries.has(dir) && !changed.has(dir))
 
     saveState(root, state)
-    return {written, keptLocal, localOnly, emptied, folders: server.folders}
+    return {written, unchanged: upToDate.size, keptLocal, localOnly, emptied, folders: server.folders}
 }
 
 /**
@@ -294,13 +337,16 @@ export const classifyResult = (root, entries, result) => {
  * @returns {refreshed: [dir], moved: [{from, to}], missing: [dir]}
  */
 export const refreshAfterPush = async ({root, host, entries, classified, progress = noProgress}) => {
-    const server = await fetchServerFiles(host, progress)
+    const deleted = classified.deleted || []
+    const skip = new Set([...classified.conflicts, ...classified.failed, ...deleted])
+    const pushed = [...entries.keys()].filter(dir => !skip.has(dir))
+    // folder and name: the server may have another folder for a new page (from the slug)
+    const names = [...new Set(pushed.flatMap(dir => [dir, classified.labels.get(dir)]))]
+    const server = pushed.length ? await fetchServerFiles(host, {entries: names, progress}) : {files: {}, folders: [], entries: new Set()}
     const state = readState(root)
-    const removed = removeDeletedEntries(root, state, classified.deleted || [])
-    const skip = new Set([...classified.conflicts, ...classified.failed, ...removed])
+    const removed = removeDeletedEntries(root, state, deleted)
     const toWrite = [], moved = [], missing = []
-    for (const dir of entries.keys()) {
-        if (skip.has(dir)) continue
+    for (const dir of pushed) {
         if (server.entries.has(dir)) {
             toWrite.push(dir)
             continue
@@ -349,12 +395,10 @@ const removeDeletedEntries = (root, state, dirs) => {
         }
     }
     for (const type of Object.keys(idsByType)) {
-        const localPath = path.join(root, type, ZIP_STATE_FILE)
-        if (!fs.existsSync(localPath)) continue
-        const localState = readJsonBuffer(fs.readFileSync(localPath), null)
+        const localState = readBaseline(root, state, type)
         if (!localState || !localState.items) continue
         idsByType[type].forEach(id => delete localState.items[id])
-        writeFile(root, type + '/' + ZIP_STATE_FILE, JSON.stringify(localState, null, 1) + '\n')
+        writeBaseline(root, state, type, localState)
     }
     return dirs
 }

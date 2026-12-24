@@ -8,13 +8,15 @@
 import path from 'path'
 import {promises as fs} from 'fs'
 import {getVcs} from '../util/vcs/index.mjs'
+import {splitDiff, compactDiff} from '../util/vcs/compactDiff.mjs'
 import {gitAuth, credentialInfo, setCredential} from '../util/vcs/credentials.mjs'
 import {checkFileAccess, getSpaces, resolvePath, isBinary, MAX_EDIT_SIZE} from './files.mjs'
 
 const MAX_MESSAGE_LENGTH = 10000
 const MAX_GRAPH = 500
-const MAX_DIFF_TEXT = 40000
-const MAX_UNTRACKED_LINES = 200
+// diff for the ai commit message: a longer one takes noticeably longer (local models) without a better message
+const MAX_DIFF_TEXT = 12000
+const MAX_NEW_FILES = 100
 
 const HASH_REGEX = /^[0-9a-f]{40}([0-9a-f]{24})?$/
 // commit of the history (full or abbreviated hash), optionally its first parent (^)
@@ -57,6 +59,17 @@ const checkRef = (ref) => {
     return ref
 }
 
+// first bytes of a file, enough for the shortened diff
+const readStart = async (abs) => {
+    const handle = await fs.open(abs, 'r')
+    try {
+        const {buffer, bytesRead} = await handle.read(Buffer.alloc(MAX_DIFF_TEXT), 0, MAX_DIFF_TEXT, 0)
+        return buffer.subarray(0, bytesRead)
+    } finally {
+        await handle.close()
+    }
+}
+
 // diff of the selected files (base of the ai commit message), new files with their content, shortened
 const diffText = async (root, vcs, paths) => {
     const status = await vcs.status(root)
@@ -68,15 +81,14 @@ const diffText = async (root, vcs, paths) => {
         if (entry) return entry.index === '?'
         return [...byPath.keys()].some(k => byPath.get(k).index === '?' && f.indexOf(k + '/') === 0)
     }
-    let text = await vcs.diff(root, files.filter(f => byPath.has(f) && !isNew(f)), status.initial)
-    for (const f of files.filter(isNew)) {
-        if (text.length > MAX_DIFF_TEXT) break
-        const content = await fs.readFile(path.join(root, f), 'utf8').catch(() => '')
-        const lines = content.split('\n')
-        text += `\n--- /dev/null\n+++ b/${f} (new file)\n` + lines.slice(0, MAX_UNTRACKED_LINES).map(l => '+' + l).join('\n') +
-            (lines.length > MAX_UNTRACKED_LINES ? `\n+... (${lines.length - MAX_UNTRACKED_LINES} more lines)` : '')
-    }
-    return text.length > MAX_DIFF_TEXT ? text.substring(0, MAX_DIFF_TEXT) + '\n... (diff shortened)' : text
+    const [text, added] = await Promise.all([
+        vcs.diff(root, files.filter(f => byPath.has(f) && !isNew(f)), status.initial),
+        Promise.all(files.filter(isNew).slice(0, MAX_NEW_FILES).map(async f => {
+            const start = await readStart(path.join(root, f)).catch(() => Buffer.alloc(0))
+            return `diff b/${f} (new file)\n` + (isBinary(start) ? '(binary)' : start.toString('utf8').replace(/^/gm, '+'))
+        }))
+    ])
+    return compactDiff([...splitDiff(text), ...added], MAX_DIFF_TEXT)
 }
 
 // copies of the files before a discard (only files on disk: a missing file has nothing to keep)

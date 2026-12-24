@@ -27,7 +27,9 @@ const IMPORT_BATCH_SIZE = 500
 import {setPropertyByPath} from '../../client/util/json.mjs'
 import Hook from '../../util/hook.cjs'
 import {createAllIndexes} from '../index/indexes.mjs'
-import {getTypeFilesTypes, exportTypeFiles, importTypeFiles, getExportAllSources, exportAllTypeFiles, importAllTypeFiles} from '../util/typeFiles.mjs'
+import {
+    getTypeFilesTypes, exportTypeFiles, importTypeFiles, getExportAllSources, listAllTypeFilesEntries, exportAllTypeFiles, importAllTypeFiles
+} from '../util/typeFiles.mjs'
 import jwt from 'jsonwebtoken'
 import {SECRET_KEY} from '../constants/index.mjs'
 import {MONGO_URL} from '../database.mjs'
@@ -98,8 +100,12 @@ export const systemResolver = (db) => ({
         exportAllTypeFilesSources: async ({}, {context}) => {
             return getExportAllSources({db, context})
         },
-        exportAllTypeFiles: async ({aiGuide}, {context}) => {
-            return exportAllTypeFiles({db, context, aiGuide: !!aiGuide})
+        // the entries without their content, so that the cli only exports what has changed
+        exportAllTypeFilesEntries: async ({}, {context}) => {
+            return listAllTypeFilesEntries({db, context})
+        },
+        exportAllTypeFiles: async ({aiGuide, entries}, {context}) => {
+            return exportAllTypeFiles({db, context, aiGuide: !!aiGuide, entries})
         },
         killRun: async ({id}, {context}) => {
             await checkExecOwner(db, context, id)

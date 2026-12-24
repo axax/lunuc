@@ -103,6 +103,13 @@ export const systemSchemaRaw = `
         folder: String
     }
 
+    type TypeFilesEntry{
+        # folder of the type / folder of the entry
+        path: String
+        # changes with the content of the entry
+        hash: String
+    }
+
     type TypeFilesImportResult{
         created: Int
         updated: Int
@@ -234,7 +241,8 @@ export const systemSchemaRaw = `
         typeFilesTypes: [String]
         exportTypeFiles(type: String!, ids: [ID]!, aiGuide: Boolean): TypeFilesExport
         exportAllTypeFilesSources: [TypeFilesSource]
-        exportAllTypeFiles(aiGuide: Boolean): TypeFilesExport
+        exportAllTypeFilesEntries: [TypeFilesEntry]
+        exportAllTypeFiles(aiGuide: Boolean, entries: [String!]): TypeFilesExport
     }
     
       

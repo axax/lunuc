@@ -119,7 +119,7 @@ const expandFolders = async (root, paths) => {
     return [...new Set(result)]
 }
 
-const diff = (root, files) => files.length ? hg(root, ['diff', '--git', ...literal(files)], {timeout: 20000}) : Promise.resolve('')
+const diff = (root, files) => files.length ? hg(root, ['diff', '--git', '-U', '1', ...literal(files)], {timeout: 20000}) : Promise.resolve('')
 
 const commit = async (root, {files, message, amend}) => {
     if (files.length) {

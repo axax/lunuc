@@ -40,7 +40,7 @@ const scopes = {
             // who am I, which cli version the server delivers (lunuc cli)
             'me', 'cliInfo',
             // export / import of everything (api/util/typeFiles.mjs)
-            'exportAllTypeFilesSources', 'exportAllTypeFiles', 'importAllTypeFiles',
+            'exportAllTypeFilesSources', 'exportAllTypeFilesEntries', 'exportAllTypeFiles', 'importAllTypeFiles',
             // per type
             'typeFilesTypes', 'exportTypeFiles', 'importTypeFiles',
             // pages with collection version (extensions/cms)

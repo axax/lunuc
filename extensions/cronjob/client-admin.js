@@ -28,6 +28,24 @@ const RunningCronJobs = (props) => <Async {...props}
 const CronJobCell = (props) => <Async {...props} asyncKey="CronJobCell"
                                        load={() => import(/* webpackChunkName: "admin" */ './components/CronJobCell')}/>
 
+const CmsViewContainer = (props) => <Async {...props}
+                                            load={() => import(/* webpackChunkName: "admin" */ '../cms/containers/CmsViewContainer')}/>
+
+// pseudo field that renders the page system/info in its own tab, it is not part of the type and never saved.
+// A tab panel is only rendered when it is active, so the page is loaded when the tab is opened
+const SYSTEM_INFO_FIELD = 'systemInfo__'
+const SYSTEM_INFO_PROPS = {title: 'Server'}
+
+// the cms page has an input: Enter must not submit the surrounding edit form
+const preventSubmit = e => {
+    if (e.key === 'Enter' && e.target.tagName === 'INPUT') {
+        e.preventDefault()
+    }
+}
+
+// space between the row with the switches and the label of the next field
+const SWITCH_SPACER = <div key="switchSpacer" style={{height: '1rem'}}/>
+
 // shorter column titles for the list
 const COLUMN_TITLES = {
     expression: 'CronJob.list.col.expression',
@@ -301,7 +319,15 @@ export default () => {
 
     Hook.on('TypeCreateEditFormFields', ({type, formFields, dataToEdit}) => {
         if (type === 'CronJob') {
-            formFields.execfilter.extraAfter = <iframe style={{marginTop:'2rem',height:'35rem',border:'none', width:'100%'}} src="/system/info"></iframe>//<a target='_blank' href="/system/info">System Properties</a>
+            if (formFields.workerThread) {
+                formFields.workerThread.extraAfter = SWITCH_SPACER
+            }
+            formFields[SYSTEM_INFO_FIELD] = {
+                name: SYSTEM_INFO_FIELD,
+                uitype: 'cronJobSystemInfo',
+                tab: 'CronJob.tab.systemInfo',
+                label: ''
+            }
             if (formFields.expression) {
                 formFields.expression.uitype = 'cronExpression'
                 formFields.expression.fullWidth = true
@@ -320,6 +346,17 @@ export default () => {
                                                     readOnly={field.readOnly || field.uiReadOnly}
                                                     onBlur={this.handleBlur}
                                                     onChange={newValue => this.handleInputChange({target: {name: fieldKey, value: newValue}})}/>
+        } else if (field.uitype === 'cronJobSystemInfo') {
+            result.component = <div key={fieldKey} onKeyDown={preventSubmit}>
+                <CmsViewContainer slug="system/info" dynamic={true} user={_app_.user} _props={SYSTEM_INFO_PROPS}/>
+            </div>
+        }
+    })
+
+    Hook.on('TypeCreateEditBeforeSave', function ({type, editedData, optimisticData}) {
+        if (type === 'CronJob') {
+            if (editedData) delete editedData[SYSTEM_INFO_FIELD]
+            if (optimisticData) delete optimisticData[SYSTEM_INFO_FIELD]
         }
     })
 

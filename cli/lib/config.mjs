@@ -5,6 +5,8 @@
  *   <project>/.lunuc/project.json      {host}
  *   <project>/.lunuc/state.json        {files: {path: sha1}} - the files as of the last pull / push,
  *                                       guide: {path: sha1} - AGENTS.md, _lunuc/ ... as written by pull
+ *                                       hashes: {entry: hash} - of the server at the last pull, to load only changes
+ *                                       baselines: {type folder: sha1} - _export-state.json as written by the cli
  */
 import fs from 'fs'
 import os from 'os'

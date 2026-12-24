@@ -33,6 +33,7 @@ import {
     ZIP_EXPORT_STATE_FILE, createZipExportStateFile
 } from '../../../api/util/exportState.mjs'
 import {
+    cmsPageFolders,
     cmsPagesToFiles,
     filesToCmsPages,
     slugToFolder,
@@ -167,9 +168,10 @@ export const cmsPagesToExportStateFile = (pages) => {
 
 /**
  * page files + baseline for the conflict check of the import
+ * @param options see cmsPagesToFiles
  */
-export const cmsPagesToZipFiles = (pages) => {
-    const files = cmsPagesToFiles(pages)
+export const cmsPagesToZipFiles = (pages, options) => {
+    const files = cmsPagesToFiles(pages, options)
     if (pages.length > 0) {
         files.push(cmsPagesToExportStateFile(pages))
     }
@@ -786,9 +788,10 @@ export const cmsPageTypeFilesHandler = {
     entryName: (metaFile) => metaFile.path.endsWith(CMS_PAGE_META_FILE) ? JSON.parse(metaFile.content).slug : null,
     // the zip carries a baseline (_export-state.json), typeFiles.mjs passes it to importFiles
     supportsBaseline: true,
-    exportFiles: async ({db, context, ids, all}) => {
+    entryList: {fields: ['slug'], sort: {slug: 1}, ignored: () => CMS_PAGE_RUNTIME_FIELDS, folders: cmsPageFolders, name: 'slug'},
+    exportFiles: async ({db, context, ids, all, folders}) => {
         const pages = await getCmsPagesForExport({db, context, ...(all ? {filter: {}} : {ids})})
-        return cmsPagesToZipFiles(pages)
+        return cmsPagesToZipFiles(pages, folders && {folders: pages.map(page => folders.get(page._id))})
     },
     importFiles: async ({db, context, files, dryRun, createMissing, baseline, force}) => {
         const {slugs, ...result} = await importCmsPageFiles({db, context, files, createMissing, dryRun, baseline, force})

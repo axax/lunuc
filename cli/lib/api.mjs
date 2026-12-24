@@ -146,8 +146,28 @@ export const whoami = async (host, options) => {
     return data.me && data.me.username
 }
 
-export const exportAll = async (host, onProgress) => {
-    const data = await graphql(host, 'query exportAllTypeFiles($aiGuide:Boolean){exportAllTypeFiles(aiGuide:$aiGuide){name count data}}', {aiGuide: true}, {onProgress})
+// servers with an older cli can only export everything
+const ENTRIES_VERSION = '0.6.0'
+const exportsEntries = async (host) => !isNewerVersion(ENTRIES_VERSION, (await checkServer(host)).version)
+
+/**
+ * the entries of the server without their content: [{path: 'cmspages/home', hash}], the hash changes with the content.
+ * null if the server is too old
+ */
+export const listEntries = async (host) => {
+    if (!await exportsEntries(host)) return null
+    return (await graphql(host, '{exportAllTypeFilesEntries{path hash}}')).exportAllTypeFilesEntries
+}
+
+/**
+ * @param entries only these ("cmspages/<folder or slug>"). Without it, or from an older server: everything
+ * @param aiGuide with AGENTS.md, _lunuc/ ...
+ * @returns zip
+ */
+export const exportAll = async (host, {entries, aiGuide = false, onProgress} = {}) => {
+    const data = entries && await exportsEntries(host) ?
+        await graphql(host, 'query exportAllTypeFiles($aiGuide:Boolean,$entries:[String!]){exportAllTypeFiles(aiGuide:$aiGuide,entries:$entries){name count data}}', {aiGuide, entries}, {onProgress}) :
+        await graphql(host, 'query exportAllTypeFiles($aiGuide:Boolean){exportAllTypeFiles(aiGuide:$aiGuide){name count data}}', {aiGuide}, {onProgress})
     return Buffer.from(data.exportAllTypeFiles.data, 'base64')
 }
 

@@ -3,7 +3,7 @@
  * lunuc cli - edit pages, cronjobs, hooks and apis of a lunuc site as local files.
  *
  *   lunuc login <host> [--token]     sign in (browser, or token from the profile)
- *   lunuc pull [pattern...]          get the files (only entries without local changes)
+ *   lunuc pull [pattern...]          get what is new or changed (only entries without local changes)
  *   lunuc status [pattern...]        local changes since the last pull / push
  *   lunuc push [pattern...]          preview, confirm, import (conflicts are never overwritten)
  *   lunuc init [host] [folder]       login, pull and connect Claude Code (MCP) in one step
@@ -38,7 +38,8 @@ const HELP = `lunuc ${VERSION} - lunuc-Seiten, CronJobs, Hooks und APIs als Date
   lunuc login <host> [--token]     anmelden (Browser, oder Token aus dem Profil)
   lunuc logout [host]              lokale Anmeldung entfernen
   lunuc whoami                     angemeldeter Benutzer
-  lunuc pull [muster…] [--host h]  Dateien holen (lokal geänderte Einträge bleiben, ausser --force)
+  lunuc pull [muster…] [--host h]  neue und geänderte Einträge holen (lokal geänderte bleiben)
+        --force      alle neu holen, auch lokal geänderte (die lokalen Änderungen gehen verloren)
   lunuc status [muster…]           lokale Änderungen seit dem letzten pull / push
   lunuc push [muster…]             Vorschau, bestätigen, importieren
         --yes        ohne Rückfrage     --dry-run   nur Vorschau
@@ -319,7 +320,7 @@ const pullFiles = async ({root, host, patterns = [], force = false, print = fals
         return pull({root, host, patterns, force, progress})
     })
     if (result.emptied) log('Der Ordner war geleert - die Dateien werden neu geholt.')
-    log(`✓ ${result.written.length} Einträge von ${host} geholt (${result.folders.join(', ')})`)
+    log(`✓ ${result.written.length} Einträge von ${host} geholt${result.unchanged ? `, ${result.unchanged} unverändert` : ''} (${result.folders.join(', ')})`)
     for (const dir of result.keptLocal) {
         log(`  lokal geändert, nicht überschrieben: ${dir}   (erst pushen, oder lunuc pull ${dir} --force)`)
     }

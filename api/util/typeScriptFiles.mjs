@@ -175,9 +175,26 @@ const assertInside = (root, target) => {
 }
 
 /**
+ * the folder of every item in the export, in the order of the items (needs _id and the folderFields)
+ */
+export const typeItemFolders = (type, items) => {
+    const usedFolders = {}
+    return items.map(item => {
+        let folder = folderForItem(item, TYPE_SCRIPT_DEFINITIONS[type])
+        if (usedFolders[folder]) {
+            // same name twice: the id keeps the folder stable between exports
+            folder = folder + '_' + item._id.toString()
+        }
+        usedFolders[folder] = true
+        return folder
+    })
+}
+
+/**
+ * @param folders folder of every item if the items are only a part of the export (see typeItemFolders)
  * @returns [{path, content, _id}] - one meta.json and the script files per item
  */
-export const typeItemsToFiles = (type, items) => {
+export const typeItemsToFiles = (type, items, {folders} = {}) => {
     const definition = TYPE_SCRIPT_DEFINITIONS[type]
     if (!definition) {
         throw new Error(`no script definition for type ${type}`)
@@ -185,16 +202,11 @@ export const typeItemsToFiles = (type, items) => {
     const scriptFields = definition.scripts.map(s => s.field)
     const secretFields = definition.secretFields || []
     const ignored = ignoredFields(type)
-    const usedFolders = {}
+    const itemFolders = folders || typeItemFolders(type, items)
     const files = []
 
-    items.forEach(item => {
-        let folder = folderForItem(item, definition)
-        if (usedFolders[folder]) {
-            // same name twice: the id keeps the folder stable between exports
-            folder = folder + '_' + item._id.toString()
-        }
-        usedFolders[folder] = true
+    items.forEach((item, i) => {
+        const folder = itemFolders[i]
 
         const meta = {_id: item._id.toString()}
         Object.keys(item).forEach(key => {

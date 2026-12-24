@@ -129,11 +129,11 @@ const expandFolders = async (root, paths) => {
     return [...new Set(result)]
 }
 
-// diff of tracked files (new files are added by the caller)
+// diff of tracked files with one line of context (new files are added by the caller)
 const diff = async (root, files, initial) => {
     if (!files.length) return ''
     const base = initial ? ['diff', '--cached'] : ['diff', 'HEAD']
-    return git(root, ['--literal-pathspecs', ...base, '--no-color', '-M', '--', ...files], {timeout: 20000})
+    return git(root, ['--literal-pathspecs', ...base, '--no-color', '-M', '-U1', '--', ...files], {timeout: 20000})
 }
 
 // is the last commit part of the remote branch (as of the last fetch)? false without upstream

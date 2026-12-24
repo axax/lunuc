@@ -8,6 +8,8 @@ Pages, scripts and definitions live in the database. Three ways exchange them as
 | ZIP | Admin > System > Export / Import, GraphQL `exportAllTypeFiles` / `importAllTypeFiles` | `_export-state.json` per type folder |
 | lunuc cli (`lunuc pull` / `push`), uses the ZIP api | `cli/README.md` | `_export-state.json` |
 
+A part of the export: `exportAllTypeFiles(entries: ["cmspages/home", "cronjobs/System__Foo"])` returns the same files as the export of everything, only for these entries (folder, or the name in the import result). `exportAllTypeFilesEntries` lists all entries with a hash of their content, computed by MongoDB without loading them. A type registered with `registerTypeFiles` needs `entryList` for this, otherwise it is exported as a whole and filtered.
+
 `dbscripts/` is only an export: gitignored, one per host, may be missing or outdated. The database is the source of truth.
 
 ## Files

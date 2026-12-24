@@ -174,10 +174,9 @@ const StyledCommit = styled('div')(({theme}) => ({
     padding: '0.75rem',
     borderTop: `1px solid ${theme.palette.divider}`,
     '& [data-buttons]': {display: 'flex', gap: '0.5rem', flexWrap: 'wrap'},
-    '& [data-message]': {position: 'relative'},
-    // ai button inside the message field (bottom right)
-    '& [data-ai]': {position: 'absolute', right: '0.25rem', bottom: '0.25rem'},
-    '& [data-message] textarea': {paddingRight: '1.75rem'},
+    // ai button inside the message field (bottom right), relative to the input: independent of the theme's margins
+    '& [data-ai]': {position: 'absolute', right: '0.375rem', bottom: '0.375rem', lineHeight: 0},
+    '& textarea': {paddingRight: '1.5rem'},
     '& .MuiFormControlLabel-root': {margin: '-0.375rem 0', fontSize: '0.8125rem'},
     '& .MuiFormControlLabel-label': {fontSize: '0.8125rem'},
     '& [data-inline]': {padding: 0, border: 0},
@@ -185,15 +184,17 @@ const StyledCommit = styled('div')(({theme}) => ({
 }))
 
 // ai commit message (client/util/llmChat.mjs)
-const COMMIT_PROMPT = 'Write a git commit message for the following changes.\n' +
+const COMMIT_PROMPT = 'Write a git commit message for the changes of the user.\n' +
     'Rules: first line in English, imperative mood, at most 72 characters, no period at the end. ' +
     'If the change is not trivial: a blank line and up to 5 short bullet points ("- ..."). ' +
-    'Reply with the commit message only: no explanation, no quotes, no code fences.\n\n'
+    'Reply with the commit message only: no explanation, no quotes, no code fences.'
 
-const suggestMessage = async (diff) => {
-    const content = await askLlm(COMMIT_PROMPT + diff)
-    if (!content) throw new Error('system/llm: ' + tr('git.aiEmpty'))
-    return content.replace(/^```[a-z]*\n?|```$/gm, '').trim()
+const cleanMessage = (text) => text.replace(/^```[a-z]*\n?|```$/gm, '').trim()
+
+const suggestMessage = async (diff, {onText, signal}) => {
+    const message = cleanMessage(await askLlm(diff, {system: COMMIT_PROMPT, signal, onText: text => onText(cleanMessage(text))}))
+    if (!message) throw new Error('system/llm: ' + tr('git.aiEmpty'))
+    return message
 }
 
 // new folder: one entry "dir/" for all its files (git status --untracked-files=normal)
@@ -231,6 +232,8 @@ const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, o
         if (revision && onCommitted) onCommitted()
     }, [revision])
     const messageRef = useRef(message)
+    // running ai suggestion, stopped when the space changes or the panel is closed
+    const aiRef = useRef(null)
 
     useEffect(() => {
         const draft = readMessage(space)
@@ -239,6 +242,7 @@ const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, o
         setExcluded(new Set())
         setDiscards(readDiscards(space))
         setShowDiscards(false)
+        return () => aiRef.current && aiRef.current.abort()
     }, [space])
 
     const files = status ? status.files : []
@@ -316,12 +320,22 @@ const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, o
     const generateMessage = () => {
         if (busy || !selected.length) return
         const paths = selected.reduce((all, f) => f.origPath ? [...all, f.path, f.origPath] : [...all, f.path], [])
+        const controller = new AbortController(), {signal} = controller
+        aiRef.current = controller
         setBusy('ai')
         client.query({query: GIT_DIFF_TEXT_QUERY, fetchPolicy: 'no-cache', variables: {space, paths}})
-            .then(response => suggestMessage(response.data.gitDiffText || ''))
-            .then(text => changeMessage(text))
-            .catch(e => showError(tr('git.aiError', {message: errorMessage(e)})))
-            .finally(() => setBusy(null))
+            // the text appears while it is written, only the complete one is stored
+            .then(response => suggestMessage(response.data.gitDiffText || '', {signal, onText: text => !signal.aborted && text && setMessage(text)}))
+            .then(text => !signal.aborted && changeMessage(text))
+            .catch(e => {
+                if (signal.aborted) return
+                setMessage(messageRef.current)
+                showError(tr('git.aiError', {message: errorMessage(e)}))
+            })
+            .finally(() => {
+                aiRef.current = null
+                setBusy(null)
+            })
     }
 
     // adds the file or its folder to the .gitignore (untracked files only disappear from the list then)
@@ -546,7 +560,6 @@ const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, o
         </StyledDiscards>}
 
         <StyledCommit>
-            <div data-message>
             <TextField size="small" fullWidth multiline minRows={2} maxRows={8}
                        placeholder={tr('git.messagePlaceholder')}
                        value={message}
@@ -556,14 +569,16 @@ const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, o
                                e.preventDefault()
                                commit(e.shiftKey)
                            }
-                       }}/>
-                <Tooltip title={tr('git.aiMessage')}>
-                    <span data-ai><IconButton size="small" aria-label={tr('git.aiMessage')} disabled={!!busy || !selected.length}
-                                              onClick={generateMessage}>
-                        {busy === 'ai' ? <CircularProgress size={16}/> : <AutoAwesomeIcon fontSize="small"/>}
-                    </IconButton></span>
-                </Tooltip>
-            </div>
+                       }}
+                       slotProps={{input: {
+                           readOnly: busy === 'ai',
+                           endAdornment: <Tooltip title={tr('git.aiMessage')}>
+                               <span data-ai><IconButton size="small" aria-label={tr('git.aiMessage')} disabled={!!busy || !selected.length}
+                                                         onClick={generateMessage}>
+                                   {busy === 'ai' ? <CircularProgress size={16}/> : <AutoAwesomeIcon fontSize="small"/>}
+                               </IconButton></span>
+                           </Tooltip>
+                       }}}/>
             {!status.initial && <Tooltip title={pushed ? tr('git.amendPushed') : ''}>
                 <FormControlLabel disabled={pushed}
                                   control={<Checkbox size="small" checked={amend} onChange={(e) => toggleAmend(e.target.checked)}/>}

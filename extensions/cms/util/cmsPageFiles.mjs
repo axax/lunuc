@@ -164,13 +164,12 @@ export const cmsPageToFiles = (page, {folder} = {}) => {
 }
 
 /**
- * @returns [{path, content}] for several pages incl. README.md. Pages whose folder
+ * the folder of every page, in the order of the pages (needs only the slug). Pages whose folder
  * would collide get a numeric suffix
  */
-export const cmsPagesToFiles = (pages, {readme = true} = {}) => {
-    const files = []
+export const cmsPageFolders = (pages) => {
     const usedFolders = {}
-    pages.forEach(page => {
+    return pages.map(page => {
         let folder = slugToFolder(page.slug)
         if (usedFolders[folder]) {
             let i = 2
@@ -178,8 +177,17 @@ export const cmsPagesToFiles = (pages, {readme = true} = {}) => {
             folder = folder + '_' + i
         }
         usedFolders[folder] = true
-        files.push(...cmsPageToFiles(page, {folder}))
+        return folder
     })
+}
+
+/**
+ * @param folders folder of every page if the pages are only a part of the export
+ * @returns [{path, content}] for several pages incl. README.md
+ */
+export const cmsPagesToFiles = (pages, {readme = true, folders = cmsPageFolders(pages)} = {}) => {
+    const files = []
+    pages.forEach((page, i) => files.push(...cmsPageToFiles(page, {folder: folders[i]})))
     if (readme && pages.length > 0) {
         files.push({path: 'README.md', content: README})
     }

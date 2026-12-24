@@ -87,7 +87,7 @@ lunuc push                         # preview, confirm, import
 | `lunuc login <host>` | Sign in through the browser. Without a browser: `lunuc login <host> --token` (token from Profile → Zugriffstokens, or `LUNUC_TOKEN`). |
 | `lunuc logout [host]` | Removes the local credential. The token stays valid until it expires - revoke it in the profile. |
 | `lunuc whoami` | User of the current project. |
-| `lunuc pull [pattern…]` | Gets the files. Entries with local changes are **not** overwritten (`--force` does). If all files of the last pull are gone (emptied folder), everything is fetched again. Creates the project on the first pull (`--host`, or the only host you are logged in to). |
+| `lunuc pull [pattern…]` | Gets the entries that are new or changed on the server since the last pull. Entries with local changes are **not** overwritten. `--force` gets all of them again, also the locally changed ones (these changes are lost). If all files of the last pull are gone (emptied folder), everything is fetched again. Creates the project on the first pull (`--host`, or the only host you are logged in to). |
 | `lunuc status [pattern…]` | Local changes per entry (M modified, A added, D deleted). |
 | `lunuc push [pattern…]` | Dry run, confirmation, import. Only changed entries are sent. `--yes` without question, `--dry-run` only the preview, `--force` overwrites conflicts. Deleting entries and `--force` are always asked in the terminal, `--yes` is not enough; without a terminal nothing is imported (exit code 3). |
 | `lunuc confirm-push [pattern…]` | Like `push`, but `--yes` also covers deleting entries and `--force` (scripts, agents after the user agreed). |
@@ -122,6 +122,9 @@ lunuc query Log --since 7d --all --json > logs.json      # all pages (max. 10000
   that address. The token is stored in `~/.config/lunuc/credentials.json` (mode 600), never in the project.
 - **Scope `lunuc:files`**: the token can only export and import files - with the rights of your user.
   Server code (`serverScript`, `dataResolver`) is only imported if your role may change it.
+- **Only what is needed**: `pull` asks for the list of the entries with a hash of their content and loads those whose hash
+  is not the one of the last pull, `push` loads the pushed entries again. After an update of the server the next pull
+  loads everything once. A server with a cli before 0.6.0 can't do this, it always sends everything.
 - **Conflicts**: every type folder has an `_export-state.json` (state of the server at the last pull).
   If a field was changed locally *and* in the admin since then, the import reports a conflict and keeps
   the admin version. `lunuc pull <entry> --force` gets the server version (save your changes first),
