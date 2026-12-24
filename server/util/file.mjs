@@ -255,17 +255,13 @@ const rememberPreloadComponents = (key, specs) => {
     preloadComponentsByPage.set(key, specs)
 }
 
-// identifies an include / a preloaded component, props = props.$ as json
-const includeKey = ({slug, props}) => slug + '|' + (props || '')
-
 // Components that are preloaded into the html are removed from the `includes` of the page
 // (option "include" of a Cms component, extensions/cms/util/cmsIncludes.mjs), otherwise they would be
 // in the html twice. A marker without data stays, so the client knows that the component is
 // in its cache and does not request it again with the next page (meta.includes in withCms.js).
 // Returns true if the includes were changed
-// preloadedKeys: includeKey of the preloaded components
-export const removePreloadedIncludes = (cmsPage, preloadedKeys) => {
-    if (!cmsPage || !cmsPage.includes || preloadedKeys.length === 0) {
+export const removePreloadedIncludes = (cmsPage, preloadedSlugs) => {
+    if (!cmsPage || !cmsPage.includes || preloadedSlugs.length === 0) {
         return false
     }
     try {
@@ -275,7 +271,8 @@ export const removePreloadedIncludes = (cmsPage, preloadedKeys) => {
         }
         let changed = false
         includes.forEach(include => {
-            if (include && include.cmsPage && preloadedKeys.indexOf(includeKey(include)) >= 0) {
+            // preloaded components have no props (findPreloadComponents)
+            if (include && include.cmsPage && !include.props && preloadedSlugs.indexOf(include.slug) >= 0) {
                 include.cmsPage = null
                 changed = true
             }
@@ -293,10 +290,9 @@ export const removePreloadedIncludes = (cmsPage, preloadedKeys) => {
 // Cms components at the root of a template (parsed) that are rendered unconditionally, plus the Cms
 // components directly inside them (children of the layout, e.g. the content of the page - they are part
 // of the page template and are requested right after the layout). Each one requests exactly
-// {dynamic: true, slug} - with props.$ also {props}, with urlSensitiv 'full' / true also {query} of the url
-// (getGqlVariables in cmsView.mjs) - the same variables (= cache key) the client uses.
-// Returns [{slug, query, props}], query = true when the url query belongs to the variables,
-// props = props.$ as json (missing without props.$)
+// {dynamic: true, slug} - with urlSensitiv 'full' / true also {query} of the url (getGqlVariables in
+// cmsView.mjs) - the same variables (= cache key) the client uses.
+// Returns [{slug, query}], query = true when the url query belongs to the variables
 const URL_SENSITIV_VALUES = ['full', true]
 const preloadSpecOf = (item) => {
     if (!item || item.t !== 'Cms' || !item.p ||
@@ -310,31 +306,21 @@ const preloadSpecOf = (item) => {
     if (typeof slug !== 'string' || !slug || slug.includes('${') || slug.startsWith('@')) {
         return null
     }
-    if (props !== undefined && (props === null || typeof props !== 'object')) {
-        return null
-    }
-    // props.$ ends up in the variables (props) - with placeholders it is only known in the browser
-    const propsJson = props && props.$ ? JSON.stringify(props.$) : undefined
-    if (propsJson && isDynamicValue(propsJson)) {
+    // props.$ ends up in the variables (props) - only plain components are preloaded
+    if (props !== undefined && (props === null || typeof props !== 'object' || props.$ !== undefined)) {
         return null
     }
     // a templated urlSensitiv is only known in the browser
     if (typeof urlSensitiv === 'string' && isDynamicValue(urlSensitiv)) {
         return null
     }
-    const spec = {slug, query: URL_SENSITIV_VALUES.indexOf(urlSensitiv) >= 0}
-    if (propsJson) {
-        spec.props = propsJson
-    }
-    return spec
+    return {slug, query: URL_SENSITIV_VALUES.indexOf(urlSensitiv) >= 0}
 }
-// the same component with other props is another component
-const isSameSpec = (a, b) => a.slug === b.slug && a.query === b.query && a.props === b.props
 const findRootComponents = (json) => {
     const specs = []
     const add = (spec) => {
         if (spec && specs.length < MAX_PRELOAD_COMPONENTS &&
-            !specs.some(s => isSameSpec(s, spec))) {
+            !specs.some(s => s.slug === spec.slug && s.query === spec.query)) {
             specs.push(spec)
         }
     }
@@ -356,16 +342,8 @@ const findRootComponents = (json) => {
 }
 
 // variables of the request of a preloaded component (= cache key of the client)
-const preloadComponentVariables = (spec, urlQuery) => {
-    const variables = {dynamic: true, slug: spec.slug}
-    if (spec.props) {
-        variables.props = spec.props
-    }
-    if (spec.query && urlQuery) {
-        variables.query = urlQuery
-    }
-    return variables
-}
+const preloadComponentVariables = (spec, urlQuery) => spec.query && urlQuery ?
+    {dynamic: true, slug: spec.slug, query: urlQuery} : {dynamic: true, slug: spec.slug}
 
 // <link> tags (preload / preconnect) in the head of the html, see preloadLinks.mjs.
 // LUNUC_PRELOAD_LINKS=false -> old behaviour
@@ -424,34 +402,8 @@ const getTemplateInfo = (template) => {
     return info
 }
 
-// a copy, so a caller can never change the kept result: [{slug, query, props}]
+// a copy, so a caller can never change the kept result: [{slug, query}]
 export const findPreloadComponents = (template) => getTemplateInfo(template).components.map(spec => ({...spec}))
-
-// Root components of a preloaded component (e.g. the layout, when the page only consists of a component that
-// brings its own layout) - without those it already returns itself (option "include").
-// Kept for a minute per component, its response is not parsed on every request
-const NESTED_COMPONENTS_TTL_MS = 60000
-const NESTED_COMPONENTS_MAX_ENTRIES = 200
-const nestedComponentsCache = new Map()
-export const findNestedPreloadComponents = (key, body) => {
-    const now = Date.now()
-    let entry = nestedComponentsCache.get(key)
-    if (!entry || entry.expires < now) {
-        let specs = []
-        // cheap check first: most components have no other component in their template
-        if (body.indexOf('\\"Cms\\"') >= 0) {
-            const {template, includes} = JSON.parse(body.toString('utf8')).data.cmsPage
-            const included = includes ? JSON.parse(includes).map(includeKey) : []
-            specs = getTemplateInfo(template).components.filter(spec => included.indexOf(includeKey(spec)) < 0)
-        }
-        if (!entry && nestedComponentsCache.size >= NESTED_COMPONENTS_MAX_ENTRIES) {
-            nestedComponentsCache.delete(nestedComponentsCache.keys().next().value)
-        }
-        entry = {specs, expires: now + NESTED_COMPONENTS_TTL_MS}
-        nestedComponentsCache.set(key, entry)
-    }
-    return entry.specs
-}
 
 // <link> tags for the head of a page: from the templates of the page and of its preloaded components
 // (LCP image, logo of the layout) and from their styles (web fonts - usually in the style of the layout).
@@ -1444,9 +1396,8 @@ export const parseAndSendFile = async (req, res, {filename, headers, statusCode,
                 hostKey = req.headers[HOSTRULE_HEADER] || host,
                 componentPageKey = hostKey + '|' + slug,
                 componentFetches = {}
-            const getFetchKey = (spec) => spec.slug + (spec.query ? '|query' : '') + (spec.props ? '|' + spec.props : '')
             const fetchComponent = (spec) => {
-                const fetchKey = getFetchKey(spec)
+                const fetchKey = spec.slug + (spec.query ? '|query' : '')
                 if (!componentFetches[fetchKey]) {
                     componentFetches[fetchKey] = apiFetch({
                         query: componentQuery,
@@ -1491,29 +1442,11 @@ export const parseAndSendFile = async (req, res, {filename, headers, statusCode,
                     if (preloadComponents && result?.data?.cmsPage) {
                         try {
                             componentSpecs = findPreloadComponents(result.data.cmsPage.template)
-                            const componentResults = await Promise.all(componentSpecs.map(fetchComponent))
-                            // the components at the root of these components, together at most MAX_PRELOAD_COMPONENTS.
-                            // Only those already requested in parallel to the page (known from the last request)
-                            // are used: the html never waits for one request after the other
-                            const allSpecs = componentSpecs.slice()
-                            componentResults.forEach((componentBody, index) => {
-                                if (componentBody) {
-                                    findNestedPreloadComponents(hostKey + '|' + getFetchKey(componentSpecs[index]), componentBody).forEach(spec => {
-                                        if (allSpecs.length < MAX_PRELOAD_COMPONENTS && !allSpecs.some(s => isSameSpec(s, spec))) {
-                                            allSpecs.push(spec)
-                                        }
-                                    })
-                                }
-                            })
-                            rememberPreloadComponents(componentPageKey, allSpecs)
-                            const nestedSpecs = allSpecs.slice(componentSpecs.length).filter(spec => componentFetches[getFetchKey(spec)])
-                            if (nestedSpecs.length > 0) {
-                                componentResults.push(...await Promise.all(nestedSpecs.map(fetchComponent)))
-                                componentSpecs = componentSpecs.concat(nestedSpecs)
-                            }
                             componentSlugs = componentSpecs.map(spec => spec.slug)
+                            rememberPreloadComponents(componentPageKey, componentSpecs)
+                            const componentResults = await Promise.all(componentSpecs.map(fetchComponent))
                             componentBodies = componentResults
-                            includesChanged = removePreloadedIncludes(result.data.cmsPage, componentSpecs.filter((spec, index) => !spec.query && !!componentResults[index]).map(includeKey))
+                            includesChanged = removePreloadedIncludes(result.data.cmsPage, componentSpecs.filter((spec, index) => !spec.query && !!componentResults[index]).map(spec => spec.slug))
                             componentResults.forEach((componentBody, index) => {
                                 if (componentBody) {
                                     // same variables as the client (getGqlVariables) -> same cache key

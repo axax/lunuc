@@ -37,13 +37,6 @@ A `Cms` element normally loads with its own request after the parent page. `"p":
 
 - Ignored (the component then loads as before) if the slug or `props.$` contain placeholders, or with `forceInlineEditor` / `urlSensitiv`. Other props are client side only and may contain placeholders.
 - Not in edit mode and for editors. Max. 3 levels and 30 components per request.
-- Not useful in a component with `urlSensitiv`: it loads again with every url change, and the included components are sent each time.
-
-Without any option the web server puts the components at the root of a page (usually the layout) into the first html (`server/util/file.mjs`, `findPreloadComponents`), so the browser doesn't request them:
-
-- The root components of the page, the components directly inside them and the root components of a preloaded component (a page that only consists of a component with its own layout). Together max. 3. The last ones from the second request of a page on, so the html never waits for one request after the other.
-- Not with conditions, loops or placeholders in the slug or `props.$`. Fixed values in `props.$` are fine.
-- The html waits at most 300 ms for them (`LUNUC_PRELOAD_COMPONENTS_TIMEOUT_MS`), a slower one is loaded by the browser. Not for bots and in the editor. `LUNUC_PRELOAD_COMPONENTS=false` turns it off.
 
 ## Cache of the pages
 
