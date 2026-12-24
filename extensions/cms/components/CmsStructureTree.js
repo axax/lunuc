@@ -288,7 +288,9 @@ const StyledTree = styled('div')(({theme}) => ({
     fontSize: '0.875rem',
     userSelect: 'none',
     maxHeight: '60vh',
-    overflow: 'auto',
+    // only vertical: long names are cut off in the row
+    overflowX: 'hidden',
+    overflowY: 'auto',
     '.st-row': {
         display: 'flex',
         alignItems: 'center',
@@ -347,8 +349,9 @@ const StyledTree = styled('div')(({theme}) => ({
     },
     '.st-toggle': {width: 20, height: 20, display: 'inline-flex', flexShrink: 0, opacity: 0.7},
     '.st-toggle svg': {fontSize: 20},
-    '.st-name': {fontWeight: 600, marginRight: 6},
-    '.st-extra': {color: theme.palette.text.secondary, overflow: 'hidden', textOverflow: 'ellipsis'},
+    '.st-name': {fontWeight: 600, marginRight: 6, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis'},
+    // shrinks before the name
+    '.st-extra': {flexShrink: 1000, color: theme.palette.text.secondary, overflow: 'hidden', textOverflow: 'ellipsis'},
     '.st-hint': {color: theme.palette.text.secondary, padding: 8}
 }))
 
@@ -525,6 +528,15 @@ function CmsStructureTree({template, onTemplateChange, onEditJson, storageKey}) 
         const changed = all.filter(k => !prev.set.has(k))
         return changed.length ? {set: new Set([...prev.set, ...all]), changed} : prev
     })
+    // one button for both: collapses if a branch below the root is open, otherwise expands
+    // (remembered keys that don't exist anymore are ignored)
+    const hasOpenBranch = useMemo(() => {
+        if (!root || !expanded.set.has(ROOT_KEY)) return false
+        for (const key of expanded.set) {
+            if (key !== ROOT_KEY && childrenOf(nodeByKey(root, key))) return true
+        }
+        return false
+    }, [root, expanded])
     const [menu, setMenu] = useState(null)
     const [deleteKey, setDeleteKey] = useState(null)
     const [selectedKey, setSelectedKey] = useState(null)
@@ -870,10 +882,11 @@ function CmsStructureTree({template, onTemplateChange, onEditJson, storageKey}) 
             <SidebarSearch value={search} onChange={setSearch} sx={{flex: 1}}
                            placeholder={_t('CmsStructureTree.search')}/>
             {filter && <span className="st-count">{_t('CmsStructureTree.matches', {count: filter.matches.size})}</span>}
-            <IconButton size="small" title={_t('CmsStructureTree.expandAll')} disabled={!!filter}
-                        onClick={() => setAllExpanded(true)}><UnfoldMoreIcon/></IconButton>
-            <IconButton size="small" title={_t('CmsStructureTree.collapseAll')} disabled={!!filter}
-                        onClick={() => setAllExpanded(false)}><UnfoldLessIcon/></IconButton>
+            <IconButton size="small" disabled={!!filter}
+                        title={_t(hasOpenBranch ? 'CmsStructureTree.collapseAll' : 'CmsStructureTree.expandAll')}
+                        onClick={() => setAllExpanded(!hasOpenBranch)}>
+                {hasOpenBranch ? <UnfoldLessIcon/> : <UnfoldMoreIcon/>}
+            </IconButton>
         </div>
         <TreeNode node={root} nodeKey={ROOT_KEY} depth={0} expanded={expanded} selectedKey={selectedKey}
                   hoverKey={hoverKey} drop={drop} view={view} handlers={handlers}/>
