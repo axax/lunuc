@@ -231,7 +231,7 @@ const fieldHash = (e, field) => documentHash({live: (e.live || {})[field], versi
 
 /**
  * the fields of one entry that differ between live and the version - loaded on demand (only this entry is read)
- * @returns {entry, state, action, reason, fields: [{field, live, version, text, base, hash}]} live / version: null = not set
+ * @returns {entry, state, action, reason, fields: [{field, live, version, text, hash}]} live / version: null = not set
  */
 export const dataVersionEntryDiff = async ({db, context, version, entry}) => {
     await Util.checkIfUserHasCapability(db, context, CAPABILITY_ACCESS_ADMIN_PAGE)
@@ -248,16 +248,15 @@ export const dataVersionEntryDiff = async ({db, context, version, entry}) => {
         version: diffValue(doc[field]),
         // both texts (or one missing): line diff in the admin
         text: (live[field] === undefined || typeof live[field] === 'string') && (doc[field] === undefined || typeof doc[field] === 'string'),
-        // functions: only evaluated if the query asks for them
-        base: () => e.base ? diffValue(e.base[field]) : null,
+        // function: only evaluated if the query asks for it
         hash: () => fieldHash(e, field)
     }))
     return {entry, state: e.state, action: e.action || null, reason: e.reason || null, hasBase: !!e.base, fields}
 }
 
 /**
- * writes new texts for fields in conflict into the version (e.g. a merge suggested by the AI and accepted by the
- * user) - like every other change of the entry by GenericResolver, so all rights of the type apply (e.g.
+ * writes new texts for fields in conflict into the version (put together from both sides in
+ * the admin) - like every other change of the entry by GenericResolver, so all rights of the type apply (e.g.
  * run_script for a CronJob): publish_staging alone allows to take over changes, not to write new code
  * @param values json {field: {value, hash}} hash: DataVersionFieldDiff.hash, the state the text is based on
  * @returns names of the fields

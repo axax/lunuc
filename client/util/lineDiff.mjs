@@ -195,3 +195,32 @@ export const mergeParts = (base, a, b) => {
     if (pos < baseLines.length) parts.push({lines: baseLines.slice(pos)})
     return parts
 }
+
+const isJson = text => {
+    const t = text.trim()
+    if (t[0] !== '{' && t[0] !== '[') return false
+    try {
+        JSON.parse(t)
+        return true
+    } catch (e) {
+        return false
+    }
+}
+const pretty = text => typeof text === 'string' ? JSON.stringify(JSON.parse(text), null, 2) : text
+
+/**
+ * both texts in parts (mergeParts). Json (template, dataResolver) is split formatted, joinParts saves
+ * it in the style of the version
+ */
+export const textParts = ({base, live, version}) => {
+    const json = isJson(live) && isJson(version) && (typeof base !== 'string' || isJson(base))
+    return {json, parts: json ? mergeParts(pretty(base), pretty(live), pretty(version)) : mergeParts(base, live, version)}
+}
+
+/** @param lines [[line]] of all parts, @returns the text, null: not valid json any more */
+export const joinParts = (lines, json, version) => {
+    const text = lines.flat().join('\n')
+    if (!json) return text
+    if (!isJson(text)) return null
+    return version.indexOf('\n') < 0 ? JSON.stringify(JSON.parse(text)) : text
+}

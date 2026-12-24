@@ -1,16 +1,16 @@
 import React from 'react'
 import {
-    Typography, Box, Button, ButtonGroup, Chip, Checkbox, Tooltip, Tabs, Tab, Paper, Divider,
+    Typography, Box, Button, Chip, Checkbox, Tooltip, Tabs, Tab, Paper, Divider,
     FormControlLabel, SimpleDialog, EmptyState, LoadingState
 } from 'ui/admin'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
+import ToggleButton from '@mui/material/ToggleButton'
+import ToggleButtonGroup from '@mui/material/ToggleButtonGroup'
 import {client} from '../middleware/graphql'
 import Util from '../util/index.mjs'
 import {getDataVersionState, subscribeDataVersion, switchDataVersion, versionLink, copyText} from '../util/dataVersion.mjs'
 import {CAPABILITY_PUBLISH_STAGING} from '../../util/capabilities.mjs'
-import {diffLines, diffHunks} from '../util/lineDiff.mjs'
-import {suggestMerge, textParts, joinParts} from '../util/aiMerge.mjs'
-import {askLlm} from '../util/llmChat.mjs'
+import {diffLines, diffHunks, textParts, joinParts} from '../util/lineDiff.mjs'
 import {_t} from 'util/i18n.mjs'
 
 /**
@@ -25,8 +25,6 @@ const APPLY_MUTATION = 'mutation applyDataVersion($version:String!,$entries:[Str
 const RESET_MUTATION = 'mutation resetDataVersion($version:String!,$entries:[String]){resetDataVersion(version:$version,entries:$entries){count}}'
 // diff of one entry: loaded only when it is opened
 const DIFF_QUERY = 'query dataVersionEntryDiff($version:String!,$entry:String!){dataVersionEntryDiff(version:$version,entry:$entry){entry state action reason hasBase fields{field live version text hash}}}'
-// what the AI suggestion needs in addition: only loaded when it is asked for
-const AI_QUERY = 'query dataVersionEntryDiff($version:String!,$entry:String!){dataVersionEntryDiff(version:$version,entry:$entry){fields{field live version base hash}}}'
 // three way merge with live (dryRun: preview), see api/util/versionMerge.mjs
 const MERGE_MUTATION = 'mutation mergeDataVersionEntry($version:String!,$entry:String!,$fromLive:[String],$dryRun:Boolean,$resolveRemaining:Boolean,$values:String){mergeDataVersionEntry(version:$version,entry:$entry,fromLive:$fromLive,dryRun:$dryRun,resolveRemaining:$resolveRemaining,values:$values){entry state hasBase fromLive merged conflicts written}}'
 const RESOLVE_MUTATION = 'mutation resolveDataVersionConflict($version:String!,$entry:String!,$fromLive:[String],$values:String){resolveDataVersionConflict(version:$version,entry:$entry,fromLive:$fromLive,values:$values){entry state}}'
@@ -64,9 +62,8 @@ const createQueue = max => {
         }
     }
 }
-// all conflicts opened at once: only a few diffs are loaded at the same time, the AI is asked one after the other
+// all conflicts opened at once: only a few diffs are loaded at the same time
 const queueDiffLoad = createQueue(4)
-const queueAi = createQueue(1)
 
 const versionFromUrl = () => new URLSearchParams(window.location.search).get('version')
 
@@ -84,8 +81,6 @@ const StagingContainer = () => {
     const [showConflicts, setShowConflicts] = React.useState(false)
     // all filtered conflicts opened
     const [expandAll, setExpandAll] = React.useState(false)
-    // counted up: every opened conflict asks the AI for a suggestion
-    const [aiAll, setAiAll] = React.useState(0)
 
     const loadVersions = React.useCallback(() =>
         client.query({query: VERSIONS_QUERY, fetchPolicy: 'network-only'}).then(res => {
@@ -111,7 +106,6 @@ const StagingContainer = () => {
     React.useEffect(() => {
         setShowConflicts(false)
         setExpandAll(false)
-        setAiAll(0)
         loadEntries()
     }, [version])
 
@@ -255,27 +249,16 @@ const StagingContainer = () => {
                     <Typography variant="body2" color="text.secondary" sx={{flex: '1 1 14rem'}}>
                         {canPublish && (selected.length ? tr('selected', {count: selected.length}) : tr('selectHint'))}
                     </Typography>
-                    {onlyConflicts && <Button size="small" onClick={() => {
-                        setAiAll(0)
-                        setExpandAll(!expandAll)
-                    }}>{expandAll ? tr('collapseAll') : tr('expandAll')}</Button>}
-                    {canPublish && onlyConflicts && <Tooltip title={tr('aiHint')}>
-                        <Button size="small" onClick={() => {
-                            // the suggestions are shown in the opened entries
-                            setExpandAll(true)
-                            setAiAll(n => n + 1)
-                        }}>{tr('aiSuggestAll')}</Button>
-                    </Tooltip>}
+                    {onlyConflicts && <Button size="small" onClick={() => setExpandAll(!expandAll)}>{expandAll ? tr('collapseAll') : tr('expandAll')}</Button>}
                     {allConflicts.length > 0 && <Button size="small" color="warning" onClick={() => {
                         // no selected entries that are not visible
                         setSelected([])
-                        setAiAll(0)
                         setExpandAll(false)
                         setShowConflicts(!onlyConflicts)
                     }}>{onlyConflicts ? tr('showAll', {count: open.length}) : tr('showConflicts', {count: allConflicts.length})}</Button>}
                 </Box>
                 <Divider/>
-                {shown.map(e => <EntryRow key={e.entry} entry={e} opened={onlyConflicts && expandAll} aiAll={aiAll} canPublish={canPublish} version={version}
+                {shown.map(e => <EntryRow key={e.entry} entry={e} opened={onlyConflicts && expandAll} canPublish={canPublish} version={version}
                                          checked={selected.includes(e.entry)} onToggle={() => toggle(e.entry)}
                                          onResolved={reloadQuiet} onStale={updateEntry}/>)}
             </Box>}
@@ -305,7 +288,7 @@ const StagingContainer = () => {
     </>
 }
 
-const EntryRow = ({entry, canPublish, checked, onToggle, version, onResolved, onStale, opened, aiAll}) => {
+const EntryRow = ({entry, canPublish, checked, onToggle, version, onResolved, onStale, opened}) => {
     const [showDiff, setShowDiff] = React.useState(opened)
     React.useEffect(() => setShowDiff(opened), [opened])
     const fields = (entry.fields || []).filter(f => !HIDDEN_FIELDS.includes(f))
@@ -335,7 +318,7 @@ const EntryRow = ({entry, canPublish, checked, onToggle, version, onResolved, on
         {entry.previewUrl && <Button size="small" href={entry.previewUrl} target="_blank">{tr('viewStaging')}</Button>}
         {entry.url && <Button size="small" color="inherit" href={entry.url} target="_blank">{tr('viewLive')}</Button>}
     </Box>
-    {showDiff && <EntryDiff entry={entry} version={version} canPublish={canPublish} onResolved={onResolved} onStale={onStale} aiAll={aiAll}/>}
+    {showDiff && <EntryDiff entry={entry} version={version} canPublish={canPublish} onResolved={onResolved} onStale={onStale}/>}
     </Box>
 }
 
@@ -352,6 +335,8 @@ const prettyJson = value => {
     }
 }
 
+// the theme gives every button a margin - in a row with a gap it is not aligned
+const BUTTON_ROW = {display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, '& .MuiButton-root': {m: 0}}
 const MONO = {fontFamily: 'monospace', fontSize: '0.8rem'}
 const SHORT_VALUE = 60
 
@@ -393,7 +378,7 @@ const PlacesDiff = ({parts, picks, onPicks, versionLabel}) => {
     let n = 0
     const places = parts.filter(p => p.conflict)
     return <>
-        <Box sx={{display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, mb: 0.5}}>
+        <Box sx={{...BUTTON_ROW, mb: 0.5}}>
             <Typography variant="body2" color="text.secondary" sx={{flex: 1}}>{tr('placesHint', {count: places.length})}</Typography>
             {places.some(p => !p.b.length) && <Tooltip title={tr('addLiveHint', {side: versionLabel})}>
                 <Button size="small" onClick={() => onPicks(places.map(p => p.b.length ? 'version' : 'live'))}>{tr('addLive', {side: versionLabel})}</Button>
@@ -425,10 +410,14 @@ const PlacesDiff = ({parts, picks, onPicks, versionLabel}) => {
 }
 
 // a choice, not an action: "Konflikt auflösen" saves
-const SideButtons = ({side, sides, onChoose}) => <ButtonGroup size="small" sx={{boxShadow: 'none', flexShrink: 0}}>
-    {sides.map(([key, label]) => <Button key={key} variant={side === key ? 'contained' : 'outlined'} aria-pressed={side === key}
-                                         disableElevation sx={{minWidth: '5rem'}} onClick={() => onChoose(key)}>{label}</Button>)}
-</ButtonGroup>
+const SideButtons = ({side, sides, onChoose}) => <ToggleButtonGroup exclusive size="small" color="primary" value={side || null}
+                                                                    sx={{flexShrink: 0}} onChange={(e, key) => key && onChoose(key)}>
+    {sides.map(([key, label]) => <ToggleButton key={key} value={key} sx={{
+        minWidth: '5rem', borderColor: 'action.disabled', px: 1.5, py: 0.375, textTransform: 'none', fontWeight: 600, lineHeight: 1.5,
+        // clearly filled: which side is taken has to be visible at a glance
+        '&.Mui-selected, &.Mui-selected:hover': {bgcolor: 'primary.main', color: 'primary.contrastText'}
+    }}>{label}</ToggleButton>)}
+</ToggleButtonGroup>
 
 /*
  One field in one line: name, what differs (short values: live → version, long ones: number of lines, the line diff
@@ -436,11 +425,11 @@ const SideButtons = ({side, sides, onChoose}) => <ButtonGroup size="small" sx={{
  picks: side of every single place of a long text (side 'mix'), onPicks: undefined if that is not possible.
  side: the chosen one (undefined: not decided yet), sides: [[side, label]] to choose from, auto: text instead of a choice
  */
-const FieldRow = ({field, side, sides, auto, ai, picks, onChoose, onPicks, versionLabel}) => {
+const FieldRow = ({field, side, sides, auto, picks, onChoose, onPicks, versionLabel}) => {
     const [open, setOpen] = React.useState(false)
     const long = isLong(field)
-    const version = side === 'ai' ? ai.text : field.version
-    const ops = React.useMemo(() => long ? diffLines(prettyJson(field.live), prettyJson(version)) : null, [long, field.live, version])
+    const {live, version} = field
+    const ops = React.useMemo(() => long ? diffLines(prettyJson(live), prettyJson(version)) : null, [long, live, version])
     // the places are only needed when the field is open
     const places = React.useMemo(() => open && onPicks ? textParts({base: null, live: field.live, version: field.version}).parts : null,
         [open, !!onPicks, field.live, field.version])
@@ -453,7 +442,7 @@ const FieldRow = ({field, side, sides, auto, ai, picks, onChoose, onPicks, versi
             alignItems: 'center', minHeight: '2.75rem', py: 0.5}}>
             <Typography variant="body2" sx={{fontWeight: 600}}>{field.field}</Typography>
             {long ?
-                <Box><Button size="small" color="inherit" aria-expanded={open} onClick={() => setOpen(v => !v)} sx={{ml: -0.5, fontWeight: 400}}
+                <Box><Button size="small" color="inherit" aria-expanded={open} onClick={() => setOpen(v => !v)} sx={{m: 0, ml: -0.5, py: 0.25, px: 1, fontWeight: 400}}
                              startIcon={<ExpandMoreIcon sx={{transform: open ? 'none' : 'rotate(-90deg)', transition: 'transform .15s'}}/>}>
                     <Box component="span" sx={{color: 'success.main', mr: 1}}>+{count('add')}</Box>
                     <Box component="span" sx={{color: 'error.main', mr: 1}}>−{count('del')}</Box>
@@ -471,10 +460,7 @@ const FieldRow = ({field, side, sides, auto, ai, picks, onChoose, onPicks, versi
             {auto && <Typography variant="body2" color="text.secondary">{auto}</Typography>}
             {sides && <SideButtons side={side} sides={sides} onChoose={onChoose}/>}
         </Box>
-        {ai && <Typography variant="body2" color={ai.error ? 'error' : 'text.secondary'} sx={{pb: 1, pl: {xs: 0, md: '11rem'}}}>
-            {ai.error ? tr('aiFailed', {message: ai.error}) : ai.places ? tr('aiNote', {note: ai.note}) : tr('aiNoteNone')}
-        </Typography>}
-        {open && ops && (places && side !== 'ai' ?
+        {open && ops && (places ?
             <PlacesDiff parts={places} picks={placePicks} onPicks={onPicks} versionLabel={versionLabel}/> : <LineDiff ops={ops}/>)}
     </Box>
 }
@@ -485,9 +471,9 @@ const FieldRow = ({field, side, sides, auto, ai, picks, onChoose, onPicks, versi
  (api/util/dataVersion.mjs resolveDataVersionConflict / mergeDataVersionEntry) - only the version is changed,
  afterwards the entry can be applied as usual.
  */
-const EntryDiff = ({entry, version, canPublish, onResolved, onStale, aiAll}) => {
+const EntryDiff = ({entry, version, canPublish, onResolved, onStale}) => {
     const [diff, setDiff] = React.useState(null)
-    // decided fields: {field: 'version' | 'live' | 'ai' | 'mix'}, mix: single places of a text, picks: {field: [side]}
+    // decided fields: {field: 'version' | 'live' | 'mix'}, mix: single places of a text, picks: {field: [side]}
     const [sides, setSides] = React.useState({})
     const [picks, setPicks] = React.useState({})
     const [busy, setBusy] = React.useState(false)
@@ -495,11 +481,6 @@ const EntryDiff = ({entry, version, canPublish, onResolved, onStale, aiAll}) => 
     const [merge, setMerge] = React.useState(null)
     // the preview is loaded (or not needed): it is known which fields need a decision
     const [ready, setReady] = React.useState(false)
-    // suggestions of the AI: {field: {text, hash, note, places} | {error}}
-    const [ai, setAi] = React.useState({})
-    const [aiBusy, setAiBusy] = React.useState(false)
-    const aiCancel = React.useRef(null)
-    React.useEffect(() => () => aiCancel.current && aiCancel.current(), [])
     // counted up after resolving: loads the diff again
     const [loads, setLoads] = React.useState(0)
     React.useEffect(() => queueDiffLoad(() =>
@@ -524,7 +505,6 @@ const EntryDiff = ({entry, version, canPublish, onResolved, onStale, aiAll}) => 
         setMerge(null)
         setSides({})
         setPicks({})
-        setAi({})
         setReady(false)
         setLoads(n => n + 1)
     })
@@ -532,9 +512,8 @@ const EntryDiff = ({entry, version, canPublish, onResolved, onStale, aiAll}) => 
     const conflict = diff && diff.state === 'conflict'
     const decided = side => Object.keys(sides).filter(f => sides[f] === side)
     const resolve = () => {
-        // new texts: accepted suggestions and texts put together from both sides
+        // texts put together from both sides
         const values = {}
-        decided('ai').forEach(f => values[f] = {value: ai[f].text, hash: ai[f].hash})
         for (const name of decided('mix')) {
             const field = fields.find(f => f.field === name), value = pickedText(field, picks[name])
             if (value === null) {
@@ -572,50 +551,10 @@ const EntryDiff = ({entry, version, canPublish, onResolved, onStale, aiAll}) => 
     const manual = conflict && ready && canPublish && diff.action === 'replace' ? fields.filter(f => !autoField(f.field)) : []
     const names = manual.map(f => f.field)
     const undecided = names.filter(f => !sides[f] || (sides[f] === 'mix' && picks[f].includes(undefined))).length
-    // longer texts changed on both sides (AI, single places). Not KeyValueGlobal: it is saved in its own way (values in files)
-    const aiFields = entry.collection === 'KeyValueGlobal' ? [] :
+    // longer texts changed on both sides (single places can be chosen). Not KeyValueGlobal: it is saved in its own way (values in files)
+    const textFields = entry.collection === 'KeyValueGlobal' ? [] :
         manual.filter(f => f.text && f.live !== null && f.version !== null && isLong(f)).map(f => f.field)
     const versionLabel = version.charAt(0).toUpperCase() + version.slice(1)
-    const suggest = () => {
-        const controller = new AbortController(), {signal} = controller
-        setAiBusy(true)
-        const remove = queueAi(async () => {
-            try {
-                const res = await client.query({query: AI_QUERY, variables: {version, entry: entry.entry}, fetchPolicy: 'no-cache'})
-                for (const f of res.data.dataVersionEntryDiff.fields.filter(f => aiFields.includes(f.field))) {
-                    if (signal.aborted) return
-                    let result
-                    try {
-                        result = await suggestMerge({
-                            // without a stored base (or a field that did not exist then) every difference is decided by the AI
-                            base: diff.hasBase ? f.base : null, live: f.live, version: f.version,
-                            name: `${entry.collection} "${entry.label}", ${f.field}`,
-                            lang: _app_.lang === 'de' ? 'German' : 'English',
-                            ask: prompt => askLlm(prompt, {signal})
-                        })
-                        result.hash = f.hash
-                    } catch (e) {
-                        result = {error: e.code ? tr('aiError.' + e.code) : e.message}
-                    }
-                    if (signal.aborted) return
-                    setAi(all => ({...all, [f.field]: result}))
-                    // selected at once, saved only with "Konflikt auflösen"
-                    if (!result.error) choose([f.field], 'ai')
-                }
-            } catch (e) {
-                if (!signal.aborted) showError(e)
-            } finally {
-                if (!signal.aborted) setAiBusy(false)
-            }
-        })
-        aiCancel.current = () => {
-            controller.abort()
-            remove()
-        }
-    }
-    React.useEffect(() => {
-        if (aiAll && aiFields.length && !aiBusy && !Object.keys(ai).length) suggest()
-    }, [aiAll, ready])
 
     return <Box sx={{pl: {xs: 0, sm: 6}, pr: 1, pb: 2}}>
         {!diff && <LoadingState compact label={tr('loading')}/>}
@@ -625,25 +564,21 @@ const EntryDiff = ({entry, version, canPublish, onResolved, onStale, aiAll}) => 
                 {hiddenChanged.length ? tr('diffOnlyHidden', {list: hiddenChanged.join(', ')}) : tr('diffNone')}
             </Typography>}
             {conflict && diff.action !== 'replace' && <Typography variant="body2" sx={{mb: 1}}>{tr('diffConflictWhole')}</Typography>}
-            {fields.length > 0 && <Box sx={{display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, minHeight: '2.5rem'}}>
+            {fields.length > 0 && <Box sx={{...BUTTON_ROW, minHeight: '2.5rem'}}>
                 <Typography variant="body2" color="text.secondary" sx={{flex: 1}}>Live → {versionLabel}</Typography>
-                {aiFields.length > 0 && <Tooltip title={tr('aiHint')}>
-                    <Button size="small" disabled={busy || aiBusy} onClick={suggest}>{aiBusy ? tr('aiRunning') : tr('aiSuggest')}</Button>
-                </Tooltip>}
                 {names.length > 1 && [['live', 'Live'], ['version', versionLabel]].map(([side, label]) =>
-                    <Button key={side} size="small" disabled={busy || aiBusy} onClick={() => choose(names, side)}>{tr('chooseAll', {side: label})}</Button>)}
+                    <Button key={side} size="small" disabled={busy} onClick={() => choose(names, side)}>{tr('chooseAll', {side: label})}</Button>)}
             </Box>}
-            {fields.map(f => <FieldRow key={f.field} field={f} side={sides[f.field]} ai={ai[f.field]}
+            {fields.map(f => <FieldRow key={f.field} field={f} side={sides[f.field]}
                                        auto={autoField(f.field) ? tr(merge.fromLive.includes(f.field) ? 'autoFromLive' : 'autoMerged') : null}
-                                       sides={names.includes(f.field) ? [['live', 'Live'], ['version', versionLabel],
-                                           ...(ai[f.field] && !ai[f.field].error ? [['ai', tr('aiTake')]] : [])] : null}
+                                       sides={names.includes(f.field) ? [['live', 'Live'], ['version', versionLabel]] : null}
                                        onChoose={side => choose([f.field], side)} versionLabel={versionLabel}
                                        picks={sides[f.field] === 'mix' ? picks[f.field] : null}
-                                       onPicks={aiFields.includes(f.field) ? list => pick(f.field, list) : undefined}/>)}
-            {conflict && canPublish && <Box sx={{display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end', gap: 2,
+                                       onPicks={textFields.includes(f.field) ? list => pick(f.field, list) : undefined}/>)}
+            {conflict && canPublish && <Box sx={{...BUTTON_ROW, justifyContent: 'flex-end', gap: 2,
                 pt: 1.5, borderTop: fields.length ? 1 : 0, borderColor: 'divider'}}>
                 <Typography variant="body2" color="text.secondary">{undecided ? tr('undecided', {count: undecided}) : tr('resolveHint')}</Typography>
-                <Button variant="contained" color="warning" disabled={!ready || busy || aiBusy || undecided > 0} onClick={resolve}>{tr('resolve')}</Button>
+                <Button variant="contained" color="warning" disabled={!ready || busy || undecided > 0} onClick={resolve}>{tr('resolve')}</Button>
             </Box>}
         </>}
     </Box>

@@ -47,8 +47,6 @@ export const dataVersionSchemaRaw = `
         version: String
         # both values are text: show a line diff
         text: Boolean
-        # value when the entry was copied into the version (null = not set or not known, see hasBase)
-        base: String
         # state of both values: sent back with a new value (values), so nothing newer is overwritten
         hash: String
     }
@@ -92,7 +90,7 @@ export const dataVersionSchemaRaw = `
         applyDataVersion(version: String!, entries: [String], force: Boolean): DataVersionApplyResult
         resetDataVersion(version: String!, entries: [String]): DataVersionResetResult
         # conflict of one entry: fromLive = fields that take the live value, the others keep the version
-        # values: json {field: {value, hash}} new texts for fields in conflict (e.g. suggested by the AI), hash of the diff
+        # values: json {field: {value, hash}} new texts for fields in conflict (put together from both sides), hash of the diff
         resolveDataVersionConflict(version: String!, entry: String!, fromLive: [String], values: String): DataVersionResolveResult
         # three way merge with live (dryRun: only show); remaining conflicts only with resolveRemaining (fromLive: those taking live)
         mergeDataVersionEntry(version: String!, entry: String!, fromLive: [String], dryRun: Boolean, resolveRemaining: Boolean, values: String): DataVersionMergeResult
