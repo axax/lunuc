@@ -161,6 +161,38 @@ describe('lunuc init', () => {
         expect(fs.readdirSync(path.join(cwd, 'site'))).toEqual(['other.txt'])
     })
 
+    describe('folder of another host', () => {
+        const file = p => path.join(cwd, p)
+        const connectedTo = () => JSON.parse(fs.readFileSync(file('.lunuc/project.json'), 'utf8')).host
+        const connectToOld = () => {
+            fs.mkdirSync(file('.lunuc'), {recursive: true})
+            fs.writeFileSync(file('.lunuc/project.json'), '{"host": "https://old.example"}')
+        }
+
+        it('cleaned up: connected to the new host only after a confirmation', async () => {
+            connectToOld()
+            const asked = await run(['init', host])
+            expect(asked.code).toBe(3)
+            expect(asked.out).toContain('--yes')
+            expect(connectedTo()).toBe('https://old.example')
+            const {code, out} = await run(['init', host, '--yes'])
+            expect(out).toContain('✓ 2 Einträge')
+            expect(code).toBe(0)
+            expect(connectedTo()).toBe(host)
+        })
+
+        it('with files: has to be cleaned up first, also with --yes', async () => {
+            await run(['init', host])
+            connectToOld()
+            fs.writeFileSync(file('cmspages/home/style.css'), 'mine')
+            const {code, out} = await run(['init', host, '--yes'])
+            expect(code).toBe(1)
+            expect(out).toContain('lunuc cleanup')
+            expect(connectedTo()).toBe('https://old.example')
+            expect(fs.readFileSync(file('cmspages/home/style.css'), 'utf8')).toBe('mine')
+        })
+    })
+
     it('signs in again if the token has expired', async () => {
         writeLogin(EXPIRED)
         const {code, out} = await run(['init', host, '--token'], {env: {LUNUC_TOKEN: TOKEN}})

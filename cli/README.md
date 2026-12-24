@@ -45,6 +45,8 @@ cd lixs.ch && claude    # trust the folder once - "/mcp" shows the server "lunuc
 In an empty folder `lunuc init` sets up the project right there, else in a new folder with the name of the site
 (`lunuc init lixs.ch my-folder` = own name, `--here` = the current folder although it is not empty). Without a host
 it takes the project of the folder or the only host you are logged in to. An expired or revoked login is renewed.
+A folder of another host has to be cleaned up first (`lunuc cleanup`), then `lunuc init <new host>` asks and connects it to the new
+host (`--yes` without question, without a terminal exit code 3).
 With the Claude desktop app instead of the terminal: open the folder in a new session under "Code".
 
 `lunuc init` asks for the scopes `lunuc:files` (files) and `lunuc:mcp` (tools of the MCP server

@@ -316,6 +316,12 @@ export const gitResolver = (db) => ({
             const {root, vcs} = await repository(space)
             return {status: 'ok', output: await vcs.pull(root, await remoteAuth(db, context, root, vcs))}
         },
+        // a pushed commit was amended: the local commits are put on top of it (git only)
+        gitRepairAmended: async ({space}, {context}) => {
+            await checkFileAccess(db, context)
+            const {root, vcs} = await gitRepository(space)
+            return {status: 'ok', output: await vcs.repairAmended(root)}
+        },
         // stores the token for the host of the remote (empty token: removes it)
         gitSetCredential: async ({space, username, token}, {context}) => {
             await checkFileAccess(db, context)

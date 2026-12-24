@@ -6,7 +6,9 @@
 import {mergeParts} from './lineDiff.mjs'
 
 const CONTEXT_LINES = 12
-const MAX_PROMPT = 60000
+// many conflicts are asked in several prompts (also a small model keeps the overview)
+const MAX_PROMPT = 30000
+const MAX_PROMPTS = 10
 
 const PROMPT = `You resolve merge conflicts of a website (CMS). Both LIVE and STAGING changed the same lines of a text since BASE.
 Combine both changes so that the intention of each side is kept and the code stays valid. If they really contradict each other, prefer STAGING, but never drop an unrelated change of LIVE.
@@ -32,19 +34,36 @@ const isJson = text => {
 }
 const pretty = text => typeof text === 'string' ? JSON.stringify(JSON.parse(text), null, 2) : text
 
-const buildPrompt = (parts, name, lang) => {
-    let prompt = PROMPT.replace('{lang}', lang) + `\nField: ${name}\n`, n = 0
+/**
+ * both texts in parts (lineDiff.mjs mergeParts). Json (template, dataResolver) is split formatted, joinParts saves
+ * it in the style of the version
+ */
+export const textParts = ({base, live, version}) => {
+    const json = isJson(live) && isJson(version) && (typeof base !== 'string' || isJson(base))
+    return {json, parts: json ? mergeParts(pretty(base), pretty(live), pretty(version)) : mergeParts(base, live, version)}
+}
+
+/** @param lines [[line]] of all parts, @returns the text, null: not valid json any more */
+export const joinParts = (lines, json, version) => {
+    const text = lines.flat().join('\n')
+    if (!json) return text
+    if (!isJson(text)) return null
+    return version.indexOf('\n') < 0 ? JSON.stringify(JSON.parse(text)) : text
+}
+
+// the conflicts as text, each with its number
+const conflictBlocks = parts => {
+    const blocks = []
     parts.forEach((part, i) => {
         if (!part.conflict) return
-        n++
         const before = parts[i - 1] && parts[i - 1].lines, after = parts[i + 1] && parts[i + 1].lines
         const block = (title, lines) => `--- ${title}\n${lines.join('\n')}\n`
-        prompt += `\n=== CONFLICT ${n} ===\n` +
+        blocks.push(`\n=== CONFLICT ${blocks.length + 1} ===\n` +
             (before ? block('LINES BEFORE (context)', before.slice(-CONTEXT_LINES)) : '') +
             block('BASE', part.base || ['(unknown)']) + block('LIVE', part.a) + block('STAGING', part.b) +
-            (after ? block('LINES AFTER (context)', after.slice(0, CONTEXT_LINES)) : '')
+            (after ? block('LINES AFTER (context)', after.slice(0, CONTEXT_LINES)) : ''))
     })
-    return prompt
+    return blocks
 }
 
 const resultOf = (answer, n) => {
@@ -66,27 +85,35 @@ export const suggestMerge = async ({base, live, version, name, lang = 'German', 
     const fail = code => {
         throw Object.assign(new Error(code), {code})
     }
-    // one line json (template, dataResolver): merged formatted, saved in the style of the version
-    const json = isJson(live) && isJson(version) && (typeof base !== 'string' || isJson(base))
-    const parts = json ? mergeParts(pretty(base), pretty(live), pretty(version)) : mergeParts(base, live, version)
+    const {json, parts} = textParts({base, live, version})
     const places = parts.filter(p => p.conflict).length
     let note = ''
     if (places) {
-        const prompt = buildPrompt(parts, name, lang)
-        if (prompt.length > MAX_PROMPT) fail('tooLarge')
-        const answer = await ask(prompt)
+        const intro = PROMPT.replace('{lang}', lang) + `\nField: ${name}\n`
+        const prompts = []
+        conflictBlocks(parts).forEach(block => {
+            if (intro.length + block.length > MAX_PROMPT) fail('tooLarge')
+            const last = prompts.length - 1
+            if (last >= 0 && prompts[last].length + block.length <= MAX_PROMPT) prompts[last] += block
+            else prompts.push(intro + block)
+        })
+        if (prompts.length > MAX_PROMPTS) fail('tooLarge')
+        let answer = ''
+        const notes = []
+        for (const prompt of prompts) {
+            const [results, text] = (await ask(prompt)).split('<<<NOTE>>>')
+            answer += results + '\n'
+            if (text && text.trim()) notes.push(text.trim())
+        }
+        note = notes.join(' ')
         let n = 0
         parts.forEach(part => {
             if (!part.conflict) return
             part.lines = resultOf(answer, ++n)
             if (!part.lines) fail('incomplete')
         })
-        note = (answer.split('<<<NOTE>>>')[1] || '').trim()
     }
-    let text = parts.flatMap(p => p.lines).join('\n')
-    if (json) {
-        if (!isJson(text)) fail('invalidJson')
-        if (version.indexOf('\n') < 0) text = JSON.stringify(JSON.parse(text))
-    }
+    const text = joinParts(parts.map(p => p.lines), json, version)
+    if (text === null) fail('invalidJson')
     return {text, note, places}
 }

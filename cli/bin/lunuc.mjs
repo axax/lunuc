@@ -17,7 +17,7 @@ import path from 'path'
 import readline from 'readline'
 import {spawn} from 'child_process'
 import {
-    normalizeHost, saveCredential, removeCredential, readCredentials, findProjectRoot, readProject, saveProject
+    normalizeHost, saveCredential, removeCredential, readCredentials, findProjectRoot, readProject, saveProject, removeState
 } from '../lib/config.mjs'
 import {whoami, checkServer, resolveHost, ApiError, CLI_VERSION} from '../lib/api.mjs'
 import {browserLogin, tokenLogin, promptSecret, openBrowser} from '../lib/login.mjs'
@@ -34,6 +34,7 @@ const HELP = `lunuc ${VERSION} - lunuc-Seiten, CronJobs, Hooks und APIs als Date
   lunuc init [host] [ordner]       alles in einem: anmelden, Dateien holen, Claude Code verbinden
         in einem leeren Ordner direkt dort, sonst in einem neuen Ordner mit dem Namen der Website
         --here       im aktuellen Ordner, auch wenn er nicht leer ist
+        ein aufgeräumter Ordner (lunuc cleanup) lässt sich mit einer anderen Website verbinden (--yes ohne Rückfrage)
   lunuc login <host> [--token]     anmelden (Browser, oder Token aus dem Profil)
   lunuc logout [host]              lokale Anmeldung entfernen
   lunuc whoami                     angemeldeter Benutzer
@@ -230,18 +231,42 @@ const initHost = async () => {
 const isEmptyFolder = dir => !fs.existsSync(dir) || !fs.readdirSync(dir).some(n => !n.startsWith('.'))
 
 /**
+ * the project belongs to another host: a cleaned up one (lunuc cleanup, no files of the old host left) can be
+ * connected to the new host after a confirmation. Changes nothing yet.
+ * @returns true: connect it, otherwise the exit code
+ */
+const confirmHostChange = async (root, from, to) => {
+    const plan = planCleanup(root)
+    if (plan.files.length || plan.unpushed.size) {
+        fail(`Dieser Ordner gehört schon zu ${from}. Für ${to} zuerst aufräumen (lunuc cleanup) oder in einem anderen Ordner starten.`)
+    }
+    log(`${root} ist noch mit ${from} verbunden, aber aufgeräumt.`)
+    if (args.flags.yes) return true
+    if (!process.stdin.isTTY || json) {
+        log(`Nichts geändert. Mit ${to} verbinden: im Terminal bestätigen oder --yes.`)
+        output({root, host: to, connectedTo: from, needsConfirmation: true})
+        return 3
+    }
+    if (['j', 'ja', 'y', 'yes'].includes(await ask(`Stattdessen mit ${to} verbinden? [j/N] `))) return true
+    log('Abgebrochen.')
+    return 0
+}
+
+/**
  * folder of the project: the existing project, the given folder, the current folder if it is empty
  * (or --here), else a new folder with the name of the site. Creates nothing.
+ * @returns {root} or {code}: exit code, not confirmed
  */
-const initFolder = (host, name) => {
+const initFolder = async (host, name) => {
     const cwd = process.cwd()
     const existing = name ? null : findProjectRoot()
     if (existing) {
         const project = readProject(existing)
-        if (project.host === host) return existing
-        fail(`Dieser Ordner gehört schon zu ${project.host}. Für ${host} in einem anderen Ordner starten.`)
+        if (project.host === host) return {root: existing}
+        const confirmed = await confirmHostChange(existing, project.host, host)
+        return confirmed === true ? {root: existing} : {code: confirmed}
     }
-    if (!name && (args.flags.here || isEmptyFolder(cwd))) return cwd
+    if (!name && (args.flags.here || isEmptyFolder(cwd))) return {root: cwd}
 
     const root = path.resolve(cwd, name || new URL(host).hostname.replace(/^www\./, ''))
     if (fs.existsSync(root) && !fs.statSync(root).isDirectory()) fail(`${root} ist kein Ordner.`)
@@ -250,7 +275,7 @@ const initFolder = (host, name) => {
     if (!project && !args.flags.here && !isEmptyFolder(root)) {
         fail(`Der Ordner ${root} ist nicht leer. Einen anderen angeben: lunuc init ${host} <ordner>`)
     }
-    return root
+    return {root}
 }
 
 /**
@@ -513,7 +538,8 @@ const commands = {
     async init() {
         const host = await initHost()
         const start = process.cwd()
-        const root = initFolder(host, args._[1])
+        const {root, code} = await initFolder(host, args._[1])
+        if (!root) return code
 
         // 1. login - again if the token does not work any more or has no lunuc:mcp yet (from an older "lunuc login")
         let credential = readCredentials()[host]
@@ -533,7 +559,12 @@ const commands = {
         // 2. files and guide (AGENTS.md, CLAUDE.md, _lunuc/); the folder is only created after the login
         fs.mkdirSync(root, {recursive: true})
         process.chdir(root)
-        if (!readProject(root)) saveProject(root, {host})
+        const project = readProject(root)
+        if (!project || project.host !== host) {
+            // confirmed change of the host: nothing of the old one is left
+            if (project) removeState(root)
+            saveProject(root, {host})
+        }
         const pullCode = await pullFiles({root, host})
 
         // 3. Claude Code: may get and send the files itself, and the tools of the site (MCP)

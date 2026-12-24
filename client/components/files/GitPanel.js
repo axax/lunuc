@@ -28,8 +28,8 @@ import {client} from '../../middleware/graphql'
 import {askLlm} from '../../util/llmChat.mjs'
 import {
     GIT_COMMIT_MUTATION, GIT_PUSH_MUTATION, GIT_PULL_MUTATION, GIT_DISCARD_MUTATION, GIT_RESTORE_MUTATION, MAX_DELETE_NAMES,
-    GIT_LOG_QUERY, GIT_DIFF_TEXT_QUERY, GIT_IGNORE_MUTATION,
-    tr, notify, showError, errorMessage, gitCode, splitPath, isGitAuthError
+    GIT_LOG_QUERY, GIT_DIFF_TEXT_QUERY, GIT_IGNORE_MUTATION, GIT_REPAIR_AMENDED_MUTATION,
+    tr, notify, showError, errorMessage, gitCode, splitPath, isGitAuthError, isGitAmendedError
 } from './util'
 import {StyledRows, StyledEmpty, StyledDeleteList, gitMarkStyles} from './styles'
 import {_t} from 'util/i18n.mjs'
@@ -215,13 +215,18 @@ const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, o
     const [discards, setDiscards] = useState(() => readDiscards(space))
     const [showDiscards, setShowDiscards] = useState(false)
     // amend: the commit replaces the last one
-    const [amend, setAmend] = useState(false)
+    const [amendChecked, setAmend] = useState(false)
+    // a pushed commit is never amended (checked on the server too)
+    const pushed = !!status && !!status.upstream && status.ahead === 0
+    const amend = amendChecked && !pushed
     // context menu of a changed file {file, position}
     const [fileMenu, setFileMenu] = useState(null)
     // changes after a commit / pull / branch switch: the history loads again
     const [revision, setRevision] = useState(0)
     // token dialog: {reason, retry: 'push' | 'pull' | null}
     const [credential, setCredential] = useState(null)
+    // a pushed commit was amended: 'push' | 'pull' (what failed), waiting for the confirmation to repair it
+    const [amended, setAmended] = useState(null)
     useEffect(() => {
         if (revision && onCommitted) onCommitted()
     }, [revision])
@@ -293,10 +298,7 @@ const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, o
             notify(tr(result.pushed ? 'git.committedPushed' : 'git.committed', {hash: result.commit ? result.commit.shortHash : ''}))
             if (result.pushError) {
                 // the commit is done: after storing a token only the push is repeated
-                if (isGitAuthError(result.pushError)) {
-                    setCredential({reason: tr('git.credentialNeeded'), retry: 'push'})
-                }
-                showError(tr('git.pushError', {message: result.pushError}))
+                remoteError(result.pushError, false)
             }
         }).catch(e => showError(tr('git.commitError', {message: errorMessage(e)})))
     }
@@ -391,6 +393,27 @@ const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, o
         }).catch(e => showError(tr('git.restoreError', {message: errorMessage(e)})))
     }
 
+    // errors the panel can fix get a dialog
+    const remoteError = (message, pull) => {
+        const action = pull ? 'pull' : 'push'
+        if (isGitAmendedError(message)) {
+            setAmended(action)
+            return
+        }
+        if (isGitAuthError(message)) {
+            setCredential({reason: tr('git.credentialNeeded'), retry: action})
+        }
+        showError(tr(pull ? 'git.pullError' : 'git.pushError', {message}))
+    }
+
+    const repairAmended = (push) => {
+        run('repair', client.mutate({mutation: GIT_REPAIR_AMENDED_MUTATION, silent: true, variables: {space}})).then(response => {
+            setRevision(r => r + 1)
+            notify(tr('git.amendedDone', {commit: response.data.gitRepairAmended.output}))
+            if (push) remote(false)
+        }).catch(e => showError(tr('git.amendedError', {message: errorMessage(e)})))
+    }
+
     const remote = (pull) => {
         if (busy) return
         const field = pull ? 'gitPull' : 'gitPush'
@@ -405,13 +428,7 @@ const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, o
                 setRevision(r => r + 1)
                 if (onFilesChanged) onFilesChanged()
             }
-        }).catch(e => {
-            const message = errorMessage(e)
-            if (isGitAuthError(message)) {
-                setCredential({reason: tr('git.credentialNeeded'), retry: pull ? 'pull' : 'push'})
-            }
-            showError(tr(pull ? 'git.pullError' : 'git.pushError', {message}))
-        })
+        }).catch(e => remoteError(errorMessage(e), pull))
     }
 
     if (!status) {
@@ -547,9 +564,11 @@ const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, o
                     </IconButton></span>
                 </Tooltip>
             </div>
-            {!status.initial && <FormControlLabel control={<Checkbox size="small" checked={amend} onChange={(e) => toggleAmend(e.target.checked)}/>}
-                                                  label={tr('git.amend')}/>}
-            {amend && status.upstream && status.ahead === 0 && <StyledWarning data-inline>{tr('git.amendPushed')}</StyledWarning>}
+            {!status.initial && <Tooltip title={pushed ? tr('git.amendPushed') : ''}>
+                <FormControlLabel disabled={pushed}
+                                  control={<Checkbox size="small" checked={amend} onChange={(e) => toggleAmend(e.target.checked)}/>}
+                                  label={tr('git.amend')}/>
+            </Tooltip>}
             <div data-buttons>
                 <SimpleButton variant="contained" size="small"
                               disabled={!!busy || (!selected.length && !amend) || !message.trim()}
@@ -582,6 +601,17 @@ const GitPanel = ({space, status, loading, currentFile, onRefresh, onOpenFile, o
             </StyledDeleteList>}
             {discard.some(f => f.index === '?' || f.index === 'A' || f.index === 'R') &&
                 <p style={{marginBottom: 0}}><strong>{tr('git.discardNewFiles')}</strong></p>}
+        </SimpleDialog>}
+
+        {amended && <SimpleDialog open title={tr('git.amendedTitle')} maximizable={false}
+                                  onClose={(e) => {
+                                      const push = amended === 'push'
+                                      setAmended(null)
+                                      if (e.key === 'yes') repairAmended(push)
+                                  }}
+                                  actions={[{key: 'no', label: _t('core.cancel')},
+                                      {key: 'yes', label: tr(amended === 'push' ? 'git.amendedRepairPush' : 'git.amendedRepair'), type: 'primary'}]}>
+            {tr('git.amendedText')}
         </SimpleDialog>}
 
         {credential && <GitCredentialDialog space={space} reason={credential.reason}

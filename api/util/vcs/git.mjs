@@ -136,7 +136,14 @@ const diff = async (root, files, initial) => {
     return git(root, ['--literal-pathspecs', ...base, '--no-color', '-M', '--', ...files], {timeout: 20000})
 }
 
+// is the last commit part of the remote branch (as of the last fetch)? false without upstream
+const isHeadPushed = (root) => git(root, ['merge-base', '--is-ancestor', 'HEAD', '@{u}']).then(() => true, () => false)
+
 const commit = async (root, {files, message, amend}) => {
+    // the amended commit would replace one that the remote keeps: the next pull conflicts with itself
+    if (amend && await isHeadPushed(root)) {
+        throw new Error('The last commit is pushed already and cannot be amended')
+    }
     // only the selected files are committed (--only), whatever else is staged stays staged.
     // add fails on paths that are neither on disk nor in the index (e.g. old path of a staged rename)
     const onDisk = await Promise.all(files.map(f => fs.lstat(path.join(root, f)).then(() => true, () => false)))
@@ -199,6 +206,60 @@ const rebaseInProgress = async (root) => {
 }
 
 /*
+ * A pushed commit was amended locally: the remote has the old version, the branch the new one, a rebase
+ * applies the same changes twice. Only if this is certain:
+ * - the pushed commit is the only one that is not local
+ * - it was amended in this repository (reflog), so the local version is the newer one
+ * - its replacement is part of the branch (same parent, amend keeps author and author date), no merges
+ * -> {head, pushed, commits: [local commits, the replacement first]} or null
+ */
+const findAmended = async (root) => {
+    const list = (range) => git(root, ['log', '--reverse', `--format=%H${SEP}%P${SEP}%T${SEP}%an${SEP}%ae${SEP}%ad`, '--date=raw', range])
+        .then(out => out ? out.split('\n').map(line => {
+            const [hash, parents, tree, name, email, date] = line.split(SEP)
+            return {hash, parents, tree, name, email, date}
+        }) : [])
+    try {
+        const [missing, commits, head] = await Promise.all([list('HEAD..@{u}'), list('@{u}..HEAD'), git(root, ['rev-parse', 'HEAD'])])
+        if (missing.length !== 1 || !commits.length) return null
+        const pushed = missing[0], first = commits[0]
+        if (!pushed.parents || [pushed, ...commits].some(c => c.parents.includes(' ')) ||
+            ['parents', 'name', 'email', 'date'].some(key => first[key] !== pushed[key])) return null
+        // newest first: the entry before an amend is the commit it replaced
+        const reflog = (await git(root, ['log', '-g', '-n1000', `--format=%H${SEP}%gs`, 'HEAD'])).split('\n').map(line => line.split(SEP))
+        const amended = reflog.some(([, action], i) => action.startsWith('commit (amend)') && reflog[i + 1] && reflog[i + 1][0] === pushed.hash)
+        return amended ? {head, pushed, commits} : null
+    } catch (e) {
+        // e.g. no upstream
+        return null
+    }
+}
+
+/*
+ * puts the local commits on top of the pushed one (see findAmended). Every commit keeps its content, message
+ * and author, only the parent changes: no conflicts, index and working tree are not touched.
+ */
+const repairAmended = async (root) => {
+    const found = await findAmended(root)
+    if (!found) {
+        throw new Error('The last pushed commit was not amended, nothing was changed')
+    }
+    let parent = found.pushed.hash, tree = found.pushed.tree
+    for (const c of found.commits) {
+        // only the message was amended: nothing left to commit
+        if (c === found.commits[0] && c.tree === tree) continue
+        const message = await git(root, ['log', '-1', '--format=%B', c.hash])
+        parent = await git(root, ['commit-tree', c.tree, '-p', parent], {
+            input: message + '\n',
+            env: {GIT_AUTHOR_NAME: c.name, GIT_AUTHOR_EMAIL: c.email, GIT_AUTHOR_DATE: c.date}
+        })
+    }
+    // fails if HEAD has changed meanwhile; the old commit stays in the reflog
+    await git(root, ['update-ref', '-m', 'repair amend: commits moved onto the pushed one', 'HEAD', parent, found.head])
+    return git(root, ['log', '-1', '--format=%h %s', parent])
+}
+
+/*
  * fast-forward if possible, otherwise the local (not yet pushed) commits are rebased onto the remote branch
  * (no merge commit). Local changes are stashed and restored (--autostash).
  * On a conflict the rebase is aborted: the repository is exactly as before and the error says so.
@@ -209,6 +270,10 @@ const pull = async (root, auth) => {
     } catch (e) {
         if (await rebaseInProgress(root)) {
             await git(root, ['rebase', '--abort']).catch(() => {})
+            if (await findAmended(root)) {
+                // the text is recognized by the panel (isGitAmendedError in client/components/files/util.js)
+                throw new Error('Pull aborted: a pushed commit was amended locally. Nothing was changed.')
+            }
             throw new Error('Pull aborted: your local commits conflict with the remote changes. ' +
                 'Nothing was changed. Resolve it in a terminal (git pull --rebase).\n\n' + e.message)
         }
@@ -299,5 +364,5 @@ const listFiles = async (root) =>
 
 export default {
     type: 'git', status, fileAt, headMessage, commitFiles, branches, expandFolders, diff, commit,
-    backup, readBackup, discard, checkout, ignore, push, pull, graph, fileInfo, listFiles
+    backup, readBackup, discard, checkout, ignore, push, pull, repairAmended, graph, fileInfo, listFiles
 }

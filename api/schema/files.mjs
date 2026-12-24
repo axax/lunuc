@@ -280,6 +280,7 @@ export const filesSchemaRaw = `
         gitIgnore(space: String!, pattern: String!): GitResult
         gitPush(space: String!): GitResult
         gitPull(space: String!): GitResult
+        gitRepairAmended(space: String!): GitResult
         gitSetCredential(space: String!, username: String, token: String): GitCredential
         fileProjectAdd(path: String!): FileOperationResult
         fileProjectRemove(path: String!): FileOperationResult
