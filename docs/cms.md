@@ -38,6 +38,14 @@ A `Cms` element normally loads with its own request after the parent page. `"p":
 - Ignored (the component then loads as before) if the slug or `props.$` contain placeholders, or with `forceInlineEditor` / `urlSensitiv`. Other props are client side only and may contain placeholders.
 - Not in edit mode and for editors. Max. 3 levels and 30 components per request.
 
+## Cache of the pages
+
+The api server keeps a loaded page in memory for 24h (`extensions/cms/util/cmsPage.mjs`).
+
+- Every write through `GenericResolver` (editor, MCP, scripts, import, delete) clears it on this server.
+- Other servers with the same database compare a cached page with `modifiedAt` in the database, at most once a minute and in the background (`cachedPageCheck.mjs`): the first request after a change may still get the old page.
+- A script that writes directly to the collection must set `modifiedAt`, otherwise nobody notices the change.
+
 ## Main image (LCP) and preloads
 
 - Mark the main image above the fold: `{"t": "SmartImage", "p": {"src": "…", "fetchpriority": "high", "options": {…}}}`. It loads at once, and the server puts a matching preload into the head (`server/util/preloadLinks.mjs`).

@@ -57,6 +57,7 @@ Not to be confused with **generic types** (`GenericDataDefinition`, created in t
 | `index` | db index: `1`, `-1` or `"text"`. `compoundIndex` for several fields |
 | `hidden` | not in the admin form and not in the generated type definitions of the client. Exceptions: `searchable: true` (still searched), `includeInQuery: true` (still loaded) |
 | `alwaysLoad: false` | not loaded in lists (large fields) |
+| `vagueSearchable: false` | not part of the general search of a list, only found with `field=…` (large texts: searching them reads every document) |
 | `readOnly` | can't be written through the generated api |
 | `dynamic` | computed, not stored |
 | `alwaysUpdate` | sent on every save, also unchanged |

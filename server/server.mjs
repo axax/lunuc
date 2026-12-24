@@ -13,26 +13,8 @@ import {replacePlaceholders} from '../util/placeholders.mjs'
 import {ensureDirectoryExistence} from '../util/fileUtil.mjs'
 import {getBestMatchingHostRule, getHostRules, getRootCertContext, resetHostRules, isPrivateVersionHost, publicLinkVersion} from '../util/hostrules.mjs'
 import {contextByRequest} from '../api/util/sessionContext.mjs'
-import {validateContextUser} from '../api/util/userSession.mjs'
 import {isPublicHttpUrl} from '../util/networkGuard.mjs'
-import {getServerDb} from '../api/database.mjs'
-
-// admin only routes of the web server (backup download, server commands, heap dump).
-// The role comes from the token, the user is checked in the db: blocked / deleted users or
-// tokens from before a password change are refused (no cache - this process doesn't get the
-// cache invalidation of the api server).
-const isValidAdminRequest = async (req) => {
-    const context = contextByRequest(req)
-    if (!context.id || context.role !== 'administrator') {
-        return false
-    }
-    const {db} = await getServerDb()
-    if (!db) {
-        return false
-    }
-    const validated = await validateContextUser(db, context, {noCache: true})
-    return !!validated.id
-}
+import {isValidAdminRequest} from './util/adminRequest.mjs'
 import {isLetsEncryptAgent, parseUserAgent} from '../util/userAgent.mjs'
 import {hasSsrFallbackCookie, isAdminPath, needsInsecureHttp} from '../util/browserSupport.mjs'
 import {TRACK_IP_HEADER, WEB_PARSER_HEADER} from '../api/constants/index.mjs'

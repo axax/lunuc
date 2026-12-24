@@ -1,3 +1,4 @@
+import {ObjectId} from 'mongodb'
 import genSchema from './gensrc/schema.mjs'
 import schema from './schema/index.mjs'
 import resolver from './resolver/index.mjs'
@@ -12,11 +13,12 @@ import {
     CAPABILITY_MANAGE_CMS_SERVER_CODE
 } from './constants/index.mjs'
 import {addVersionedTrigger} from '../../api/subscription.mjs'
+import {getCurrentVersion} from '../../api/util/versionOverlay.mjs'
 import renderReact from './renderReact.mjs'
 import {renderIsolated, compareIsolated, logIsolatedResult} from './util/isolatedRender.mjs'
 import {removeTemplateErrors} from './util/templateError.mjs'
 import {getHostFromHeaders} from '../../util/host.mjs'
-import {getCmsPage} from './util/cmsPage.mjs'
+import {getCmsPage, getCmsPageCacheClearKeys} from './util/cmsPage.mjs'
 import {resolveData} from './util/dataResolver.mjs'
 import {registerTypeFiles} from '../../api/util/typeFiles.mjs'
 import {cmsPageTypeFilesHandler} from './util/cmsPageFilesServer.mjs'
@@ -63,6 +65,23 @@ Hook.on('SystemAfterCollectionImport', ({collection}) => {
         Cache.clearStartWith('cmsPage-')
     }
 })
+
+// a page was written (editor, an AI over MCP, a script, import) or deleted: the cached versions are outdated.
+// The other servers with the same database notice it a bit later (util/cachedPageCheck.mjs)
+const clearCachedPages = slugs => Cache.clearStartWith(slugs.flatMap(slug =>
+    getCmsPageCacheClearKeys({_version: getCurrentVersion(), slug})))
+
+Hook.on(['typeCreated_CmsPage', 'typeCloned_CmsPage', 'typeUpdated_CmsPage'], async ({db, result: {_id, slug}}) => {
+    if (slug === undefined) {
+        // an update only contains the written fields
+        const page = await db.collection('CmsPage').findOne({_id: new ObjectId(_id)}, {projection: {slug: 1}}).catch(() => null)
+        slug = page ? page.slug : undefined
+    }
+    if (slug !== undefined) {
+        clearCachedPages([slug])
+    }
+})
+Hook.on('typeDeleted_CmsPage', ({deletedDocuments}) => clearCachedPages(deletedDocuments.map(page => page.slug)))
 
 // manifest of a page with app settings ("Als App installieren" in the editor), see util/pageApp.mjs.
 // Only the app values (name, icon, color) are returned

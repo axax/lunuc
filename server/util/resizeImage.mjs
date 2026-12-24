@@ -6,6 +6,7 @@ import path from 'path'
 import {parseOrElse} from "../../client/util/json.mjs";
 import {parseCookies} from '../../api/util/parseCookies.mjs'
 import {decodeToken} from '../../api/util/jwt.mjs'
+import {createSlots} from './slots.mjs'
 
 const DEFAULT_FORMAT = 'jpeg'
 
@@ -26,23 +27,7 @@ const RESIZE_CONCURRENCY = parseInt(process.env.LUNUC_RESIZE_CONCURRENCY) || 3
 // the same name could be read from the cache. Variants are stored on disk, a source is rarely read twice.
 sharp.cache({files: 0})
 
-let activeResizes = 0
-const resizeQueue = []
-const acquireResizeSlot = () => {
-    if (activeResizes < RESIZE_CONCURRENCY) {
-        activeResizes++
-        return Promise.resolve()
-    }
-    return new Promise(resolve => resizeQueue.push(resolve))
-}
-const releaseResizeSlot = () => {
-    const next = resizeQueue.shift()
-    if (next) {
-        next() // hand the slot over, activeResizes stays the same
-    } else {
-        activeResizes--
-    }
-}
+const resizeSlots = createSlots(RESIZE_CONCURRENCY)
 
 // Deduplicates concurrent generation of the same variant:
 // two parallel requests for the same modfilename share one sharp run.
@@ -153,11 +138,11 @@ export const resizeImage = async (parsedUrl, req, filename, sourceStat) => {
                 }
 
                 const generatePromise = (async () => {
-                    await acquireResizeSlot()
+                    await resizeSlots.acquire()
                     try {
                         return await generateVariant()
                     } finally {
-                        releaseResizeSlot()
+                        resizeSlots.release()
                     }
                 })()
 

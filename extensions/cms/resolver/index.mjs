@@ -2,7 +2,7 @@ import GenericResolver from '../../../api/resolver/generic/genericResolver.mjs'
 import {contentVersion, VERSIONED_FIELDS} from '../util/contentVersion.mjs'
 import Util from '../../../api/util/index.mjs'
 import ClientUtil from '../../../client/util/index.mjs'
-import {getCmsPage, getCmsPageCacheClearKeys} from '../util/cmsPage.mjs'
+import {getCmsPage} from '../util/cmsPage.mjs'
 import {resolveData} from '../util/dataResolver.mjs'
 import {pubsub, pubsubHooked} from '../../../api/subscription.mjs'
 import {
@@ -12,7 +12,6 @@ import {
     CAPABILITY_CMS_PAGE_FILES,
     CAPABILITY_VIEW_CMS_EDITOR
 } from '../constants/index.mjs'
-import Cache from '../../../util/cache.mjs'
 import {withFilter} from 'graphql-subscriptions'
 import {getHostFromHeaders} from '../../../util/host.mjs'
 import Hook from '../../../util/hook.cjs'
@@ -809,9 +808,6 @@ export default db => ({
 
             await Util.checkIfUserHasCapability(db, context, CAPABILITY_MANAGE_CMS_CONTENT)
 
-
-            const {_version} = rest
-
             // concurrent editing: the editor sends the version of each field its change is based on.
             // if someone else saved one of these fields meanwhile, nothing is saved and the editor asks what to do
             if (baseVersions) {
@@ -825,9 +821,7 @@ export default db => ({
                 rest.slug = slug
             }
 
-
-            // clear server cache
-            Cache.clearStartWith(getCmsPageCacheClearKeys({_version, slug: rest.slug}))
+            // the cached page is cleared by the hook typeUpdated_CmsPage (server.mjs)
             const result = await GenericResolver.updateEnity(db, context, 'CmsPage', {
                 _id,
                 ownerGroup:(ownerGroup?ownerGroup.reduce((o,id)=>{o.push(new ObjectId(id));return o},[]):ownerGroup),

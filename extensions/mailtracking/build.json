@@ -36,6 +36,7 @@
           "name": "html",
           "uitype": "htmlEditor",
           "alwaysLoad": false,
+          "vagueSearchable": false,
           "tab": "edit",
           "height": "20rem"
         },
@@ -43,6 +44,7 @@
           "name": "text",
           "uitype": "editor",
           "alwaysLoad": false,
+          "vagueSearchable": false,
           "tab": "edit",
           "height": "14rem"
         },

@@ -1,10 +1,14 @@
 import fs from 'fs'
-import {isHeadRequest, sendFileFromDir} from './file.mjs'
+import {isHeadRequest, sendError, sendFileFromDir} from './file.mjs'
 import ffmpeg from 'fluent-ffmpeg'
 import ffprobeInstaller from '@ffprobe-installer/ffprobe'
 import ffmpegInstaller from '@ffmpeg-installer/ffmpeg'
 import {getDynamicConfig} from '../../util/config.mjs'
 import path from 'path'
+import {hasLoginToken} from '../../api/util/sessionContext.mjs'
+import {isValidAdminRequest} from './adminRequest.mjs'
+import {isPublicTranscode} from './transcodeOptions.mjs'
+import {createSlots} from './slots.mjs'
 
 const config = getDynamicConfig()
 
@@ -17,6 +21,18 @@ const noCacheHeaders = {
     Pragma: 'no-cache',
     Expires: 0
 }
+
+// At most this many conversions of visitors run at the same time, the others wait. Without the limit
+// anyone could occupy the server with ?transcode=... Logged in users don't wait. Every kind has its own
+// slots: single frames (posters) are done in a moment and must not wait for a long video, and a stream
+// (without keep) lasts as long as somebody watches it.
+const TRANSCODE_CONCURRENCY = parseInt(process.env.LUNUC_TRANSCODE_CONCURRENCY) || 3
+const fileSlots = createSlots(TRANSCODE_CONCURRENCY),
+    streamSlots = createSlots(TRANSCODE_CONCURRENCY),
+    frameSlots = createSlots(TRANSCODE_CONCURRENCY)
+
+// files this process is converting (keep: true), also while they wait for a slot
+const runningFiles = new Set()
 
 export const transcodeVideoOptions = (parsedUrl, filename) => {
 
@@ -44,13 +60,15 @@ export const transcodeVideoOptions = (parsedUrl, filename) => {
     }
 
     try {
-        Object.assign(options, JSON.parse(parsedUrl.query.transcode))
+        // spread instead of Object.assign: a key "__proto__" in the url must not add inherited options
+        options = {...options, ...JSON.parse(parsedUrl.query.transcode)}
     } catch (e) {
         console.log(e)
         return false
     }
 
     let modfilename = filename
+    const frameExt = parsedUrl.query.ext || 'jpg'
 
     let filnameObject
     if(options.screenshot){
@@ -65,14 +83,17 @@ export const transcodeVideoOptions = (parsedUrl, filename) => {
 
     Object.keys(filnameObject).forEach(k => {
         if (k !== 'keep') {
-            const value = String(filnameObject[k].constructor === Array ? filnameObject[k].join('') : filnameObject[k])
+            const value = String(Array.isArray(filnameObject[k]) ? filnameObject[k].join('') : filnameObject[k])
             modfilename += `-${value.replace(/[^a-zA-Z0-9-_\.]/g, '')}`
         }
     })
 
     if(options.screenshot){
-        modfilename += '.'+(parsedUrl.query.ext || 'jpg')
+        modfilename += '.' + frameExt
     }
+
+    // only checked for a new conversion - a file that exists is sent to everybody
+    options.adminOnly = !isPublicTranscode(options, frameExt)
 
     options.filename = modfilename
 
@@ -81,55 +102,28 @@ export const transcodeVideoOptions = (parsedUrl, filename) => {
     return options
 }
 
-export const transcodeAndStreamVideo = async ({options, headers, req, res, filename}) => {
+const createCommand = (filename, options) => {
     // make sure ffmpeg is install on your device
     // brew install ffmpeg
     //sudo apt install ffmpeg
     // http://localhost:8080/uploads/5f935f98f5ca78b7cbeaa853/-/test.mpg?ext=mp4&transcode={"audioQuality":2,"fps":24,"size":"720x?","crf":24,"keep":true,"nostream":true}
 
-    delete headers['Content-Length']
-    delete headers.ETag
-    delete headers['Cache-Control']
-
-    if(options.keep && fs.existsSync(options.filename+ '.temp'))
-    {
-        await sendFileFromDir(req,res,{filename: SERVER_DIR+'/loading.mp4',headers:{...headers,...noCacheHeaders}})
-        return true
-    }
-
-    if(options.keep) {
-        fs.closeSync(fs.openSync(options.filename+ '.temp', 'w'))
-    }
-
     ffmpeg.setFfprobePath(ffprobeInstaller.path)
     ffmpeg.setFfmpegPath( ffmpegInstaller.path)
 
-    const video = ffmpeg(filename)
+    // niceness: requests of the web server go first
+    const video = ffmpeg(filename, {niceness: 10})
 
     if(options.screenshot){
-        video.on('filenames', (filenames) => {
-            console.log('Will generate ' + filenames.join(', '))
-        }).on('end', function() {
-            console.log('Screenshots taken')
-            fs.rename(options.filename + '.png', options.filename, async () => {
-                console.log('transcode ended and file saved as ' + options.filename)
-                await sendFileFromDir(req,res,{filename:options.filename, headers})
-            })
-        }).screenshots({
-            // Will take screens at 20%, 40%, 60% and 80% of the video
-            timestamps: [options.screenshot.time],
-            size: options.screenshot.size || '320x240',
-            count: 1,
-            folder: ABS_UPLOAD_DIR,
-            filename:options.filename.replace(/^.*[\\\/]/, '')
-        }).outputOptions(`-q:v ${options.screenshot.quality || 10}`)
-        return true
+        return video
     }
-
 
     const outputOptions = []
 
-    if (!options.nostream) {
+    if (!options.keep) {
+        // sent to the visitor while it is converted: mp4 in fragments, the normal mp4 can only be written to a file
+        outputOptions.push('-movflags frag_keyframe+empty_moov+default_base_moof')
+    } else if (!options.nostream) {
         outputOptions.push('-movflags +faststart')
     }
     if (options.crf) {
@@ -212,51 +206,125 @@ export const transcodeAndStreamVideo = async ({options, headers, req, res, filen
 
     video.on('progress', (progress) => {
         console.log('Processing: ' + progress.timemark + ' done')
-    }).on('start', console.log).on('end', () => {
+    }).on('start', console.log)
 
-        if (options.keep) {
-            // rename
-            fs.rename(options.filename + '.temp', options.filename, () => {
-                console.log('transcode ended and file saved as ' + options.filename)
-            })
+    return video
+}
 
-        }
-        console.log(`transcode ended: ${filename}`)
+// Runs ffmpeg as soon as a slot is free, resolves when it has ended and never rejects
+const convert = async ({options, headers, req, res, filename}) => {
+    const {screenshot} = options,
+        keep = options.keep && !screenshot,
+        tempFile = options.filename + '.temp',
+        slots = hasLoginToken(req) ? null : screenshot ? frameSlots : keep ? fileSlots : streamSlots
 
-    }).on('error', (e)=>{
-        //console.error('video error',e)
-        if(options.keep) {
-            try {
-                fs.unlinkSync(options.filename+ '.temp')
-            } catch (e2) {
-                console.log(e2)
-            }
-        }
+    let isClosed = false
+    res.once('close', () => {
+        isClosed = true
     })
 
+    if (keep) {
+        runningFiles.add(options.filename)
+    }
+    if (slots) {
+        await slots.acquire()
+    }
 
-    if (options.keep) {
-
-        console.log(`save video as ${options.filename}`)
-        video.output(options.filename+ '.temp').run()
-
-
-        await sendFileFromDir(req,res,{filename:SERVER_DIR+'/loading.mp4',headers:{...headers,...noCacheHeaders}})
-
-    } else {
-        //headers['Transfer-Encoding'] = 'chunked'
-        headers['Accept-Ranges'] = 'bytes'
-        res.writeHead(200, headers)
-        if (isHeadRequest(req)) {
-            // headers only - piping the stream into a HEAD response never drains
-            // (HTTP/2) and would leave the ffmpeg process running forever. The
-            // streamed transcode is not persisted, so nothing is lost by not starting it.
-            res.end()
-        } else {
-            video.pipe(res, {end: true})
+    let hasTempFile = false, video
+    try {
+        if (keep) {
+            if (fs.existsSync(options.filename) || fs.existsSync(tempFile)) {
+                // in the meantime done by the previous server process (reload)
+                return
+            }
+            fs.closeSync(fs.openSync(tempFile, 'w'))
+            hasTempFile = true
+        } else if (isClosed) {
+            // the visitor did not wait
+            return
         }
+
+        video = createCommand(filename, options)
+
+        await new Promise((resolve, reject) => {
+            video.on('end', resolve).on('error', reject)
+
+            if (screenshot) {
+                video.on('filenames', (filenames) => {
+                    console.log('Will generate ' + filenames.join(', '))
+                }).screenshots({
+                    // Will take screens at 20%, 40%, 60% and 80% of the video
+                    timestamps: [screenshot.time],
+                    size: screenshot.size || '320x240',
+                    count: 1,
+                    folder: ABS_UPLOAD_DIR,
+                    filename:options.filename.replace(/^.*[\\\/]/, '')
+                }).outputOptions(`-q:v ${screenshot.quality || 10}`)
+            } else if (keep) {
+                console.log(`save video as ${options.filename}`)
+                video.output(tempFile).run()
+            } else {
+                //headers['Transfer-Encoding'] = 'chunked'
+                res.writeHead(200, {...headers, 'Accept-Ranges': 'none'})
+                video.pipe(res, {end: true})
+            }
+        })
+
+        if (keep) {
+            await fs.promises.rename(tempFile, options.filename)
+            console.log('transcode ended and file saved as ' + options.filename)
+        } else if (screenshot) {
+            console.log('transcode ended and file saved as ' + options.filename)
+            await sendFileFromDir(req, res, {filename: options.filename, headers, send404: true})
+        }
+        console.log(`transcode ended: ${filename}`)
+    } catch (e) {
+        console.log(`transcode failed: ${filename} (${e.message})`)
+        if (video) {
+            // the visitor closed the stream: ffmpeg waits forever for somebody to read on and ignores a normal kill then
+            video.kill('SIGKILL')
+        }
+        if (hasTempFile) {
+            await fs.promises.unlink(tempFile).catch(console.log)
+        }
+        if (!keep && !res.headersSent) {
+            sendError(res, 500)
+        }
+    } finally {
+        runningFiles.delete(options.filename)
+        if (slots) {
+            slots.release()
+        }
+    }
+}
+
+export const transcodeAndStreamVideo = async ({options, headers, req, res, filename}) => {
+
+    if (options.adminOnly && !await isValidAdminRequest(req)) {
+        console.log(`transcode refused, these options are only for administrators: ${filename}`)
+        sendError(res, 403)
+        return true
+    }
+
+    delete headers['Content-Length']
+    delete headers.ETag
+    delete headers['Cache-Control']
+
+    if (options.keep && !options.screenshot) {
+        // the loading video is shown until the file is converted
+        if (!runningFiles.has(options.filename) && !fs.existsSync(options.filename + '.temp')) {
+            convert({options, headers, req, res, filename})
+        }
+        await sendFileFromDir(req,res,{filename:SERVER_DIR+'/loading.mp4',headers:{...headers,...noCacheHeaders}})
+    } else if (!options.screenshot && isHeadRequest(req)) {
+        // headers only - piping the stream into a HEAD response never drains
+        // (HTTP/2) and would leave the ffmpeg process running forever. The
+        // streamed transcode is not persisted, so nothing is lost by not starting it.
+        res.writeHead(200, {...headers, 'Accept-Ranges': 'none'})
+        res.end()
+    } else {
+        convert({options, headers, req, res, filename})
     }
 
     return true
 }
-

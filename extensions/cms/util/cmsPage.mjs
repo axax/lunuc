@@ -6,6 +6,7 @@ import Cache from '../../../util/cache.mjs'
 import {preprocessCss} from './cssPreprocessor.mjs'
 import {getBestMatchingHostRule} from '../../../util/hostrules.mjs'
 import Hook from '../../../util/hook.cjs'
+import {checkCachedPage, markPageAsChecked} from './cachedPageCheck.mjs'
 
 
 const slugContextCacheKeyPart = (hostrule) => {
@@ -39,7 +40,7 @@ export const getCmsPageCacheKey = ({_version, slug, host, inEditor, hostrule, in
         // entry cached by a visitor (or a bot) hides an unpublished page from an
         // editor for the whole negative TTL.
         // Appended AFTER the slug on purpose: cache invalidation in
-        // resolver/index.mjs uses Cache.clearStartWith() on the
+        // ../server.mjs uses Cache.clearStartWith() on the
         // 'cmsPage-<version>-<slug>' prefix, which keeps matching this way.
         (includeNonPublic ? '-nonpublic' : '')
 }
@@ -205,6 +206,9 @@ export const getCmsPage = async ({db, context, headers, ...params}) => {
     let cmsPages
     if (!editmode) {
         cmsPages = Cache.get(cacheKey)
+        if (cmsPages) {
+            checkCachedPage(db, cmsPages, page => Cache.clearStartWith([cacheKey, ...getCmsPageCacheClearKeys({_version, slug: page.slug})]))
+        }
     }
     if (!cmsPages) {
 
@@ -378,6 +382,7 @@ export const getCmsPage = async ({db, context, headers, ...params}) => {
                 // entry - so keep it short instead of 24h. (Not via Cache.setAlias: get() resolves
                 // aliases, a direct request for the skipped slug would then get this page.)
                 Cache.set(cacheKey, cmsPages, winnerIndex > 0 ? 300000 : 86400000) // 5 min for fallbacks, else 24h
+                markPageAsChecked(cmsPages)
             }
         } else {
             console.warn(`CmsPage not found ${slug}. host=${host} slugCandidates=${JSON.stringify(slugCandidates)} includeNonPublic=${includeNonPublic}`)
