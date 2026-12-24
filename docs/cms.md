@@ -37,6 +37,13 @@ A `Cms` element normally loads with its own request after the parent page. `"p":
 
 - Ignored (the component then loads as before) if the slug or `props.$` contain placeholders, or with `forceInlineEditor` / `urlSensitiv`. Other props are client side only and may contain placeholders.
 - Not in edit mode and for editors. Max. 3 levels and 30 components per request.
+- Not useful in a component with `urlSensitiv`: it loads again with every url change, and the included components are sent each time.
+
+Without any option the web server puts the components at the root of a page (usually the layout) into the first html (`server/util/file.mjs`, `findPreloadComponents`), so the browser doesn't request them:
+
+- The root components of the page, the components directly inside them and the root components of a preloaded component (a page that only consists of a component with its own layout). Together max. 3. The last ones from the second request of a page on, so the html never waits for one request after the other.
+- Not with conditions, loops or placeholders in the slug or `props.$`. Fixed values in `props.$` are fine.
+- The html waits at most 300 ms for them (`LUNUC_PRELOAD_COMPONENTS_TIMEOUT_MS`), a slower one is loaded by the browser. Not for bots and in the editor. `LUNUC_PRELOAD_COMPONENTS=false` turns it off.
 
 ## Cache of the pages
 
@@ -58,3 +65,13 @@ The api server keeps a loaded page in memory for 24h (`extensions/cms/util/cmsPa
 ## Styles of the inline editor
 
 They are in `extensions/cms/constants/editorStyle.mjs`, not in the page, and are only loaded while an editor is mounted. A page overwrites them in its own style. Exception: the gap around containers is `!important` and is changed with `--editor-container-padding`. All variables (`--editor-*`) are listed at the top of that file.
+
+## Title, description and link preview
+
+`server/util/headMeta.mjs` writes them into the html of the server, from the page data that is embedded anyway (no extra request).
+
+- `<title>` = `name` of the page, `description` = field «Beschreibung (SEO)», in the language of the request. Without own value: the value of the domain (hostrule `metaTitle` / `metaDescription`, else its `manifest.json`).
+- `og:*` / `twitter:*` only for domains with a link preview (`getShareMeta` in `server/util/file.mjs`).
+- Urls of entries (`/page/-/entry`): the name of the page is not used, it is only the template. The script of the page sets title and description (`document.title`, content of `meta[name="description"]`); bots get the prerendered page and see them.
+- Texts with `${…}` are ignored.
+- Everything that is the same for all requests of a domain belongs into `prepareHead` (cached), not into `addHeadTags`.

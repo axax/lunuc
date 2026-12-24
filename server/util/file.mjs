@@ -38,6 +38,7 @@ import {
     limitTemplateLinks,
     mayContainPreloadLinks
 } from './preloadLinks.mjs'
+import {addHeadTags, applyNonce, getPageMeta, prepareHead} from './headMeta.mjs'
 
 // JSON.stringify for embedding inside an inline <script>: the value stays
 // identical for the JS parser, but '</script>' / '<!--' in the data can no
@@ -254,13 +255,17 @@ const rememberPreloadComponents = (key, specs) => {
     preloadComponentsByPage.set(key, specs)
 }
 
+// identifies an include / a preloaded component, props = props.$ as json
+const includeKey = ({slug, props}) => slug + '|' + (props || '')
+
 // Components that are preloaded into the html are removed from the `includes` of the page
 // (option "include" of a Cms component, extensions/cms/util/cmsIncludes.mjs), otherwise they would be
 // in the html twice. A marker without data stays, so the client knows that the component is
 // in its cache and does not request it again with the next page (meta.includes in withCms.js).
 // Returns true if the includes were changed
-export const removePreloadedIncludes = (cmsPage, preloadedSlugs) => {
-    if (!cmsPage || !cmsPage.includes || preloadedSlugs.length === 0) {
+// preloadedKeys: includeKey of the preloaded components
+export const removePreloadedIncludes = (cmsPage, preloadedKeys) => {
+    if (!cmsPage || !cmsPage.includes || preloadedKeys.length === 0) {
         return false
     }
     try {
@@ -270,8 +275,7 @@ export const removePreloadedIncludes = (cmsPage, preloadedSlugs) => {
         }
         let changed = false
         includes.forEach(include => {
-            // preloaded components have no props (findPreloadComponents)
-            if (include && include.cmsPage && !include.props && preloadedSlugs.indexOf(include.slug) >= 0) {
+            if (include && include.cmsPage && preloadedKeys.indexOf(includeKey(include)) >= 0) {
                 include.cmsPage = null
                 changed = true
             }
@@ -289,9 +293,10 @@ export const removePreloadedIncludes = (cmsPage, preloadedSlugs) => {
 // Cms components at the root of a template (parsed) that are rendered unconditionally, plus the Cms
 // components directly inside them (children of the layout, e.g. the content of the page - they are part
 // of the page template and are requested right after the layout). Each one requests exactly
-// {dynamic: true, slug} - with urlSensitiv 'full' / true also {query} of the url (getGqlVariables in
-// cmsView.mjs) - the same variables (= cache key) the client uses.
-// Returns [{slug, query}], query = true when the url query belongs to the variables
+// {dynamic: true, slug} - with props.$ also {props}, with urlSensitiv 'full' / true also {query} of the url
+// (getGqlVariables in cmsView.mjs) - the same variables (= cache key) the client uses.
+// Returns [{slug, query, props}], query = true when the url query belongs to the variables,
+// props = props.$ as json (missing without props.$)
 const URL_SENSITIV_VALUES = ['full', true]
 const preloadSpecOf = (item) => {
     if (!item || item.t !== 'Cms' || !item.p ||
@@ -305,21 +310,31 @@ const preloadSpecOf = (item) => {
     if (typeof slug !== 'string' || !slug || slug.includes('${') || slug.startsWith('@')) {
         return null
     }
-    // props.$ ends up in the variables (props) - only plain components are preloaded
-    if (props !== undefined && (props === null || typeof props !== 'object' || props.$ !== undefined)) {
+    if (props !== undefined && (props === null || typeof props !== 'object')) {
+        return null
+    }
+    // props.$ ends up in the variables (props) - with placeholders it is only known in the browser
+    const propsJson = props && props.$ ? JSON.stringify(props.$) : undefined
+    if (propsJson && isDynamicValue(propsJson)) {
         return null
     }
     // a templated urlSensitiv is only known in the browser
     if (typeof urlSensitiv === 'string' && isDynamicValue(urlSensitiv)) {
         return null
     }
-    return {slug, query: URL_SENSITIV_VALUES.indexOf(urlSensitiv) >= 0}
+    const spec = {slug, query: URL_SENSITIV_VALUES.indexOf(urlSensitiv) >= 0}
+    if (propsJson) {
+        spec.props = propsJson
+    }
+    return spec
 }
+// the same component with other props is another component
+const isSameSpec = (a, b) => a.slug === b.slug && a.query === b.query && a.props === b.props
 const findRootComponents = (json) => {
     const specs = []
     const add = (spec) => {
         if (spec && specs.length < MAX_PRELOAD_COMPONENTS &&
-            !specs.some(s => s.slug === spec.slug && s.query === spec.query)) {
+            !specs.some(s => isSameSpec(s, spec))) {
             specs.push(spec)
         }
     }
@@ -341,8 +356,16 @@ const findRootComponents = (json) => {
 }
 
 // variables of the request of a preloaded component (= cache key of the client)
-const preloadComponentVariables = (spec, urlQuery) => spec.query && urlQuery ?
-    {dynamic: true, slug: spec.slug, query: urlQuery} : {dynamic: true, slug: spec.slug}
+const preloadComponentVariables = (spec, urlQuery) => {
+    const variables = {dynamic: true, slug: spec.slug}
+    if (spec.props) {
+        variables.props = spec.props
+    }
+    if (spec.query && urlQuery) {
+        variables.query = urlQuery
+    }
+    return variables
+}
 
 // <link> tags (preload / preconnect) in the head of the html, see preloadLinks.mjs.
 // LUNUC_PRELOAD_LINKS=false -> old behaviour
@@ -401,8 +424,34 @@ const getTemplateInfo = (template) => {
     return info
 }
 
-// a copy, so a caller can never change the kept result: [{slug, query}]
+// a copy, so a caller can never change the kept result: [{slug, query, props}]
 export const findPreloadComponents = (template) => getTemplateInfo(template).components.map(spec => ({...spec}))
+
+// Root components of a preloaded component (e.g. the layout, when the page only consists of a component that
+// brings its own layout) - without those it already returns itself (option "include").
+// Kept for a minute per component, its response is not parsed on every request
+const NESTED_COMPONENTS_TTL_MS = 60000
+const NESTED_COMPONENTS_MAX_ENTRIES = 200
+const nestedComponentsCache = new Map()
+export const findNestedPreloadComponents = (key, body) => {
+    const now = Date.now()
+    let entry = nestedComponentsCache.get(key)
+    if (!entry || entry.expires < now) {
+        let specs = []
+        // cheap check first: most components have no other component in their template
+        if (body.indexOf('\\"Cms\\"') >= 0) {
+            const {template, includes} = JSON.parse(body.toString('utf8')).data.cmsPage
+            const included = includes ? JSON.parse(includes).map(includeKey) : []
+            specs = getTemplateInfo(template).components.filter(spec => included.indexOf(includeKey(spec)) < 0)
+        }
+        if (!entry && nestedComponentsCache.size >= NESTED_COMPONENTS_MAX_ENTRIES) {
+            nestedComponentsCache.delete(nestedComponentsCache.keys().next().value)
+        }
+        entry = {specs, expires: now + NESTED_COMPONENTS_TTL_MS}
+        nestedComponentsCache.set(key, entry)
+    }
+    return entry.specs
+}
 
 // <link> tags for the head of a page: from the templates of the page and of its preloaded components
 // (LCP image, logo of the layout) and from their styles (web fonts - usually in the style of the layout).
@@ -423,12 +472,6 @@ const headPreloadLinks = (cmsPage, hostKey, componentSlugs, componentBodies) => 
         }
     }
     return limitTemplateLinks(links).join('') + fontPreloadLinks(fontUrls)
-}
-
-// tags at the end of the head of the html (no head -> unchanged)
-const insertIntoHead = (html, tags) => {
-    const pos = tags ? html.indexOf('</head>') : -1
-    return pos < 0 ? html : html.substring(0, pos) + tags + html.substring(pos)
 }
 
 const {UPLOAD_DIR} = config
@@ -1125,15 +1168,14 @@ const applyLinkVersions = (data, versions) => {
 
 // ---------------------------------------------------------------------------------------------
 // Link preview (Telegram, WhatsApp, iMessage, Slack ...): these crawlers don't run javascript, so
-// title, description and image have to be in the html of the server. Values of the hostrule
+// title, description and image have to be in the html of the server. Name and description of the page
+// win (headMeta.mjs), these are the values for the rest of the domain: hostrule
 // (system/hostrules: metaTitle, metaDescription, metaImage) - empty = name / description of the
 // manifest.json of the hostrule and its app icon. Only for hostrules with one of these values or metaAuto. Existing tags of the template are replaced.
 // Cached per (sub)domain like the link versions, the manifest is read at most every SHARE_META_TTL_MS
 const SHARE_META_TTL_MS = 60000
 const SHARE_META_ICON_PATHS = ['/favicon-512x512.png', '/favicon-192x192.png', '/apple-touch-icon.png']
 const shareMetaCache = new WeakMap()
-
-const escapeAttr = (value) => String(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
 const readManifestSafe = async (file) => {
     if (!file) {
@@ -1189,51 +1231,27 @@ const getShareMeta = async (hostrule) => {
     return entry.title || entry.description || entry.image ? entry : null
 }
 
-const RE_TITLE_TAG = /<title>[\s\S]*?<\/title>/i
-const RE_SHARE_META_TAG = /<meta\b[^>]*\b(?:name|property)=["'](?:description|og:(?:title|description|image|url|type|site_name)|twitter:(?:card|title|description|image))["'][^>]*>\s*/gi
-
-const applyShareMeta = (content, meta, {req, host, parsedUrl}) => {
-    if (!meta) {
-        return content
+// Template with everything that is the same for all requests of a (sub)domain (headMeta.mjs). Kept on the
+// template data like linkContent (a reloaded template is a new object). The key holds all values that go
+// into the html, so a changed hostrule or icon is a new key
+const HEAD_CACHE_MAX = 20
+const getPreparedHead = (data, hostrule, versions, hasShareMeta) => {
+    // <meta name="author"> of the hostrule (system/hostrules, field "Autor"), also for crawlers without javascript
+    const author = hostrule && typeof hostrule.author === 'string' ? hostrule.author.trim().substring(0, 200) : '',
+        appHead = appHeadContent(hostrule),
+        key = (versions ? versions.key : '') + '\n' + hasShareMeta + '\n' + author + '\n' + appHead
+    if (!data.heads) {
+        data.heads = new Map()
     }
-    const proto = req.socket && req.socket.encrypted ? 'https' : String(req.headers['x-forwarded-proto'] || 'https').split(',')[0].trim()
-    const origin = proto + '://' + host
-    const absolute = (url) => /^https?:\/\//i.test(url) ? url : origin + (url.startsWith('/') ? '' : '/') + url
-    const tags = ['<meta property="og:type" content="website">',
-        `<meta property="og:url" content="${escapeAttr(origin + parsedUrl.pathname)}">`]
-    if (meta.title) {
-        tags.push(`<meta property="og:title" content="${escapeAttr(meta.title)}">`, `<meta name="twitter:title" content="${escapeAttr(meta.title)}">`)
+    let head = data.heads.get(key)
+    if (!head) {
+        head = prepareHead(applyLinkVersions(data, versions).replace(HEAD_DATA_PLACEHOLDER, appHead), {author, hasShareMeta})
+        if (data.heads.size >= HEAD_CACHE_MAX) {
+            data.heads.clear()
+        }
+        data.heads.set(key, head)
     }
-    if (meta.description) {
-        tags.push(`<meta name="description" content="${escapeAttr(meta.description)}">`,
-            `<meta property="og:description" content="${escapeAttr(meta.description)}">`,
-            `<meta name="twitter:description" content="${escapeAttr(meta.description)}">`)
-    }
-    if (meta.image) {
-        tags.push(`<meta property="og:image" content="${escapeAttr(absolute(meta.image))}">`, `<meta name="twitter:image" content="${escapeAttr(absolute(meta.image))}">`)
-    }
-    tags.push('<meta name="twitter:card" content="summary">')
-    let result = content.replace(RE_SHARE_META_TAG, '')
-    // a template title with the page title placeholder stays (more specific than the domain title)
-    if (meta.title && result.indexOf(PAGE_TITLE_PLACEHOLDER) < 0) {
-        // replacer function: a '$&' in the title must be inserted literally
-        result = RE_TITLE_TAG.test(result)
-            ? result.replace(RE_TITLE_TAG, () => `<title>${escapeAttr(meta.title)}</title>`)
-            : result.replace('</head>', () => `<title>${escapeAttr(meta.title)}</title>\n</head>`)
-    }
-    return result.replace('</head>', () => tags.join('\n') + '\n</head>')
-}
-
-// <meta name="author"> of the hostrule (system/hostrules, field "Autor"). Replaces the tag of the template.
-// Before, the author was set per cms page (JsonDom added it in the browser) - now one value per domain,
-// also visible for crawlers without javascript
-const RE_AUTHOR_META_TAG = /<meta\b[^>]*\bname=["']author["'][^>]*>\s*/gi
-const applyAuthorMeta = (content, hostrule) => {
-    const author = hostrule && typeof hostrule.author === 'string' ? hostrule.author.trim().substring(0, 200) : ''
-    if (!author) {
-        return content
-    }
-    return content.replace(RE_AUTHOR_META_TAG, '').replace('</head>', () => `<meta name="author" content="${escapeAttr(author)}">\n</head>`)
+    return head
 }
 
 // a changed index html is active after at most this time
@@ -1254,7 +1272,6 @@ const appHeadContent = (hostrule) => {
     return (typeof color === 'string' && RE_CSS_COLOR.test(color) ? `<style>:root{--lunuc-loader-color:${color}}</style>` : '') +
         (hostrule.htmlHead || '')
 }
-const PAGE_TITLE_PLACEHOLDER = '<%=pageTitle%>'
 export const parseAndSendFile = async (req, res, {filename, headers, statusCode, parsedUrl, remoteAddress, host, hostrule, isBot, cspNonce}) => {
 
 
@@ -1301,15 +1318,28 @@ export const parseAndSendFile = async (req, res, {filename, headers, statusCode,
         <meta name="theme-color" content="${APP_COLOR}">
         <meta name="author" content="lunuc.com">
     */
-    let finalContent = applyLinkVersions(data, await getLinkVersions(hostrule))
-        .replace('<%=encodedUrl%>', encodeURIComponent(parsedUrl.href)).replace(HEAD_DATA_PLACEHOLDER, appHeadContent(hostrule))
-    finalContent = applyShareMeta(finalContent, await getShareMeta(hostrule), {req, host, parsedUrl})
-    finalContent = applyAuthorMeta(finalContent, hostrule)
+    const shareMeta = await getShareMeta(hostrule),
+        head = getPreparedHead(data, hostrule, await getLinkVersions(hostrule), !!shareMeta)
+    let finalContent = applyNonce(head, cspNonce).replace('<%=encodedUrl%>', encodeURIComponent(parsedUrl.href))
 
-    if (cspNonce) {
-        // nonce for the scripts of the template (and hostrule.htmlHead) - BEFORE the dynamic
-        // data (preloadData, appData) is inserted, so injected markup never gets a nonce
-        finalContent = finalContent.replace(/<script(?![^>]*\snonce=)/gi, `<script nonce="${cspNonce}"`)
+    // title and meta tags, once per response: with the page as soon as it is loaded, otherwise (editor,
+    // error) with the values of the domain
+    let hasHeadTags = false
+    const setHeadTags = (cmsPage, lang, tags) => {
+        if (hasHeadTags) {
+            return
+        }
+        hasHeadTags = true
+        const proto = req.socket && req.socket.encrypted ? 'https' : String(req.headers['x-forwarded-proto'] || 'https').split(',')[0].trim()
+        finalContent = addHeadTags(finalContent, {
+            page: getPageMeta(cmsPage, lang),
+            share: shareMeta,
+            isEntryUrl: parsedUrl.pathname.indexOf(`/${config.PRETTYURL_SEPERATOR}/`) >= 0,
+            hasDescription: head.hasDescription,
+            origin: proto + '://' + host,
+            pathname: parsedUrl.pathname,
+            tags
+        })
     }
 
     if (data.hasAppData) {
@@ -1355,12 +1385,14 @@ export const parseAndSendFile = async (req, res, {filename, headers, statusCode,
 
         if (noPagePreload(token, parsedUrl) || slug.startsWith(config.ADMIN_BASE_URL.slice(1))) {
             // no preload in the editor (see noPagePreload)
+            setHeadTags()
             finalContent = finalContent.replace(PRELOAD_DATA_PLACEHOLDER, '/*preload disabled*/')
             compressContentAndSend(req, res, finalContent, statusCode, data, headers)
         } else if (!isDecodableUri(preloadQuery)) {
             // malformed percent-encoding (scanners, e.g. "?%ADd+allow_url_include..."):
             // the cmsPage resolver would throw "URI malformed" -> no cmsPage -> 404 page.
             // same response as before, but without the api roundtrip and the error log
+            setHeadTags()
             finalContent = finalContent.replace(PRELOAD_DATA_PLACEHOLDER, () => '_app_.show404=true;_app_.show404Path=location.pathname')
             compressContentAndSend(req, res, finalContent, 404, data, headers)
         } else {
@@ -1412,8 +1444,9 @@ export const parseAndSendFile = async (req, res, {filename, headers, statusCode,
                 hostKey = req.headers[HOSTRULE_HEADER] || host,
                 componentPageKey = hostKey + '|' + slug,
                 componentFetches = {}
+            const getFetchKey = (spec) => spec.slug + (spec.query ? '|query' : '') + (spec.props ? '|' + spec.props : '')
             const fetchComponent = (spec) => {
-                const fetchKey = spec.slug + (spec.query ? '|query' : '')
+                const fetchKey = getFetchKey(spec)
                 if (!componentFetches[fetchKey]) {
                     componentFetches[fetchKey] = apiFetch({
                         query: componentQuery,
@@ -1458,11 +1491,29 @@ export const parseAndSendFile = async (req, res, {filename, headers, statusCode,
                     if (preloadComponents && result?.data?.cmsPage) {
                         try {
                             componentSpecs = findPreloadComponents(result.data.cmsPage.template)
-                            componentSlugs = componentSpecs.map(spec => spec.slug)
-                            rememberPreloadComponents(componentPageKey, componentSpecs)
                             const componentResults = await Promise.all(componentSpecs.map(fetchComponent))
+                            // the components at the root of these components, together at most MAX_PRELOAD_COMPONENTS.
+                            // Only those already requested in parallel to the page (known from the last request)
+                            // are used: the html never waits for one request after the other
+                            const allSpecs = componentSpecs.slice()
+                            componentResults.forEach((componentBody, index) => {
+                                if (componentBody) {
+                                    findNestedPreloadComponents(hostKey + '|' + getFetchKey(componentSpecs[index]), componentBody).forEach(spec => {
+                                        if (allSpecs.length < MAX_PRELOAD_COMPONENTS && !allSpecs.some(s => isSameSpec(s, spec))) {
+                                            allSpecs.push(spec)
+                                        }
+                                    })
+                                }
+                            })
+                            rememberPreloadComponents(componentPageKey, allSpecs)
+                            const nestedSpecs = allSpecs.slice(componentSpecs.length).filter(spec => componentFetches[getFetchKey(spec)])
+                            if (nestedSpecs.length > 0) {
+                                componentResults.push(...await Promise.all(nestedSpecs.map(fetchComponent)))
+                                componentSpecs = componentSpecs.concat(nestedSpecs)
+                            }
+                            componentSlugs = componentSpecs.map(spec => spec.slug)
                             componentBodies = componentResults
-                            includesChanged = removePreloadedIncludes(result.data.cmsPage, componentSpecs.filter((spec, index) => !spec.query && !!componentResults[index]).map(spec => spec.slug))
+                            includesChanged = removePreloadedIncludes(result.data.cmsPage, componentSpecs.filter((spec, index) => !spec.query && !!componentResults[index]).map(includeKey))
                             componentResults.forEach((componentBody, index) => {
                                 if (componentBody) {
                                     // same variables as the client (getGqlVariables) -> same cache key
@@ -1484,16 +1535,12 @@ export const parseAndSendFile = async (req, res, {filename, headers, statusCode,
                     if (result?.data?.cmsPage) {
                         // LCP image and web fonts are requested while the main bundle loads - inserted
                         // before the data, which is placed in the body
-                        finalContent = insertIntoHead(finalContent, headPreloadLinks(result.data.cmsPage, hostKey, componentSlugs, componentBodies))
+                        setHeadTags(result.data.cmsPage, contextLanguage || config.DEFAULT_LANGUAGE,
+                            headPreloadLinks(result.data.cmsPage, hostKey, componentSlugs, componentBodies))
                         // before the default fetchPolicy below (the bytes get it themselves)
                         const pageData = includesChanged ? null : pageDataBytes(pageBody, result)
                         if (!result.data.cmsPage.fetchPolicy) {
                             result.data.cmsPage.fetchPolicy = 'cache-first'
-                        }
-                        if (result.data.cmsPage.name) {
-                            // replacer function: a '$&', '$$' or "$'" in the title must be inserted literally
-                            const pageTitle = result.data.cmsPage.name[contextLanguage || config.DEFAULT_LANGUAGE] || ''
-                            finalContent = finalContent.replace(PAGE_TITLE_PLACEHOLDER, () => pageTitle)
                         }
 
                         // inline script -> must stay ES5 (IE11): no arrow functions, no computed keys etc.
@@ -1516,6 +1563,7 @@ window.addEventListener('appReady', function (event) {
                             statusCode = 404
                         }
                     } else {
+                        setHeadTags()
                         statusCode = 404
                         // show404Path: only this url shows the error page, a click on a link renders the next page normally
                         additionalContent = ['_app_.show404=true;_app_.show404Path=location.pathname']
@@ -1527,6 +1575,7 @@ window.addEventListener('appReady', function (event) {
                 })
                 .catch(error => {
                     console.error('parseAndSendFile Error:', error)
+                    setHeadTags()
                     if (timing.preload === undefined) {
                         timing.preload = performance.now() - preloadStart
                     }
@@ -1534,6 +1583,7 @@ window.addEventListener('appReady', function (event) {
                 })
         }
     } else {
+        setHeadTags()
         compressContentAndSend(req, res, finalContent, statusCode, data, headers)
     }
 }
