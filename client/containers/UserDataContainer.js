@@ -1,5 +1,6 @@
 import React from 'react'
 import {client} from '../middleware/graphql'
+import {applyUserLanguage} from 'util/i18n.mjs'
 import {preloadAdminChunk} from '../components/routing/Routes'
 
 class UserDataContainer extends React.Component {
@@ -18,6 +19,7 @@ class UserDataContainer extends React.Component {
                 fetchPolicy: (this.state.force ? 'network-only' : 'cache-first'),
                 query: 'query{me{username domain language email _id emailConfirmed group{_id} requestNewPassword picture{_id} role{_id capabilities setting{_id}} setting{_id}}}'
             }).then(response => {
+                applyUserLanguage(response.data.me?.language || _app_.lang)
                 _app_.dispatcher.setUser(response.data.me)
                 this.setState({loading: false, loaded: true})
             }).catch(error => {

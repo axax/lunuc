@@ -141,13 +141,17 @@ const createServer = (tlsOpts, handler) => {
         }
     })
 
-    // Timeouts.
-    // headersTimeout / requestTimeout are HTTP/1.1 (http.Server) properties only;
-    // setting them on the HTTP/2 server would be a no-op, so they're applied
-    // to httpServer alone. HTTP/2 has its own timeout model (server.timeout,
-    // session.setTimeout(), maxSessionMemory) if you need it later.
-    httpServer.headersTimeout = HEADER_TIMEOUT
-    httpServer.requestTimeout = 0 // 0 = disabled. Intentional for long-lived/streaming
+    // Timeouts of HTTP/1.1 (cleartext and over TLS with allowHTTP1). HTTP/2 has its own timeout model
+    // (server.timeout, the ping timer above, maxSessionMemory).
+    for (const server of [httpServer, http2Server]) {
+        // headers not complete in time -> 408 and closed, otherwise slow clients keep connections open forever
+        server.headersTimeout = HEADER_TIMEOUT
+        // 0 = disabled. Intentional for uploads and long-lived/streaming requests
+        server.requestTimeout = 0
+        // node starts the check of these timeouts when a server listens. These two never listen themselves
+        // (connections are handed over below), without this event the timeouts have no effect
+        server.emit('listening')
+    }
 
     http2Server.timeout = 2 * 60 * 1000 * 60 // 2h
 

@@ -39,6 +39,25 @@ const slugOfOtherSite = (slug, host) => {
     return Object.values(getHostRules(false) || {}).some(entry => inContext(slug, (ruleOf(entry) || {}).slugContext))
 }
 
+/**
+ * from / fromName of a mail whose sender comes from the browser (rules see above).
+ * @returns {from, fromName}
+ */
+export const guardMailSender = async (db, context, host, {from, fromName}) => {
+    if (from) {
+        let allowed = sameSite(addressDomain(from), host)
+        if (!allowed) {
+            const settings = (await Util.keyValueGlobalMap(db, context, ['MailSettings'])).MailSettings
+            allowed = !!settings && sameSite(addressDomain(from), addressDomain(settings.from))
+        }
+        if (!allowed) {
+            console.warn(`sendMail: from ${from} is not an address of ${host} - the sender of the MailSettings is used`)
+            from = undefined
+        }
+    }
+    return {from, fromName: cleanFromName(fromName) || undefined}
+}
+
 /** @returns {data} the values to send, or {error} */
 export const guardBrowserMail = async (db, context, req, data) => {
     const host = getHostFromHeaders(req && req.headers)
@@ -67,20 +86,6 @@ export const guardBrowserMail = async (db, context, req, data) => {
         }
     }
 
-    if (result.from) {
-        let allowed = sameSite(addressDomain(result.from), host)
-        if (!allowed) {
-            const settings = (await Util.keyValueGlobalMap(db, context, ['MailSettings'])).MailSettings
-            allowed = !!settings && sameSite(addressDomain(result.from), addressDomain(settings.from))
-        }
-        if (!allowed) {
-            console.warn(`sendMail: from ${result.from} is not an address of ${host} - the sender of the MailSettings is used`)
-            delete result.from
-        }
-    }
-
-    if (result.fromName !== undefined) {
-        result.fromName = cleanFromName(result.fromName) || undefined
-    }
+    Object.assign(result, await guardMailSender(db, context, host, result))
     return {data: result}
 }

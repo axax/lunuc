@@ -21,6 +21,6 @@ export const SECRET_KEY = process.env.LUNUC_SECRET_KEY || 'fa-+3452sdfas!ä$$34d
 export const AUTH_EXPIRES_IN = process.env.LUNUC_AUTH_EXPIRES_IN || '240d'
 export const AUTH_EXPIRES_IN_COOKIE = process.env.LUNUC_AUTH_EXPIRES_IN_COOKIE || (1000 * 60 * 60 * 24 * 240)
 
-export const HEADER_TIMEOUT = 60 * 1000 * 60 // 60min --> is important for file upload that might take longer
+export const HEADER_TIMEOUT = 60 * 1000 // time to send the headers of a request. Uploads (body) are not limited by it
 
 export const ONE_DAY_IN_MS = 86400000

@@ -2,7 +2,10 @@ import {ObjectId} from 'mongodb'
 import Util from '../../../api/util/index.mjs'
 import {sendMail} from '../../../api/util/mail.mjs'
 import crypto from 'crypto'
-import {getHostFromHeaders} from '../../../util/host.mjs'
+import {clientAddress, getHostFromHeaders} from '../../../util/host.mjs'
+import {isTemporarilyBlocked} from '../../../server/util/requestBlocker.mjs'
+import {guardMailSender} from '../../../api/util/mailGuard.mjs'
+import {ApiError} from '../../../api/error.mjs'
 import config from '../../../gensrc/config.mjs'
 import Hook from '../../../util/hook.cjs'
 import {CAPABILITY_SEND_NEWSLETTER} from '../constants/index.mjs'
@@ -12,6 +15,33 @@ import genResolver from '../gensrc/resolver.mjs'
 import {replaceRelativeUrls} from '../../../api/util/toAbsoluteUrls.mjs'
 import {analyzeSubscriberFile, importSubscribers, removeSubscribersFromLists} from '../util/subscriberImport.mjs'
 import {recordMailResult} from '../util/bounce.mjs'
+
+/*
+ Sign up with an address that already has an entry. It keeps its token (links in mails already sent stay valid) and
+ the values that are not sent. Who is subscribed stays subscribed, otherwise anybody could stop the newsletter of
+ somebody else: only new lists wait for the confirmation (pendingList, added by confirmNewsletter).
+ */
+const keepSubscription = (data, {token, state, list}) => {
+    const {$set, $addToSet} = data
+    if (token) {
+        $set.token = token
+    }
+    Object.keys($set).forEach(key => $set[key] === undefined && delete $set[key])
+    if (state === 'subscribed' && $set.state === 'optin') {
+        delete $set.state
+        if ($addToSet?.list) {
+            const current = [].concat(list || []).map(String)
+            const pending = $addToSet.list.$each.filter(id => !current.includes(String(id)))
+            delete $addToSet.list
+            if (pending.length > 0) {
+                $addToSet.pendingList = {$each: pending}
+            }
+            if (Object.keys($addToSet).length === 0) {
+                delete data.$addToSet
+            }
+        }
+    }
+}
 
 export default db => ({
     Query: {
@@ -349,6 +379,14 @@ export default db => ({
 
             const {context}  = req
 
+            // every sign up sends a mail to any address, also without login: limit per ip and per recipient.
+            // Not for server side callers (no connection)
+            const ip = clientAddress(req)
+            if (ip && (isTemporarilyBlocked({requestTimeInMs: 600000, requestPerTime: 30, requestBlockForInMs: 600000, key: 'newsletter-' + ip}) ||
+                isTemporarilyBlocked({requestTimeInMs: 900000, requestPerTime: 5, requestBlockForInMs: 900000, key: 'newsletterEmail-' + String(email).trim().toLowerCase()}))) {
+                throw new ApiError('Too many requests. Please try again later.', 'general.error')
+            }
+
             const collection = db.collection('NewsletterSubscriber')
 
             // check if there is a user with same email
@@ -399,8 +437,13 @@ export default db => ({
                 }
             }
 
+            const existing = await collection.findOne(selector, {projection: {token: 1, state: 1, list: 1}})
+            if (existing) {
+                keepSubscription(data, existing)
+            }
+
             const insertResult = await collection.updateOne(
-                selector, data, {upsert: true}
+                existing ? {_id: existing._id} : selector, data, {upsert: true}
             )
 
             if (insertResult.modifiedCount || insertResult.matchedCount || insertResult.upsertedCount) {
@@ -409,17 +452,18 @@ export default db => ({
                 if(url){
                     finalUrl = url
                 }else{
-                    finalUrl = (req.isHttps ? 'https://' : 'http://') + getHostFromHeaders(req.headers) + (confirmSlug || '/core/newsletter/optin/confirm')
+                    // only a path: the link must not lead to another host
+                    finalUrl = (req.isHttps ? 'https://' : 'http://') + getHostFromHeaders(req.headers) + '/' +
+                        (confirmSlug || 'core/newsletter/optin/confirm').replace(/^[\/\\]+/, '')
                 }
 
                 await sendMail(db, context, {
-                    from: fromEmail,
-                    fromName,
+                    ...await guardMailSender(db, context, getHostFromHeaders(req.headers), {from: fromEmail, fromName}),
                     replyTo,
                     slug: 'core/newsletter/optin/mail',
                     recipient: email,
                     subject: 'Anmeldung Newsletter',
-                    body: `{"url":"${finalUrl}?token=${token}&location=${location || ''}"}`,
+                    body: JSON.stringify({url: `${finalUrl}?token=${data.$set.token}&location=${location || ''}`}),
                     req
                 })
 
@@ -427,6 +471,11 @@ export default db => ({
             }
         },
         confirmNewsletter: async ({email, token, location}, {context}) => {
+
+            // without token (or email, only server side) the first entry of the collection would match
+            if (!token && !email) {
+                return {status: 'invalid'}
+            }
 
             const selector = {}
             if(email){
@@ -447,6 +496,14 @@ export default db => ({
                 $set
             }, {returnOriginal: false, includeResultMetadata: true})
 
+            // lists of a sign up while already subscribed, see keepSubscription
+            const {_id, pendingList} = result.value || {}
+            if (pendingList?.length > 0) {
+                await db.collection('NewsletterSubscriber').updateOne({_id}, {
+                    $addToSet: {list: {$each: pendingList}}, $unset: {pendingList: ''}
+                })
+            }
+
             if (result.ok) {
                 return {status: 'ok'}
             }
@@ -464,7 +521,7 @@ export default db => ({
 
             // mergedTokens: tokens of merged duplicate entries (old unsubscribe links)
             let result = await collection.findOneAndUpdate({email, $or: [{token}, {mergedTokens: token}]}, {
-                $set
+                $set, $unset: {pendingList: ''}
             }, {returnOriginal: false, includeResultMetadata: true })
 
             if (result.ok) {

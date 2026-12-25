@@ -12,7 +12,7 @@ import {
     Avatar,
     SimpleSelect,
     THEMES,
-    useThemeName
+    getThemeName
 } from 'ui/admin'
 import {saveUserTheme} from '../util/theme'
 import {graphql} from '../middleware/graphql'
@@ -21,19 +21,6 @@ import TypePicker from '../components/TypePicker'
 import {getImageSrc} from '../util/media'
 import Hook from '../../util/hook.cjs'
 import config from 'gen/config-client'
-
-const ThemeSelect = () => {
-    const themeName = useThemeName()
-    return <SimpleSelect
-        label={_t('Profile.theme')}
-        fullWidth={true}
-        value={themeName}
-        onChange={(e) => {
-            saveUserTheme(e.target.value)
-        }}
-        items={THEMES.map(({value, name}) => ({value, name}))}
-    />
-}
 
 // name of a language in the language of the page, e.g. de -> Deutsch
 const languageName = (lang) => {
@@ -45,38 +32,64 @@ const languageName = (lang) => {
     }
 }
 
-// preferred language of the user (user.language), the admin texts are loaded in this language
-const LanguageSelect = ({me, updateMe}) => {
-    const [value, setValue] = React.useState(me.language || '')
-    return <SimpleSelect
-        label={_t('Profile.language')}
-        fullWidth={true}
-        value={value}
-        onChange={(e) => {
-            const language = e.target.value
-            setValue(language)
-            // username and email are needed for the "already taken" check of updateMe
-            updateMe({username: me.username, email: me.email, language}).then(() => {
-                // translations are registered once at startup -> load the user data again and reload
-                if (!_app_.noStorage) {
-                    localStorage.setItem('refreshUserData', 'true')
-                }
-                window.location.reload()
-            })
-        }}
-        items={[{value: '', name: _t('Profile.languageDefault')}].concat((config.LANGUAGES || []).map(lang => ({value: lang, name: languageName(lang)})))}
-    />
+// the theme adds a margin to fields and buttons: without it they are aligned with the title of the section
+const sectionContentSx = {
+    display: 'flex', flexDirection: 'column', gap: 2.5, mt: 2.5,
+    '& .MuiFormControl-root': {m: 0},
+    '& .MuiFormControl-fullWidth': {width: '100%'},
+    '& > .MuiButton-root': {mx: 0, alignSelf: 'flex-start'}
 }
 
-const Section = ({title, hint, children, sx}) => <Card sx={{height: '100%', borderRadius: '6px', '&:hover': {transform: 'none'}, ...sx}}>
-    <Typography variant="h5" component="h2" sx={{fontWeight: 600}} gutterBottom={!hint}>{title}</Typography>
-    {hint && <Typography variant="body2" color="text.secondary" gutterBottom>{hint}</Typography>}
-    <Box sx={{display: 'flex', flexDirection: 'column', gap: 2, mt: 2}}>
+const Section = ({title, hint, children, sx}) => <Card sx={{
+    borderRadius: '6px',
+    // no hover effect of the theme: a section is not clickable
+    '&:hover': {transform: 'none', boxShadow: 'none'},
+    ...sx
+}}>
+    <Typography variant="h5" component="h2" sx={{fontWeight: 600}} gutterBottom={!!hint}>{title}</Typography>
+    {hint && <Typography variant="body2" color="text.secondary">{hint}</Typography>}
+    <Box sx={sectionContentSx}>
         {children}
     </Box>
 </Card>
 
-const Actions = ({children}) => <Box sx={{display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 2, flexWrap: 'wrap'}}>{children}</Box>
+const Actions = ({children}) => <Box sx={{
+    display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 2, flexWrap: 'wrap',
+    '& .MuiButton-root': {m: 0}
+}}>{children}</Box>
+
+const Column = ({children}) => <Box sx={{display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0}}>{children}</Box>
+
+// technical names, only rendered on request
+const Capabilities = ({capabilities}) => {
+    const [open, setOpen] = React.useState(false)
+    return <>
+        <Button size="small" variant="outlined" aria-expanded={open} onClick={() => setOpen(!open)}>
+            {_t(open ? 'Profile.hideCapabilities' : 'Profile.showCapabilities', {count: capabilities.length})}
+        </Button>
+        {open && <Box component="ul" sx={{
+            display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', columnGap: 3,
+            listStyle: 'none', m: 0, p: 0
+        }}>
+            {capabilities.slice().sort().map(name => <Typography key={name} component="li" variant="body2" sx={{
+                py: 0.75, borderBottom: 1, borderColor: 'divider', overflowWrap: 'anywhere'
+            }}>{name}</Typography>)}
+        </Box>}
+    </>
+}
+
+// the values of the form that are stored in the user
+const getProfileValues = (me) => ({
+    username: me.username || '',
+    email: me.email || '',
+    language: me.language || '',
+    picture: me.picture ? [me.picture] : []
+})
+
+const getPictureId = ({picture}) => picture.length > 0 ? picture[0]._id : null
+
+const isSameProfile = (a, b) => a.username === b.username && a.email === b.email &&
+    a.language === b.language && getPictureId(a) === getPictureId(b)
 
 class UserProfileContainer extends React.Component {
 
@@ -88,20 +101,20 @@ class UserProfileContainer extends React.Component {
 
         this.state = {
             usernameError: '',
-            message: '',
             loading: false,
+            theme: getThemeName()
         }
     }
 
     static getDerivedStateFromProps(nextProps, prevState) {
         if (nextProps.me && prevState.me !== nextProps.me) {
-            return Object.assign({}, prevState, {
-                me: nextProps.me,
-                username: nextProps.me.username,
-                email: nextProps.me.email,
-                picture: nextProps.me.picture?[nextProps.me.picture]:[],
-                note: nextProps.me.note
-            })
+            const newState = {me: nextProps.me, note: nextProps.me.note}
+            const values = getProfileValues(nextProps.me)
+            // me also changes when a note is added or removed: keep what is typed but not saved yet
+            if (!prevState.me || !isSameProfile(values, getProfileValues(prevState.me))) {
+                Object.assign(newState, values, {saved: values})
+            }
+            return newState
         }
         // No state update necessary
         return null
@@ -146,7 +159,8 @@ class UserProfileContainer extends React.Component {
             this.saveNote(target.id, value, 5000)
         } else {
             this.setState({
-                [name]: value
+                [name]: value,
+                profileSaved: false
             })
         }
     }
@@ -164,22 +178,34 @@ class UserProfileContainer extends React.Component {
 
     updateProfile = (e) => {
         e.preventDefault()
+        const {username, email, language, picture, theme, saved} = this.state
+        const values = {username, email, language, picture}
         this.setState({usernameError: '', loading: true})
 
-        this.props.updateMe({username: this.state.username,
-            email: this.state.email,
-            picture: this.state.picture.length>0?this.state.picture[0]._id:null
-        }).then(resp => {
-                this.setState({loading: false})
-            })
-            .catch(res => {
-                this.setState({loading: false})
-                if (res.error) {
-                    if (res.error.key === 'username.taken') {
-                        this.setState({username: this.props.me.username, usernameError: res.error.message})
+        const request = isSameProfile(values, saved) ? Promise.resolve() :
+            this.props.updateMe({username, email, language, picture: getPictureId(values)})
+
+        request.then(resp => {
+            const themeRequest = theme !== getThemeName() ? saveUserTheme(theme) : null
+            // the server normalizes the username
+            values.username = resp?.data?.updateMe?.username || username
+            return Promise.resolve(themeRequest).then(() => {
+                if (language !== saved.language) {
+                    // translations are registered once at startup -> load the user data again and reload
+                    if (!_app_.noStorage) {
+                        localStorage.setItem('refreshUserData', 'true')
                     }
+                    window.location.reload()
+                    return
                 }
+                this.setState({username: values.username, saved: values, profileSaved: true, loading: false})
             })
+        }).catch(res => {
+            this.setState({loading: false})
+            if (res.error && res.error.key === 'username.taken') {
+                this.setState({usernameError: res.error.message})
+            }
+        })
     }
 
     updatePassword = (e) => {
@@ -187,14 +213,13 @@ class UserProfileContainer extends React.Component {
 
         const {password, passwordConfirm} = this.state
 
-        if(password !== passwordConfirm){
-
-            this.setState({passwordError: 'Passwörter stimmen nicht überrein'})
-        }else{
-            this.setState({passwordError: '', loading: true})
-            this.props.updateMe({email: this.state.email, password, passwordConfirm})
-                .then(resp => {
-                    this.setState({password:'',passwordConfirm:'', passwordMessage: 'Passwort wurde gespeichert',loading: false})
+        if (password !== passwordConfirm) {
+            this.setState({passwordError: _t('Profile.passwordMismatch'), passwordMessage: ''})
+        } else {
+            this.setState({passwordError: '', passwordMessage: '', loading: true})
+            this.props.updateMe({password, passwordConfirm})
+                .then(() => {
+                    this.setState({password: '', passwordConfirm: '', passwordMessage: _t('Profile.passwordSaved'), loading: false})
                 })
                 .catch(res => {
                     this.setState({loading: false})
@@ -233,8 +258,8 @@ class UserProfileContainer extends React.Component {
     render() {
         const {me} = this.props
         if (!me) return null
-        console.log('render UserProfileContainer')
-        const {username, email, picture, password, passwordConfirm, passwordError, passwordMessage, usernameError, loading, note} = this.state
+        const {username, email, language, picture, theme, saved, profileSaved, password, passwordConfirm, passwordError, passwordMessage, usernameError, loading, note} = this.state
+        const hasChanges = theme !== getThemeName() || !isSameProfile({username, email, language, picture}, saved)
         let noteElements = []
         if (note) {
             note.forEach(
@@ -248,74 +273,84 @@ class UserProfileContainer extends React.Component {
             )
         }
 
-        const pictureSrc = picture && picture.length > 0 ? getImageSrc(picture[0], 'thumbnail') : undefined
-
         // sections of extensions (e.g. two-factor authentication of webauthn)
         const extensionSections = []
         Hook.call('UserProfileSections', {sections: extensionSections, Section, me})
 
         return <Box sx={{maxWidth: 1100}}>
             <Box sx={{display: 'flex', alignItems: 'center', gap: 3, mb: 4, flexWrap: 'wrap'}}>
-                <Avatar src={pictureSrc} alt={username} sx={{
+                <Avatar src={saved.picture.length > 0 ? getImageSrc(saved.picture[0], 'thumbnail') : undefined} alt={saved.username} sx={{
                     width: 84, height: 84, fontSize: '2rem', fontWeight: 600,
                     bgcolor: 'primary.main', color: 'primary.contrastText',
                     boxShadow: 3
-                }}>{(username || '?').charAt(0).toUpperCase()}</Avatar>
+                }}>{(saved.username || '?').charAt(0).toUpperCase()}</Avatar>
                 <Box sx={{minWidth: 0}}>
-                    <Typography variant="h4" component="h1">{username || _t('Profile.title')}</Typography>
-                    <Typography color="text.secondary">{email}</Typography>
-                    {me.role && <Chip size="small" color="primary" variant="outlined" label={me.role.name} sx={{mt: 1}}/>}
+                    <Typography variant="h4" component="h1">{saved.username || _t('Profile.title')}</Typography>
+                    <Typography color="text.secondary">{saved.email}</Typography>
+                    {me.role && <Chip size="small" color="primary" variant="outlined" label={me.role.name} sx={{m: 0, mt: 1}}/>}
                 </Box>
             </Box>
 
-            <Box sx={{display: 'grid', gap: 3, gridTemplateColumns: {xs: '1fr', md: '1fr 1fr'}, alignItems: 'start'}}>
+            <Box sx={{display: 'grid', gap: 3, gridTemplateColumns: {xs: 'minmax(0, 1fr)', md: 'repeat(2, minmax(0, 1fr))'}, alignItems: 'start'}}>
 
-                <Section title={_t('Profile.title')}>
-                    <TextField fullWidth={true} type="text" label="Benutzername" name="username" value={username}
-                               error={!!usernameError} helperText={usernameError || undefined}
-                               onChange={this.handleInputChange}/>
-                    <TextField fullWidth={true} type="email" label="Email" name="email" value={email} onChange={this.handleInputChange}/>
-                    <TypePicker onChange={this.handleInputChange} filter="mimeType=image" multi={false} value={picture}
-                                name="picture" fullWidth={true} placeholder={_t('Profile.picture')} type="Media"/>
-                    <Actions>
-                        <Button onClick={this.updateProfile.bind(this)} disabled={loading} variant="contained" color="primary">{_t('core.save')}</Button>
-                    </Actions>
-                </Section>
-
-                <Box sx={{display: 'flex', flexDirection: 'column', gap: 3}}>
-                    <Section title={_t('Profile.appearance')}>
-                        <ThemeSelect/>
-                        <LanguageSelect me={me} updateMe={this.props.updateMe}/>
+                <Column>
+                    <Section title={_t('Profile.title')}>
+                        <TextField fullWidth={true} type="text" label={_t('Profile.username')} name="username" value={username}
+                                   error={!!usernameError} helperText={usernameError || undefined}
+                                   onChange={this.handleInputChange}/>
+                        <TextField fullWidth={true} type="email" label={_t('Profile.email')} name="email" value={email} onChange={this.handleInputChange}/>
+                        {picture.length > 0 ?
+                            <Box sx={{display: 'flex', alignItems: 'center', gap: 2}}>
+                                <Avatar variant="rounded" src={getImageSrc(picture[0], 'thumbnail')} alt="" sx={{width: 56, height: 56}}/>
+                                <Box sx={{flex: 1, minWidth: 0}}>
+                                    <Typography variant="body2" color="text.secondary">{_t('Profile.picture')}</Typography>
+                                    <Typography variant="body2" noWrap>{picture[0].name}</Typography>
+                                </Box>
+                                <DeleteIconButton aria-label={_t('Profile.removePicture')} title={_t('Profile.removePicture')}
+                                                  onClick={() => this.handleInputChange({target: {name: 'picture', value: []}})}/>
+                            </Box> :
+                            <TypePicker onChange={this.handleInputChange} filter="mimeType=image" multi={false} value={picture}
+                                        name="picture" fullWidth={true} label={_t('Profile.picture')} type="Media"/>}
+                        <SimpleSelect label={_t('Profile.language')} name="language" fullWidth={true} value={language}
+                                      onChange={this.handleInputChange}
+                                      items={[{value: '', name: _t('Profile.languageDefault')}].concat((config.LANGUAGES || []).map(lang => ({value: lang, name: languageName(lang)})))}/>
+                        <SimpleSelect label={_t('Profile.theme')} name="theme" fullWidth={true} value={theme}
+                                      onChange={this.handleInputChange}
+                                      items={THEMES.map(({value, name}) => ({value, name}))}/>
+                        <Actions>
+                            {profileSaved && !hasChanges && <Typography variant="body2" color="success.main" role="status">{_t('Profile.saved')}</Typography>}
+                            <Button onClick={this.updateProfile} disabled={loading || !hasChanges} variant="contained" color="primary">{_t('core.save')}</Button>
+                        </Actions>
                     </Section>
 
-                    <Section title={_t('Profile.roleCapabilities')} hint={_t('Profile.roleHint')}>
-                        <Typography variant="subtitle1" component="p">{_t('Profile.currentRole', me.role)}</Typography>
-                        <Box sx={{display: 'flex', flexWrap: 'wrap', gap: 1}}>
-                            {me.role.capabilities.map((v, i) => <Chip key={i} size="small" label={v}/>)}
-                        </Box>
+                    <Section title={_t('Profile.changePassword')}>
+                        <TextField fullWidth={true} type="password" label={_t('Login.newPassword')} name="password" autoComplete="new-password"
+                                   value={password || ''} onChange={this.handleInputChange}/>
+                        <TextField fullWidth={true} type="password" label={_t('Profile.confirmPassword')} name="passwordConfirm" autoComplete="new-password"
+                                   value={passwordConfirm || ''} error={!!passwordError} helperText={passwordError || undefined}
+                                   onChange={this.handleInputChange}/>
+                        <Actions>
+                            {passwordMessage && <Typography variant="body2" color="success.main" role="status">{passwordMessage}</Typography>}
+                            <Button onClick={this.updatePassword} disabled={loading || !password || !passwordConfirm} variant="contained" color="primary">{_t('core.save')}</Button>
+                        </Actions>
                     </Section>
-                </Box>
 
-                <Section title={_t('Profile.changePassword')}>
-                    <TextField fullWidth={true} type="password" label="Password" name="password" autoComplete="new-password"
-                               value={password || ''} onChange={this.handleInputChange}/>
-                    <TextField fullWidth={true} type="password" label="Passwort bestätigen" name="passwordConfirm" autoComplete="new-password"
-                               value={passwordConfirm || ''} error={!!passwordError} helperText={passwordError || undefined}
-                               onChange={this.handleInputChange}/>
-                    <Actions>
-                        {passwordMessage && <Typography variant="body2" color="success.main">{passwordMessage}</Typography>}
-                        <Button onClick={this.updatePassword.bind(this)} disabled={loading} variant="contained" color="primary">{_t('core.save')}</Button>
-                    </Actions>
-                </Section>
+                    <Section title={_t('Profile.note')} hint={_t('Profile.noteHint')}>
+                        {noteElements}
+                        <Actions>
+                            <Button variant="outlined" color="primary" onClick={this.createNote}>{_t('Profile.addNote')}</Button>
+                        </Actions>
+                    </Section>
+                </Column>
 
-                <Section title={_t('Profile.note')}>
-                    {noteElements}
-                    <Actions>
-                        <Button variant="outlined" color="primary" onClick={this.createNote}>{_t('Profile.addNote')}</Button>
-                    </Actions>
-                </Section>
+                <Column>
+                    {me.role && <Section title={_t('Profile.roleCapabilities')} hint={_t('Profile.roleHint')}>
+                        <Typography>{_t('Profile.currentRole', me.role)}</Typography>
+                        <Capabilities capabilities={me.role.capabilities || []}/>
+                    </Section>}
 
-                {extensionSections}
+                    {extensionSections}
+                </Column>
             </Box>
         </Box>
     }

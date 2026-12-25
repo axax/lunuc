@@ -31,12 +31,33 @@ const httpError = (status, message, graphqlErrors) => {
     return error
 }
 
-// body of "Content-Type: application/graphql" (not read by the json / urlencoded parsers)
+// without the limit of api/server.mjs (tests)
+const DEFAULT_BODY_LIMIT = 1024 * 1024
+
+// body of "Content-Type: application/graphql" (not read by the json / urlencoded parsers), with the
+// same size limit as a json body (req._jsonBodyLimit, api/server.mjs)
 const readGraphqlBody = (req) => new Promise((resolve, reject) => {
-    let data = ''
-    req.setEncoding('utf8')
-    req.on('data', chunk => data += chunk)
-    req.on('end', () => resolve({query: data}))
+    const limit = req._jsonBodyLimit || DEFAULT_BODY_LIMIT
+    const tooLarge = () => reject(httpError(413, 'request entity too large'))
+    if (parseInt(req.headers['content-length']) > limit) {
+        return tooLarge()
+    }
+    const chunks = []
+    let size = 0
+    const onData = chunk => {
+        size += chunk.length
+        if (size > limit) {
+            // the rest is read and dropped (like express with a too large json body), otherwise the
+            // connection stays open with unread data
+            req.off('data', onData)
+            req.resume()
+            chunks.length = 0
+            return tooLarge()
+        }
+        chunks.push(chunk)
+    }
+    req.on('data', onData)
+    req.on('end', () => resolve({query: Buffer.concat(chunks).toString('utf8')}))
     req.on('error', reject)
 })
 

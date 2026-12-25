@@ -31,6 +31,7 @@ import HookAsync from '../../util/hookAsync.mjs'
 import {parseOrElse} from '../../client/util/json.mjs'
 import {getBestMatchingHostRule} from '../../util/hostrules.mjs'
 import {parseHostruleKeys} from '../util/hostruleAccess.mjs'
+import {guardMailSender} from '../util/mailGuard.mjs'
 import {isTemporarilyBlocked} from '../../server/util/requestBlocker.mjs'
 import {applyUserMetaWhitelist, getUserMetaWhitelist} from '../util/userMetaWhitelist.mjs'
 
@@ -71,6 +72,10 @@ const resolveGroupIds = async (db, context, group, current) => {
     return {ids, hasCommonGroup: memberIds.some(id => ids.includes(id))}
 }
 
+// http(s) url of the host of the request or of another host of this installation
+const isOwnUrl = ({protocol, hostname}, host) => (protocol === 'https:' || protocol === 'http:') &&
+    (hostname === host || hostname === 'localhost' || !!getBestMatchingHostRule(hostname, false).hostrule)
+
 /*
  The reset link in the password mail must point to one of our own hosts.
  Otherwise anybody could trigger a reset mail for another user with a link to a
@@ -86,12 +91,7 @@ const sanitizeResetUrl = (url, req) => {
     try {
         const base = `${req.isHttps ? 'https://' : 'http://'}${host || 'localhost'}`
         const parsed = new URL(url, base)
-        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-            return defaultUrl
-        }
-        const hostname = parsed.hostname
-        if (hostname === host || hostname === 'localhost' ||
-            getBestMatchingHostRule(hostname, false).hostrule) {
+        if (isOwnUrl(parsed, host)) {
             return parsed.toString()
         }
     } catch (e) {
@@ -99,6 +99,43 @@ const sanitizeResetUrl = (url, req) => {
     }
     console.warn(`forgotPassword: url "${url}" is not allowed for host ${host}`)
     return defaultUrl
+}
+
+/*
+ Mail with the link to confirm the email address (signUp, sendConformationEmail). Sender and link come from the
+ browser: sender like sendMail from the browser (mailGuard.mjs), the link only leads to one of our own hosts -
+ otherwise its path on the host of the request is used.
+ */
+const sendConfirmationMail = async (db, req, {user, mailUrl, mailTemplate, mailSubject, fromEmail, fromName, replyTo}) => {
+    const {context} = req, host = getHostFromHeaders(req.headers)
+    let url = mailUrl
+    // a path of the own site is fine
+    if (url && !/^\/(?![\/\\])/.test(url)) {
+        const base = `${req.isHttps ? 'https://' : 'http://'}${host || 'localhost'}/`
+        try {
+            const parsed = new URL(url, base)
+            if (!isOwnUrl(parsed, host)) {
+                console.warn(`${mailTemplate}: url "${url}" is not allowed for host ${host}`)
+                url = base + parsed.pathname.replace(/^\/+/, '') + parsed.search
+            }
+        } catch (e) {
+            url = base
+        }
+    }
+    return sendMail(db, context, {
+        replyTo,
+        ...await guardMailSender(db, context, host, {from: fromEmail, fromName}),
+        slug: mailTemplate,
+        recipient: user.email,
+        subject: mailSubject,
+        // JSON.stringify: a quote in the url or the user name broke the json (or added fields)
+        body: JSON.stringify({
+            url: `${url}${url && url.indexOf('?') >= 0 ? '&' : '?'}token=${user.signupToken}`,
+            name: user.username || user.email,
+            meta: user.meta
+        }),
+        req
+    })
 }
 
 
@@ -586,22 +623,7 @@ export const userResolver = (db) => ({
 
             const user = await Util.userById(db, context.id)
 
-            sendMail(db, context, {
-                from: fromEmail,
-                fromName,
-                replyTo,
-                slug: mailTemplate,
-                recipient: user.email,
-                subject: mailSubject,
-                // JSON.stringify instead of a template string: a quote in the url or the name (or a user
-                // without meta: "meta":undefined) produced invalid json
-                body: JSON.stringify({
-                    url: `${mailUrl}${mailUrl && mailUrl.indexOf('?') >= 0 ? '&' : '?'}token=${user.signupToken}`,
-                    name: user.username || user.email,
-                    meta: user.meta
-                }),
-                req
-            })
+            sendConfirmationMail(db, req, {user, mailUrl, mailTemplate, mailSubject, fromEmail, fromName, replyTo})
 
             return {status: 'ok'}
         }
@@ -743,22 +765,9 @@ export const userResolver = (db) => ({
 
             if (insertResult.ops && insertResult.ops.length > 0) {
                 if (mailTemplate) {
-                    const signupToken = insertResult.ops[0].signupToken
-
-                    sendMail(db, context, {
-                        replyTo,
-                        fromName,
-                        from: fromEmail,
-                        slug: mailTemplate,
-                        recipient: email,
-                        subject: mailSubject,
-                        // JSON.stringify: a quote in the url or the user name broke the json (or added fields)
-                        body: JSON.stringify({
-                            url: `${mailUrl}${mailUrl && mailUrl.indexOf('?') >= 0 ? '&' : '?'}token=${signupToken}`,
-                            name: username || email,
-                            meta
-                        }),
-                        req
+                    sendConfirmationMail(db, req, {
+                        user: {email, username, meta, signupToken: insertResult.ops[0].signupToken},
+                        mailUrl, mailTemplate, mailSubject, fromEmail, fromName, replyTo
                     })
                 }
                 const result = await auth.createToken({username: email, password, domain, db, context})
