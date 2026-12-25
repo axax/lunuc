@@ -4,6 +4,7 @@ import Hook from '../../../util/hook.cjs'
 import {WRITE_ACCESS_HOOK} from '../../../api/util/writeAccess.mjs'
 import {CAPABILITY_MANAGE_CMS_TEMPLATE, CAPABILITY_MANAGE_CMS_SERVER_CODE} from '../constants/index.mjs'
 import {DEFAULT_DATA_RESOLVER, DEFAULT_SCRIPT, DEFAULT_STYLE} from '../constants/cmsDefaults.mjs'
+import {checkSiteAccess} from './siteAccess.mjs'
 
 /*
  Code fields of a page (tab "Entwicklung" in the cms editor):
@@ -186,10 +187,11 @@ const checkSsrAccess = async ({db, context, data, loadCurrent}) => {
 /*
  Every create, update and clone of a CmsPage (hook WRITE_ACCESS_HOOK, api/util/writeAccess.mjs): new
  page - only code fields that differ from the defaults are checked; change / clone - compared with the
- page in the db
+ page in the db. A new slug has to be in a site of the user (siteAccess.mjs)
  */
 export const registerCmsPageWriteCheck = () => Hook.on(WRITE_ACCESS_HOOK, async ({db, context, typeName, data, _id, operation}) => {
     if (typeName !== 'CmsPage' || !data) return
+    await checkSiteAccess({db, context, slug: data.slug, _id: operation === 'update' ? _id : undefined})
     if (operation === 'create') {
         const values = {}
         CMS_CODE_FIELDS.forEach(field => {

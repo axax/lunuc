@@ -881,8 +881,13 @@ const deleteOldRawData = async (db, {retentionDays, deadline, pauseMs, log}) => 
 // events that are never deleted: 'proxy' = what somebody has watched on LunucTV (read by the page lunuctv)
 const KEEP_EVENTS = ['proxy']
 const DELETE_BATCH = 5000
+const DAY_INDEX = {year: 1, month: 1, day: 1}
 
-/** deletes in small batches, so the database is never busy for long */
+/**
+ * deletes the entries of one day in small batches, so the database is never busy for long.
+ * hint: the oldest day comes first in every index, so an old index like isBot_1 looks as good as the one of the
+ * date when the database compares the plans. It would then read all bots of all years for each day
+ */
 const deleteInBatches = async (coll, match, {deadline, pause}) => {
     let deleted = 0, ids = []
     const deleteBatch = async () => {
@@ -890,7 +895,7 @@ const deleteInBatches = async (coll, match, {deadline, pause}) => {
         ids = []
         await pause()
     }
-    for await (const {_id} of coll.find(match, {projection: {_id: 1}}).batchSize(DELETE_BATCH)) {
+    for await (const {_id} of coll.find(match, {projection: {_id: 1}, hint: DAY_INDEX}).batchSize(DELETE_BATCH)) {
         ids.push(_id)
         if (ids.length >= DELETE_BATCH) {
             await deleteBatch()

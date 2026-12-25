@@ -5,6 +5,7 @@ import {replacePlaceholders} from '../../util/placeholders.mjs'
 import nodemailerDirectTransport from 'nodemailer-direct-transport'
 import {isString} from '../../client/util/json.mjs'
 import {CAPABILITY_ADMIN_OPTIONS} from '../../util/capabilities.mjs'
+import {isPageMailBlocked} from './pageMailLimit.mjs'
 
 // nodemailer reads `path` (local file or url) and `href` of attachments itself. Public forms pass
 // attachments that come from the browser -> without a check anybody could get server files
@@ -96,6 +97,10 @@ export const sendMail = async (db, context, {settings, recipient, cc, from, from
     const ccRecipients = toAddressList(cc)
     if (!ccRecipients.every(address => Util.validateEmail(address))) {
         return {error: `Cc ${cc} is not valid`}
+    }
+
+    if (await isPageMailBlocked(db, [...recipients, ...ccRecipients])) {
+        return {error: 'Too many requests. Please try again later.'}
     }
 
     let mailSettings

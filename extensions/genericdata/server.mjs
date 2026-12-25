@@ -14,6 +14,8 @@ import {resolveDynamicFieldQuery} from '../../api/resolver/generic/postQueryConv
 import {schema as fieldTemplatesSchema, resolver as fieldTemplatesResolver} from './fieldTemplates.mjs'
 import {narrowDefinitionProjection} from './narrowDefinitionProjection.mjs'
 import {getPublicReadFilter} from './util/publicFilter.mjs'
+import {checkEntryAccess} from './util/createAccess.mjs'
+import {WRITE_ACCESS_HOOK} from '../../api/util/writeAccess.mjs'
 
 
 /*
@@ -343,6 +345,13 @@ Hook.on('typeLoaded', async ({type, db, context, result, otherOptions}) => {
                 })
             }
         }
+    }
+})
+
+// who may add entries to a type, the same for every way of writing (api/util/writeAccess.mjs)
+Hook.on(WRITE_ACCESS_HOOK, async ({db, context, typeName, data, _id, operation}) => {
+    if (typeName === 'GenericData' && data) {
+        await checkEntryAccess({db, context, definition: data.definition, _id: operation === 'update' ? _id : undefined})
     }
 })
 

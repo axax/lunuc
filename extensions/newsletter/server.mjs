@@ -6,6 +6,9 @@ import resolver from './resolver/index.mjs'
 import {deepMergeToFirst} from '../../util/deepMerge.mjs'
 import {ObjectId} from 'mongodb'
 import {CAPABILITY_SEND_NEWSLETTER} from './constants/index.mjs'
+import {WRITE_ACCESS_HOOK} from '../../api/util/writeAccess.mjs'
+import Util from '../../api/util/index.mjs'
+import {checkListAccess} from './util/listAccess.mjs'
 
 // Hook to add mongodb resolver
 Hook.on('resolver', ({db, resolvers}) => {
@@ -26,6 +29,19 @@ Hook.on('createUserRoles', ({userRoles}) => {
             userRole.capabilities.push(CAPABILITY_SEND_NEWSLETTER)
         }
     })
+})
+
+// A started mailing is sent by a cronjob with the rights of an administrator: who may send it, and to which lists, is
+// checked when it is saved. The same for a subscriber, otherwise anybody could add addresses to the lists of others
+Hook.on(WRITE_ACCESS_HOOK, async ({db, context, typeName, data, _id}) => {
+    if (typeName !== 'NewsletterMailing' && typeName !== 'NewsletterSubscriber') {
+        return
+    }
+    await Util.checkIfUserHasCapability(db, context, CAPABILITY_SEND_NEWSLETTER)
+    if (data.list) {
+        const entry = _id && await db.collection(typeName).findOne({_id: new ObjectId(_id)}, {projection: {list: 1}})
+        await checkListAccess({db, context, lists: data.list, known: entry?.list})
+    }
 })
 
 // Hook to add mongodb schema

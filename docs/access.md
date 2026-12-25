@@ -45,8 +45,13 @@ The JSON / CSV import (`importCollection`, `api/resolver/system.mjs`) writes in 
 | `manage_cms_template` | + `script`, `style`, `resources` |
 | `manage_cms_server_code` | + `serverScript`, `dataResolver` |
 
+- Without `manage_other_users` a page can only be created in, or moved to, a site (first part of the slug, `slugContext` of a hostrule) with a page the user may change, a site of one of his hostrules or one that is still free (no hostrule, no pages): `extensions/cms/util/siteAccess.mjs`. Not on an installation with only one site.
 - Without `manage_cms_server_code` the translations (`tr`) of a `dataResolver` may still be changed and segments removed.
 - Pages with `ssr` are rendered in Node, so their `template`, `script` and `style` are server code: only with `manage_cms_server_code`, the same for turning `ssr` on (turning it off is free).
+
+### GenericData
+
+The lists of a page show all entries of a type, no matter who created them. Without `manage_other_users` entries can only be added to a type (or moved there) that belongs to the user, to a junior or to a user of one of his groups, or that has an entry he may change (`extensions/genericdata/util/createAccess.mjs`). `structure.access.create` of the type opens it for more users, e.g. `{"type": "role", "role": "access_admin_page"}`. Methods of a page (`serverScript`) decide themselves what they save.
 
 ### Hostrules
 
@@ -56,11 +61,24 @@ The JSON / CSV import (`importCollection`, `api/resolver/system.mjs`) writes in 
 
 ### Mails
 
+- `sendMail` from the browser is limited per ip and in total without `manage_same_group` (visitors and everybody who has signed up).
 - `sendMail` from the browser without `admin_options` goes through `api/util/mailGuard.mjs`: only from the own site, no template of another site, `from` only of the own domain or the domain of MailSettings, `fromName` cleaned.
 - Mails of `signUp`, `sendConformationEmail` and `subscribeNewsletter`: sender like above (`guardMailSender`), the link only leads to a host of this installation (`confirmSlug`: only a path). `subscribeNewsletter` is limited per ip and per recipient. Who is subscribed already stays subscribed and keeps the token; new lists wait in `pendingList` for the confirmation.
+- Mails of a serverScript method (`cmsServerMethod`, forms of a page) to an address the visitor has entered: 30 per 10 minutes and ip (`api/util/pageMailLimit.mjs`). Not limited: mails to other addresses (the site gets every message) and users with `manage_same_group`.
 - Mail templates can be rendered in an isolated Chrome instead of Node (`extensions/cms/util/isolatedRender.mjs`), env `LUNUC_ISOLATED_MAIL_RENDER`: `shadow` (default) sends the Node result, renders both and logs differences; `on` = only Chrome, a failed rendering means no mail; `off` = only Node.
 - Header `X-Lunuc-Renderer` shows which one was used. A failed rendering is logged (`OnMailError`, `meta.renderError`) and returns `{error, renderError: true}`: not a bounce.
 - The error text of a page is never sent (`extensions/cms/util/templateError.mjs`). The template itself or its layout fails: a failed rendering, no mail. Only an included element fails: the mail is sent without it and logged (`OnMailError`, `meta.incomplete`).
+
+### Newsletter
+
+Mailings and subscribers can only be created and changed with `send_newsletter`. It gives no access to the lists and mailings of others (`extensions/newsletter/util/listAccess.mjs`), without `manage_other_users`:
+- only own mailings can be sent, subscribers can only be imported into and removed from lists one can see in the admin
+- a mailing or subscriber can only be saved with such lists, the lists it already has are kept. Both is checked on save, because the cronjob that sends a started mailing runs as administrator.
+
+### Websocket events
+
+- `cmsCustomData`: only for the session of the publisher. An event with a `room` in its data goes to everybody who subscribes with exactly the filter `room==<room>`, so the room must not be guessable.
+- `subscribePost`: only for the owner of the post, except the public post of the page `liveedit`.
 
 ## Logins limited to scopes
 

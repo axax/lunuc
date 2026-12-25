@@ -439,7 +439,7 @@ export const userResolver = (db) => ({
             return user
         },
         publicUsers: async ({limit, offset}, {context, query}) => {
-            Util.checkIfUserIsLoggedIn(context)
+            await Util.checkIfUserHasCapability(db, context, CAPABILITY_MANAGE_OTHER_USERS)
 
             const userCollection = db.collection('User')
 

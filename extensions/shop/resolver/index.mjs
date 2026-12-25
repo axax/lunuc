@@ -5,6 +5,7 @@ import config from '../../../gensrc/config.mjs'
 import fs from 'fs'
 import {csv2json} from '../../../util/csv.mjs'
 import {sendMail} from '../../../api/util/mail.mjs'
+import {CAPABILITY_MANAGE_COLLECTION} from '../../../util/capabilities.mjs'
 import { fileURLToPath } from 'url'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -142,7 +143,7 @@ const readCsv = async (db, context) => {
 export default db => ({
     Query: {
         shopImportSampleData: async ({}, {context}) => {
-            Util.checkIfUserIsLoggedIn(context)
+            await Util.checkIfUserHasCapability(db, context, CAPABILITY_MANAGE_COLLECTION)
 
             const {countCategories, countProducts} = await readCsv(db, context)
 

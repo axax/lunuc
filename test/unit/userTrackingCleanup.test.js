@@ -31,6 +31,8 @@ afterAll(async () => {
 beforeEach(async () => {
     await db.dropDatabase()
     await db.collection('User').insertMany([{_id: anonymous, username: 'anonymous'}, {_id: user, username: 'simon'}])
+    // the index of build.json
+    await db.collection('UserTracking').createIndex({year: 1, month: 1, day: 1})
     const entry = (daysAgo, name, fields) => {
         const {_id, ...day} = dayAgo(daysAgo)
         return {...day, name, host: 'www.example.ch', path: '/', event: 'visit', createdBy: anonymous, ...fields,
@@ -63,6 +65,22 @@ describe('old bot entries of UserTracking', () => {
         // the day is done: not counted again from the remaining entries
         expect(await deleteOldBotEntries(db, {...options, dryRun: false})).toEqual({entries: 0, days: 0, remaining: 0})
         expect((await db.collection('UserTrackingDaily').findOne({date: dateKey(dayAgo(91)), host: '*'})).botViews).toBe(5)
+    })
+
+    it('reads only the entries of each day, also with an old index on isBot', async () => {
+        const coll = db.collection('UserTracking')
+        await coll.createIndex({isBot: 1})
+        await coll.insertMany([100, 99, 98].flatMap(n => Array.from({length: 400}, (_, i) => {
+            const {_id, ...day} = dayAgo(n)
+            return {...day, isBot: i % 2 === 0, event: 'visit', host: 'www.example.ch', path: '/', createdBy: anonymous,
+                _id: new ObjectId(_id.toHexString().slice(0, 8) + new ObjectId().toHexString().slice(8))}
+        })))
+        await db.command({profile: 2})
+        await deleteOldBotEntries(db, {...options, dryRun: false})
+        await db.command({profile: 0})
+        const plans = await db.collection('system.profile').find({ns: coll.namespace, op: 'query', 'command.filter.isBot': true}).toArray()
+        expect(plans.length).toBeGreaterThan(3)
+        expect([...new Set(plans.map(p => p.planSummary))]).toEqual(['IXSCAN { year: 1, month: 1, day: 1 }'])
     })
 
     it('refuses to delete young entries', async () => {

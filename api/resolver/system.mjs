@@ -6,7 +6,7 @@ import {
     CAPABILITY_MANAGE_COLLECTION,
     CAPABILITY_RUN_COMMAND,
     CAPABILITY_BULK_EDIT, CAPABILITY_BULK_EDIT_SCRIPT, CAPABILITY_ADMIN_OPTIONS, CAPABILITY_MANAGE_OTHER_USERS,
-    CAPABILITY_MANAGE_USER_GROUP
+    CAPABILITY_MANAGE_USER_GROUP, CAPABILITY_MANAGE_SAME_GROUP
 } from '../../util/capabilities.mjs'
 import Cache from '../../util/cache.mjs'
 import {pubsub} from '../subscription.mjs'
@@ -235,9 +235,10 @@ export const systemResolver = (db) => ({
             if(isTemporarilyBlocked({requestTimeInMs: 2000, requestPerTime: 2,requestBlockForInMs:6000, key:'graphqlSendMail-'+remoteAddress})){
                 return {response: JSON.stringify({error: 'Too many requests. Please try again later.'})}
             }
-            if (!Util.isUserLoggedIn(context)) {
-                // public forms (e.g. contact forms) send mails without login - limit how many mails
-                // anonymous users can send, per ip and in total, so the api can't be abused as a mail relay
+            if (!await Util.userHasCapability(db, context, CAPABILITY_MANAGE_SAME_GROUP)) {
+                // public forms (e.g. contact forms) send mails without login, and everybody can sign up - limit how
+                // many mails visitors and normal users can send, per ip and in total, so the api can't be abused as a
+                // mail relay
                 if (isTemporarilyBlocked({requestTimeInMs: 600000, requestPerTime: 5, requestBlockForInMs: 600000, key: 'graphqlSendMailAnonymous-' + remoteAddress}) ||
                     isTemporarilyBlocked({requestTimeInMs: 600000, requestPerTime: 100, requestBlockForInMs: 600000, key: 'graphqlSendMailAnonymousTotal'})) {
                     return {response: JSON.stringify({error: 'Too many requests. Please try again later.'})}

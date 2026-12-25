@@ -58,6 +58,7 @@ import {DEFAULT_DATA_RESOLVER, DEFAULT_SCRIPT, DEFAULT_STYLE, DEFAULT_TEMPLATE} 
 import {CAPABILITY_MANAGE_OTHER_USERS} from '../../../util/capabilities.mjs'
 import {createMatchForCurrentUser} from '../../../api/util/dbquery.mjs'
 import {matchExpr, parseOrElse} from '../../../client/util/json.mjs'
+import {runPageMethod} from '../../../api/util/pageMailLimit.mjs'
 import {userHasAccessToObject} from '../../../api/util/access.mjs'
 import {getCmsPagesForExport, createCmsPagesZip, readCmsPagesZip, importCmsPageFiles} from '../util/cmsPageFilesServer.mjs'
 import {takeZipBaseline} from '../../../api/util/exportState.mjs'
@@ -720,7 +721,7 @@ export default db => ({
                 const script = await new Promise(resolve => {
                     const tpl = compileCached(scriptExecution)
 
-                    tpl.call({
+                    runPageMethod({req, args}, () => tpl.call({
                         require:requireContext.require,
                         args,
                         resolve,
@@ -731,7 +732,7 @@ export default db => ({
                         ObjectId,
                         globalScope,
                         cmsPage: cmsPages.results[0]
-                    })
+                    }))
 
                 })
                 if (script && script.error && script.error.message) {
@@ -933,9 +934,15 @@ export default db => ({
         ),
         cmsCustomData: withFilter(() => pubsub.asyncIterableIterator('cmsCustomData'),
             (payload, context) => {
-                if(context.variables && context.variables.filter){
+                const filter = context.variables && context.variables.filter
+                if(filter){
                     const data = parseOrElse(payload.cmsCustomData.data,{})
-                    return !matchExpr(context.variables.filter, data)
+                    // the filter comes from the browser: events with a room are for everybody who knows the room (video
+                    // meeting), all others stay in the session they belong to
+                    if(data.room ? filter !== `room==${data.room}` : payload.session !== context.session){
+                        return false
+                    }
+                    return !matchExpr(filter, data)
                 }
                 return payload && payload.session === context.session && (!payload.clientId || context.clientId === payload.clientId)
             }

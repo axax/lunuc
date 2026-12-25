@@ -14,6 +14,7 @@ import {mediaFilePath} from '../../../util/mediaFile.mjs'
 import genResolver from '../gensrc/resolver.mjs'
 import {replaceRelativeUrls} from '../../../api/util/toAbsoluteUrls.mjs'
 import {analyzeSubscriberFile, importSubscribers, removeSubscribersFromLists} from '../util/subscriberImport.mjs'
+import {checkListAccess, checkMailingAccess} from '../util/listAccess.mjs'
 import {recordMailResult} from '../util/bounce.mjs'
 
 /*
@@ -71,6 +72,9 @@ export default db => ({
 
             let settings
             if(mailingData){
+                await checkMailingAccess({db, context: req.context, mailing: mailingId})
+                await checkListAccess({db, context: req.context, lists: list, known: mailingData.list})
+
                 if( template === undefined && ObjectId.isValid(mailingData.template)){
                     const cmsPage = await db.collection('CmsPage').findOne(
                         {
@@ -536,10 +540,12 @@ export default db => ({
         },
         removeSubscribersFromLists: async (args, {context}) => {
             await Util.checkIfUserHasCapability(db, context, CAPABILITY_SEND_NEWSLETTER)
+            await checkListAccess({db, context, lists: args.lists})
             return removeSubscribersFromLists({db, ...args})
         },
         importSubscribers: async ({metaMapping, ...rest}, {context}) => {
             await Util.checkIfUserHasCapability(db, context, CAPABILITY_SEND_NEWSLETTER)
+            await checkListAccess({db, context, lists: rest.lists})
             return importSubscribers({
                 db,
                 ...rest,

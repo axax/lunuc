@@ -4,6 +4,16 @@ import GenericResolver from '../../../api/resolver/generic/genericResolver.mjs'
 import {withFilter} from 'graphql-subscriptions'
 import {pubsub} from '../../../api/subscription.mjs'
 import {ApiError} from '../../../api/error.mjs'
+import {CAPABILITY_MANAGE_OTHER_USERS} from '../../../util/capabilities.mjs'
+
+// post of the public page "liveedit": everybody may read and change it, also without login
+const PUBLIC_POST_ID = '640c372b0cbdad6ff37fd400'
+
+// posts are private (see query posts): only the owner or somebody with manage_other_users changes them
+const matchOwnPost = async (db, context, _id) => ({
+    _id: new ObjectId(_id),
+    ...(await Util.userHasCapability(db, context, CAPABILITY_MANAGE_OTHER_USERS) ? {} : {createdBy: new ObjectId(context.id)})
+})
 
 const LEXICAL_BLOCK_FIELDS = {
     h1: 'headerOne',
@@ -167,10 +177,11 @@ export default db => ({
 
             const userContext = await Util.userOrAnonymousContext(db,context)
 
-            // TODO premission management
-            if( _id !== '640c372b0cbdad6ff37fd400') {
+            const isPublicPost = _id === PUBLIC_POST_ID
+            if (!isPublicPost) {
                 Util.checkIfUserIsLoggedIn(context)
             }
+            const match = isPublicPost ? {_id: new ObjectId(_id)} : await matchOwnPost(db, context, _id)
 
             const postCollection = db.collection('Post')
 
@@ -189,13 +200,13 @@ export default db => ({
             if (body !== undefined) {
                 let finalEditor = editor
                 if (finalEditor === undefined) {
-                    const existing = await postCollection.findOne({_id: new ObjectId(_id)}, {projection: {editor: 1}})
+                    const existing = await postCollection.findOne(match, {projection: {editor: 1}})
                     finalEditor = existing && existing.editor
                 }
                 $set.search = searchFieldsForBody(body, finalEditor)
             }
 
-            const result = await postCollection.findOneAndUpdate({_id: new ObjectId(_id)}, {
+            const result = await postCollection.findOneAndUpdate(match, {
                 $set
             }, {returnDocument: 'after', includeResultMetadata: true})
             if (result.ok !== 1 || !result.value) {
@@ -204,7 +215,8 @@ export default db => ({
 
 
                 await pubsub.publish('subscribePost', {
-                    userId: userContext.id,
+                    userId: String(result.value.createdBy),
+                    isPublic: isPublicPost,
                     session: context.session,
                     clientId: context.clientId,
                     subscribePost: {action: 'update', data: [{_id, body, editor, title}]}
@@ -235,9 +247,7 @@ export default db => ({
                 throw new Error('Id is missing')
             }
 
-            const deletedResult = await postCollection.deleteOne({
-                _id: new ObjectId(_id)
-            })
+            const deletedResult = await postCollection.deleteOne(await matchOwnPost(db, context, _id))
 
             if (deletedResult.deletedCount) {
                 return {
@@ -256,8 +266,7 @@ export default db => ({
         subscribePost: withFilter(() => pubsub.asyncIterableIterator('subscribePost'),
             (payload, context) => {
                 if( payload && payload.clientId !== context.clientId) {
-                    //return payload.userId === context.id
-                    return true
+                    return payload.isPublic || payload.userId === context.id
                 }
             }
         )
