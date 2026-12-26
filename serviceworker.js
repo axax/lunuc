@@ -54,8 +54,10 @@ self.addEventListener('install', event => {
             // allSettled instead of addAll: a single failing URL (e.g. a new
             // bundle not yet uploaded during the deploy window) must not abort
             // the whole installation.
-            // cache: 'reload': fetch from the network, never take a copy from the HTTP cache
-            await Promise.allSettled(PRECACHE_URLS.map(url => cache.add(new Request(url, {cache: 'reload'}))))
+            // cache: 'no-cache': never take a copy from the HTTP cache without asking the server. The page
+            // has just loaded the main bundle, so the answer is a 304 instead of a second download. A file
+            // that has changed in the meantime has another ETag and is loaded again
+            await Promise.allSettled(PRECACHE_URLS.map(url => cache.add(new Request(url, {cache: 'no-cache'}))))
         }).then(() => self.skipWaiting())
     )
 })

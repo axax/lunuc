@@ -103,6 +103,26 @@ Each entry in `subFields` supports the same properties as a top-level field. The
 | `filter`       | String        | Filter for `type_picker`, e.g. `"mimeType=image"`    |
 | `genericType`  | String        | Referenced generic type when `type: "GenericData"`   |
 
+#### Referenced Entries on Public Pages
+
+A top-level field with `"lookup": true` loads the referenced entries without the access rules of their type. So it needs a list of the fields everybody may see, above all for `"type": "User"`:
+
+```json
+{
+  "name": "participants",
+  "type": "User",
+  "lookup": true,
+  "multi": true,
+  "uitype": "type_picker",
+  "publicProjection": ["username", "picture", "meta.hideName", "meta.addresses.lastname"],
+  "publicHidden": { "meta.hideName": ["meta.addresses"] }
+}
+```
+
+* `publicProjection`: only the owner, the groups of the referenced entry and administrators get more than these fields.
+* `publicHidden`: removes fields again if the referenced entry has set the flag.
+* Not available for `subFields`: don't reference users there.
+
 #### `titleTemplate`
 
 The wrapper field can use `titleTemplate` to render a dynamic title for each array entry in the CMS UI. `this.context` holds the current values of the respective entry:

@@ -2,6 +2,7 @@ import {ObjectId} from 'mongodb'
 import Util from '../../../api/util/index.mjs'
 import {CAPABILITY_MANAGE_OTHER_USERS} from '../../../util/capabilities.mjs'
 import {createMatchForCurrentUser, filterReadableIds} from '../../../api/util/dbquery.mjs'
+import {groupRightsContext} from '../../../api/util/access.mjs'
 import {getGenericTypeDefinitionWithStructure} from '../../genericdata/util/index.mjs'
 import {getPublicReadFilter} from '../../genericdata/util/publicFilter.mjs'
 import ClientUtil from '../../../client/util/index.mjs'
@@ -39,7 +40,7 @@ const getViewer = async (db, context) => {
         isGuest: !id,
         canSeeAll: await Util.userHasCapability(db, context, CAPABILITY_MANAGE_OTHER_USERS),
         ids: await Util.userAndJuniorIds(db, id),
-        groups: ((context && context.group) || []).map(g => new ObjectId(g)),
+        groups: ((await groupRightsContext(db, context))?.group || []).map(g => new ObjectId(g)),
         roles: ['anonymous', ...capabilities]
     }
 }

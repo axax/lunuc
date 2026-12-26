@@ -5,6 +5,7 @@ import {getGenericTypeDefinitionWithStructure} from './util/index.mjs'
 import {narrowLookupProjection} from './narrowLookupProjection.mjs'
 import {markBatchableLookup} from '../../api/resolver/generic/lookupBatching.mjs'
 import Util from '../../api/util/index.mjs'
+import {groupRightsContext} from '../../api/util/access.mjs'
 import {CAPABILITY_MANAGE_OTHER_USERS} from '../../util/capabilities.mjs'
 import {ObjectId} from 'mongodb'
 
@@ -16,7 +17,7 @@ import {ObjectId} from 'mongodb'
 export const createLookupViewer = async (db, context) => ({
     canSeeAll: await Util.userHasCapability(db, context, CAPABILITY_MANAGE_OTHER_USERS),
     ids: await Util.userAndJuniorIds(db, context?.id),
-    groups: (context?.group || []).map(g => new ObjectId(g))
+    groups: ((await groupRightsContext(db, context))?.group || []).map(g => new ObjectId(g))
 })
 
 /**
@@ -63,6 +64,7 @@ const projectPathsExpr = (paths, base = '$$ROOT', depth = 0) => {
  * row (within `projection`) only for entries that belong to him, his juniors or one of his groups
  * (type User: the user himself / his groups, other types: createdBy / ownerGroup).
  * For all other entries only the paths of `publicProjection` (plus _id).
+ * `publicHidden` removes some of them if the entry has set a flag, e.g. {"meta.hideName": ["meta.addresses"]}.
  * Runs before the $project of the whitelist, so the owner and group fields are still there.
  */
 /**
@@ -86,34 +88,51 @@ const publicProjectionStages = (field, viewer, $projectParent) => {
         return []
     }
     const publicPaths = normalizePaths(['_id', ...field.publicProjection])
+    const flags = Object.keys(field.publicHidden || {})
     if (viewer.ids.length === 0 && viewer.groups.length === 0) {
         const $project = {}
         publicPaths.forEach(p => $project[p] = 1)
-        return [{$project}]
+        return [...publicHiddenStages(field), {$project}]
     }
     const stages = []
     if (field.projection) {
         const isUser = field.type === 'User'
-        const needed = normalizePaths(['_id', ...Object.keys($projectParent), ...field.publicProjection,
+        const needed = normalizePaths(['_id', ...Object.keys($projectParent), ...field.publicProjection, ...flags,
             isUser ? 'group' : 'createdBy', isUser ? '_id' : 'ownerGroup'])
         const $project = {}
         needed.forEach(p => $project[p] = 1)
         stages.push({$project})
     }
-    stages.push(publicProjectionStage(field, viewer))
+    const allowed = isAllowedExpr(field, viewer)
+    stages.push(...publicHiddenStages(field, allowed), publicProjectionStage(field, allowed))
     return stages
 }
 
-const publicProjectionStage = (field, viewer) => {
+// the entry belongs to the viewer or to one of their groups
+const isAllowedExpr = (field, viewer) => {
     const isUser = field.type === 'User'
     const ownerField = isUser ? '$_id' : '$createdBy'
     const groupField = isUser ? '$group' : '$ownerGroup'
-    const allowed = {
+    return {
         $or: [
             {$in: [ownerField, viewer.ids]},
             {$gt: [{$size: {$setIntersection: [{$cond: [{$isArray: groupField}, groupField, []]}, viewer.groups]}}, 0]}
         ]
     }
+}
+
+const publicHiddenStages = (field, allowed) => {
+    const $set = {}
+    Object.entries(field.publicHidden || {}).forEach(([flag, paths]) => {
+        const isHidden = {$in: [`$${flag}`, [true, 'true']]}
+        paths.forEach(path => $set[path] = {
+            $cond: [allowed ? {$and: [isHidden, {$not: [allowed]}]} : isHidden, '$$REMOVE', `$${path}`]
+        })
+    })
+    return Object.keys($set).length > 0 ? [{$set}] : []
+}
+
+const publicProjectionStage = (field, allowed) => {
     const paths = ['_id', ...field.publicProjection.filter(p => p && p !== '_id')]
     return {
         $replaceRoot: {

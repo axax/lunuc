@@ -1350,8 +1350,8 @@ const Util = {
             while (pos < tokens.length && tokens[pos] === '&&') {
                 pos++
                 const right = parsePrimary()
-                if (right === null) break
-                left = { and: [left, right] }
+                // null: an empty group "()" - the conditions after it still count
+                if (right !== null) left = { and: [left, right] }
             }
             return left
         }
@@ -1361,8 +1361,7 @@ const Util = {
             while (pos < tokens.length && tokens[pos] === '||') {
                 pos++
                 const right = parseAnd()
-                if (right === null) break
-                left = { or: [left, right] }
+                if (right !== null) left = { or: [left, right] }
             }
             return left
         }

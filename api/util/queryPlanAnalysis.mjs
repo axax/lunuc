@@ -250,7 +250,9 @@ export const analyseQueryPlan = (explanation, pipeline, {documentCount, resultTo
     const suggestedIndex = () => {
         const key = {}
         ;[...equality].sort(byMatchOrder).forEach(field => key[field] = 1)
-        Object.keys(sort || {}).forEach(field => {
+        // _id behind other fields only decides between equal values (genericResolver adds
+        // it): an index without it is enough, the resolver leaves the order to that index
+        Object.keys(sort || {}).filter((field, i) => field !== '_id' || i === 0).forEach(field => {
             if (key[field] === undefined) key[field] = sort[field]
         })
         ;[...range].sort(byMatchOrder).forEach(field => {

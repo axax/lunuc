@@ -65,7 +65,8 @@ Hook.on('UploadedFilePrivateAccess', async ({name,context}) => {
             // has always access
             return true
         }
-        const match = await createMatchForCurrentUser({typeName:'Media', db:dbConnection.db, context})
+        // a file shared with a group: every member may open it (unlike lists, changes and deletes)
+        const match = await createMatchForCurrentUser({typeName:'Media', db:dbConnection.db, context, allGroupMembers: true})
         match._id = new ObjectId(name)
         const count = await dbConnection.db.collection('Media').countDocuments(
             match,

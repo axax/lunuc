@@ -1,6 +1,7 @@
 import React from 'react'
 import Util from 'client/util/index.mjs'
 import {client} from '../middleware/graphql'
+import {sameSiteUrl} from '../util/sameSiteUrl.mjs'
 
 
 class LogoutContainer extends React.Component {
@@ -38,12 +39,7 @@ class LogoutContainer extends React.Component {
                 console.log(e)
             }
             localStorage.removeItem('token')
-            let to = '/'
-            const params = Util.extractQueryParams()
-            if (params.forward) {
-                to = params.forward
-            }
-            location.href = to
+            location.href = sameSiteUrl(Util.extractQueryParams().forward, '/')
 
 
         })

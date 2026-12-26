@@ -44,6 +44,16 @@ describe('parseFilterV2 array values', () => {
     })
 })
 
+describe('parseFilterV2 empty groups', () => {
+    test('the conditions after an empty group still count', () => {
+        const {parts, operator} = parse('data.type==a && () && data.status==approved')
+        expect(Object.keys(parts)).toEqual(['data.type', 'data.status'])
+        expect(operator).toBe('and')
+        expect(Object.keys(parse('a==1 || () || b==2').parts)).toEqual(['a', 'b'])
+        expect(Object.keys(parse('() && a==1').parts)).toEqual(['a'])
+    })
+})
+
 describe('splitArrayValues', () => {
     test('plain items are trimmed', () => {
         expect(splitArrayValues('a, b ,c')).toEqual(['a', 'b', 'c'])

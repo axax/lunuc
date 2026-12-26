@@ -58,7 +58,7 @@ const renderedPath = (url) => {
         return undefined
     }
 }
-import {getGatewayIp} from '../util/gatewayIp.mjs'
+import {getGatewayIp, getKnownGatewayIp} from '../util/gatewayIp.mjs'
 import {isKeyRateLimited, isRateLimited} from './util/rateLimiter.mjs'
 import {applyRequestRules} from './util/requestRules.mjs'
 import {getRegexCached} from './util/regexCache.mjs'
@@ -1450,13 +1450,13 @@ const app = (USE_HTTPX ? httpx : http).createServer(options, async function (req
                 } else {
 
 
-                    const gatewayIp = await getGatewayIp()
-
-                    if (gatewayIp !== remoteAddress && remoteAddress !== '127.0.0.1' && remoteAddress !== '::1') {
+                    // no limit for the own public ip. A page does not wait for its lookup, only a request over the
+                    // limit does as long as the ip is not known (start of the server)
+                    if (getKnownGatewayIp() !== remoteAddress && remoteAddress !== '127.0.0.1' && remoteAddress !== '::1') {
                         // second more restrictive check - NOTE: distinct keys
                         // per window, otherwise both configs share one bucket
                         // and double-count each other's requests
-                        if (isTemporarilyBlocked({
+                        if ((isTemporarilyBlocked({
                                 key: 'index1s-' + remoteAddress,
                                 requestPerTime: 10,
                                 requestTimeInMs: 1000
@@ -1465,7 +1465,7 @@ const app = (USE_HTTPX ? httpx : http).createServer(options, async function (req
                                 key: 'index10s-' + remoteAddress,
                                 requestPerTime: 100,
                                 requestTimeInMs: 10000
-                            })) {
+                            })) && await getGatewayIp() !== remoteAddress) {
                             sendError(res, 429)
                             return
                         }

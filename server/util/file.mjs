@@ -530,11 +530,10 @@ const drainUnusedResponse = (response) => {
 // name: file name inside the upload dir, isPrivate: stored as private<name> (only for users with access)
 export const getFileFromOtherServer = async (urlPath, filename, baseResponse, req, {name, isPrivate} = {}) => {
 
-    const remoteAdr = clientAddress(req),
-        gatewayIp = await getGatewayIp()
-
     if (LUNUC_SERVER_NODES) {
-        const servers = LUNUC_SERVER_NODES.split(',')
+        const remoteAdr = clientAddress(req),
+            gatewayIp = await getGatewayIp(),
+            servers = LUNUC_SERVER_NODES.split(',')
         for (const server of servers) {
             if (server.indexOf(remoteAdr) < 0 && server.indexOf(gatewayIp) < 0) {
                 const url = server + urlPath
@@ -1603,7 +1602,10 @@ const compressContentAndSend = (req, res, content, statusCode, data, headers, ti
                 params: {
                     [zlib.constants.BROTLI_PARAM_QUALITY]: INDEX_BROTLI_QUALITY,
                     [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT,
-                    [zlib.constants.BROTLI_PARAM_SIZE_HINT]: input.length
+                    [zlib.constants.BROTLI_PARAM_SIZE_HINT]: input.length,
+                    // window as big as the html (64 KB - 4 MB, same result): with the default of 4 MB the
+                    // encoder allocates about 8 MB more for every html over 64 KB
+                    [zlib.constants.BROTLI_PARAM_LGWIN]: Math.min(22, Math.max(16, Math.ceil(Math.log2(input.length))))
                 }
             }, done)
         } else {

@@ -21,6 +21,7 @@ import {CAPABILITY_MANAGE_CMS_PAGES} from '../constants/index.mjs'
 import {getKeyValuesFromLS} from '../../../client/util/keyvalueBase'
 import {redirectTo404} from '../util/redirect404.mjs'
 import {toTypedValues, TYPED_JSON_FN_CODE} from '../util/typedTemplate.mjs'
+import {withTemplateValues, toFieldValue, cleanContextParam} from '../util/addressValues.mjs'
 import SmartVideo from './SmartVideo'
 import {AppContext} from '../../../client/components/AppContext'
 
@@ -88,6 +89,16 @@ const compile = (code, loc, es5 = true, cache = fnCache, max = FN_CACHE_MAX) => 
         lruSet(cache, cacheKey, fn, max)
     }
     return fn
+}
+
+// Data with placeholders for the browser ("${location.origin}") is executed as a template. The entries of lists are left
+// out: users can write them, a "${...}" in their texts would be executed as well
+const parsePlaceholders = (resolvedData, scope, loc) => {
+    const lists = []
+    const text = JSON.stringify(JSON.parse(resolvedData), (key, value) =>
+        key === 'results' && Array.isArray(value) ? '#list' + (lists.push(value) - 1) : value)
+    const result = new Function(withSourceURL(DomUtil.toES5(`const Util=this.Util;const {${Object.keys(scope).join(',')}}=this.scope;return \`${text.replace(/\\/g, '\\\\')}\``), loc)).call({scope, Util})
+    return JSON.parse(result, (key, value) => key === 'results' && /^#list\d+$/.test(value) ? lists[value.substring(5)] : value)
 }
 
 // Loop templates get their own cache: the template of an inner loop already contains the
@@ -796,10 +807,7 @@ class JsonDom extends React.Component {
                     if (parseResolvedData) {
                         // if there are placeholders ${} in the resolvedData String that needs to be parsed with the client scope
                         // the flag parseResolvedData needs to be set to true
-                        this.resolvedDataJson = JSON.parse(new Function(withSourceURL(DomUtil.toES5(`const Util=this.Util;const {${Object.keys(scope).join(',')}}=this.scope;return \`${resolvedData.replace(/\\/g, '\\\\')}\``), 'resolver-' + (this.props.slug || ''))).call({
-                            scope,
-                            Util
-                        }))
+                        this.resolvedDataJson = withTemplateValues(scope, () => parsePlaceholders(resolvedData, scope, 'resolver-' + (this.props.slug || '')))
                     } else {
                         this.resolvedDataJson = JSON.parse(resolvedData)
                     }
@@ -877,7 +885,7 @@ class JsonDom extends React.Component {
                     // on the same page (e.g. GenericDataContent), unlike _key it does not mark the elements as
                     // part of an included component (_rootKey)
                     const keyRoot = _key || this.props._keyPrefix
-                    content = this.parseRec(this.getJson(this.props), keyRoot ? keyRoot + '-0' : 0, scope)
+                    content = this.renderPart(this.getJson(this.props), keyRoot ? keyRoot + '-0' : 0, scope)
                 }
             }
         }
@@ -1104,6 +1112,11 @@ class JsonDom extends React.Component {
             return
 
         onError(e, {slug: this.props.slug, ...data})
+    }
+
+    // entry point to render the json or a part of it (later, e.g. when it gets visible): loops in it are templates as well
+    renderPart(a, rootKey, scope) {
+        return withTemplateValues(scope, () => this.parseRec(a, rootKey, scope))
     }
 
     parseRec(a, rootKey, scope) {
@@ -1490,6 +1503,14 @@ class JsonDom extends React.Component {
                             }
                         }
 
+                        if (tagName === 'input' || tagName === 'textarea' || tagName === 'select') {
+                            ['value', 'defaultValue'].forEach(key => {
+                                if (eleProps[key]) {
+                                    eleProps[key] = toFieldValue(eleProps[key])
+                                }
+                            })
+                        }
+
                         if (eleProps.props && eleProps.props.$data) {
                             eleProps.props.data = Object.assign(propertyByPath(eleProps.props.$data, scope), eleProps.props.data)
                         }
@@ -1678,8 +1699,8 @@ class JsonDom extends React.Component {
     addLocationToScope() {
         const loc = window.location
         this.scope.pathname = loc.pathname
-        this.scope.params = Util.extractQueryParams()
-        this.scope.hashParams = (loc.hash ? Util.extractQueryParams(loc.hash.substring(1), {decodeURI: false}) : {})
+        this.scope.params = cleanContextParam(Util.extractQueryParams())
+        this.scope.hashParams = (loc.hash ? cleanContextParam(Util.extractQueryParams(loc.hash.substring(1), {decodeURI: false})) : {})
     }
 
     getJson(props) {
@@ -1758,7 +1779,7 @@ class JsonDom extends React.Component {
             const domElement = document.getElementById(item.id)
             if(domElement){
                 render(
-                    this.parseRec(item.component, item.id, this.scope),
+                    this.renderPart(item.component, item.id, this.scope),
                     domElement
                 )
             }
@@ -1782,7 +1803,7 @@ class JsonDom extends React.Component {
                 memo.fn = compile(code, loc)
             }
             // Scope properties get destructed so they can be accessed directly by property name
-            return memo.fn.call({
+            return withTemplateValues(scope, () => memo.fn.call({
                 scope,
                 parent: this.props._parentRef,
                 Util,
@@ -1791,7 +1812,7 @@ class JsonDom extends React.Component {
                 addToPostRender: this.addToPostRender,
                 serverMethod: this.serverMethodTemplate,
                 props: this.props
-            }).replace(POST_TEMPLATE_REPLACE_REGEX, m => POST_TEMPLATE_REPLACEMENTS[m])
+            })).replace(POST_TEMPLATE_REPLACE_REGEX, m => POST_TEMPLATE_REPLACEMENTS[m])
 
         } catch (e) {
             // es5 version as before, so line numbers in the error view still match

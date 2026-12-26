@@ -31,6 +31,14 @@ Rarely needed, but current:
 - `_i('this.a.b.c')` in an expression: value or `''` if a part is missing (short for `Util.tryCatch`).
 - dataResolver: `"t": "$ProductCategory"` subscribes to changes of the type, `o` = offset, `p` = page, `g` = group.
 
+## Values from outside in templates
+
+A template is compiled, so text of a visitor could become an element, html or code. `extensions/cms/util/addressValues.mjs` replaces the values of the address while a template is rendered (rules: `ai/components-specification.md`, `_e()`). In addition:
+
+- `parseResolvedData` of a page runs its data as a template (`${location.origin}` in a `tr`). The entries of lists (`results`) are left out, users can write them.
+- `?context={…}` / `#context={…}` (a mail template in the browser): cleaned like the values of the mail itself, only simple tags without attributes stay. `?context=opener`: the preview of the admin UI, the values come from `_app_.mailPreview` of the window that opened the page.
+- Not covered: stored texts that a page prints as `$c` or inserts into the template of a loop. Use `c`, or `Util.safeTags`.
+
 ## Embedded components (`include`)
 
 A `Cms` element normally loads with its own request after the parent page. `"p": {"include": true}` (editor: «Load with the page») sends it together with the page (`extensions/cms/util/cmsIncludes.mjs`).

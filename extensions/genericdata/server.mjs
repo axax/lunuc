@@ -351,7 +351,7 @@ Hook.on('typeLoaded', async ({type, db, context, result, otherOptions}) => {
 // who may add entries to a type, the same for every way of writing (api/util/writeAccess.mjs)
 Hook.on(WRITE_ACCESS_HOOK, async ({db, context, typeName, data, _id, operation}) => {
     if (typeName === 'GenericData' && data) {
-        await checkEntryAccess({db, context, definition: data.definition, _id: operation === 'update' ? _id : undefined})
+        await checkEntryAccess({db, context, definition: data.definition, _id, operation})
     }
 })
 
@@ -547,6 +547,12 @@ Hook.on(['typeDeleted_GenericData'], async ({db, deletedDocuments}) => {
 })
 
 
+// a condition on the same field that already exists still counts: "data.status==a && status==b"
+const moveFilterPart = (parts, from, to) => {
+    parts[to] = parts[to] ? [].concat(parts[to], parts[from]) : parts[from]
+    delete parts[from]
+}
+
 Hook.on('AggregationBuilderBeforeQuery', async ({db, type, filters}) => {
 
     // performance optimization
@@ -559,16 +565,13 @@ Hook.on('AggregationBuilderBeforeQuery', async ({db, type, filters}) => {
             if (def) {
                 console.log(`change name ${part.value} to id ${def._id}`)
 
-                filters.parts['definition'] = filters.parts['definition.name']
-                delete filters.parts['definition.name']
-
-                filters.parts['definition'].value = def._id
+                part.value = def._id
+                moveFilterPart(filters.parts, 'definition.name', 'definition')
             }
         }
         Object.keys(filters.parts).forEach(key => {
             if (key.indexOf('.') < 0 && key !== 'data' && key !== '_id' && key !== 'definition' && key !== 'createdBy' && key !== 'ownerGroup') {
-                filters.parts['data.' + key] = filters.parts[key]
-                delete filters.parts[key]
+                moveFilterPart(filters.parts, key, 'data.' + key)
             }
         })
     }

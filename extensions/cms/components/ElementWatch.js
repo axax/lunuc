@@ -188,7 +188,7 @@ class ElementWatch extends React.Component {
                             'data-element-watch-key': key,
                             key
                         },
-                        ($c ? null : jsonDom.parseRec(c, _key, scope))
+                        ($c ? null : jsonDom.renderPart(c, _key, scope))
                     )
                 }
 
@@ -240,7 +240,7 @@ class ElementWatch extends React.Component {
             return React.createElement(
                 eleType,
                 newEleProps,
-                ($c ? null : jsonDom.parseRec(c, _key, scope))
+                ($c ? null : jsonDom.renderPart(c, _key, scope))
             )
         }
     }

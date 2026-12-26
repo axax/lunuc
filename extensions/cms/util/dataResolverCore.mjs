@@ -10,6 +10,7 @@
 // JSX, no imports of api-only modules like the http server or subscriptions),
 // because the worker loads it without babel.
 
+import {createHash} from 'crypto'
 import {ObjectId} from 'mongodb'
 import ApiUtil from '../../../api/util/index.mjs'
 import ClientUtil from '../../../client/util/index.mjs'
@@ -18,6 +19,7 @@ import config from '../../../gensrc/config.mjs'
 import {resolveReduce} from './resolver/resolveReduce.mjs'
 import {fixAndParseJSON} from '../../../client/util/fixJson.mjs'
 import {toTypedValues, TYPED_JSON_FN_CODE} from './typedTemplate.mjs'
+import {toDataValues, restoreQuotes} from './addressValues.mjs'
 
 /*
  Compiled functions of the data resolver (templates, $if, d, eval) by their code. The code only
@@ -58,6 +60,14 @@ const UNESCAPE_RE = /\\([nrtbf\\'"`])/g;
 const UNESCAPE_MAP = { n:'\n', r:'\r', t:'\t', b:'\b', f:'\f' };
 
 
+// without replacePlaceholders: it executes its text as code, and here this text would come from the request (props, params)
+const ResolverUtil = {
+    ...ClientUtil,
+    replacePlaceholders: () => {
+        throw new Error('Util.replacePlaceholders is not allowed in a data resolver')
+    }
+}
+
 const isDynamicValue = (value) => typeof value === 'string' && (value.includes('${') || value.includes('###'))
 
 /**
@@ -69,16 +79,26 @@ const isDynamicValue = (value) => typeof value === 'string' && (value.includes('
  * typeResolver evaluates as code. So:
  * - every object must have exactly the keys of the raw segment
  * - values without a template expression must be unchanged
- * Values with ${...} may change (also into objects / arrays with "${= ...}" or "###").
+ * Values with ${...} may change (also into objects / arrays with "${= ...}" or "###"), but not into
+ * instructions for the database that reach other collections or run code.
  * Returns the path of the first difference or null.
  */
 const normalizeStatic = str => str.replace(/[\s\\]/g, '')
 
+const DB_INSTRUCTIONS = /"\$(?:lookup|graphLookup|unionWith|out|merge|function|accumulator|where)"/
+const hasDbInstructions = value => value !== null && typeof value === 'object' && DB_INSTRUCTIONS.test(JSON.stringify(value))
+
+// the name of the key is written in the templated key: "${cond?'before':'#'}"
+const isNamedIn = (dynamicKey, key) => dynamicKey.includes(`'${key}'`) || dynamicKey.includes(`"${key}"`)
+
 // Returns the path of the first difference or null. The path is only built when a difference
 // is found (this runs for every templated segment of every request).
 export const findSegmentStructureChange = (raw, templated) => {
-    if (raw === templated || isDynamicValue(raw)) {
+    if (raw === templated) {
         return null
+    }
+    if (isDynamicValue(raw)) {
+        return hasDbInstructions(templated) ? '/' : null
     }
     if (raw === null || typeof raw !== 'object') {
         if (typeof raw === 'string' && typeof templated === 'string') {
@@ -93,7 +113,7 @@ export const findSegmentStructureChange = (raw, templated) => {
     if (Array.isArray(raw)) {
         if (raw.length !== templated.length) {
             // one templated entry can expand into several ("###${list}###")
-            return raw.some(isDynamicValue) ? null : '/'
+            return raw.some(isDynamicValue) && (!hasDbInstructions(templated) || hasDbInstructions(raw)) ? null : '/'
         }
         for (let i = 0; i < raw.length; i++) {
             const change = findSegmentStructureChange(raw[i], templated[i])
@@ -103,10 +123,11 @@ export const findSegmentStructureChange = (raw, templated) => {
     }
 
     // keys can be templated as well ("${cond?'before':'#'}") - each of them results in one key
-    let staticKeyCount = 0, dynamicKeyCount = 0
+    let staticKeyCount = 0
+    const dynamicKeys = []
     for (const key in raw) {
         if (key.includes('${')) {
-            dynamicKeyCount++
+            dynamicKeys.push(key)
             continue
         }
         staticKeyCount++
@@ -118,11 +139,121 @@ export const findSegmentStructureChange = (raw, templated) => {
     }
     let templatedKeyCount = 0
     for (const key in templated) templatedKeyCount++
-    if (templatedKeyCount - staticKeyCount > dynamicKeyCount) {
-        const added = Object.keys(templated).filter(key => !(key in raw))
-        return '/' + (added[added.length - 1] || '')
+    if (templatedKeyCount > staticKeyCount) {
+        // two templated keys can have the same result ('#'). The free place must not be used by a key of the request:
+        // a key that is written in no templated key needs one whose name is computed
+        const added = Object.keys(templated).filter(key => !Object.hasOwn(raw, key))
+        const unknown = added.filter(key => !dynamicKeys.some(dynamicKey => isNamedIn(dynamicKey, key)))
+        const computed = dynamicKeys.filter(dynamicKey => !added.some(key => isNamedIn(dynamicKey, key)))
+        if (added.length > dynamicKeys.length || unknown.length > computed.length) {
+            return '/' + (unknown[unknown.length - 1] || added[added.length - 1] || '')
+        }
+        // and its value is the one of a templated key
+        const changed = added.find(key => !dynamicKeys.some(dynamicKey => !findSegmentStructureChange(raw[dynamicKey], templated[key])))
+        if (changed !== undefined) return '/' + changed
     }
     return null
+}
+
+/*
+ Filters with template expressions: an inserted value may only narrow a list. With the value "1 || _id!=1" the filter
+ "definition.name==X && data.type==${params.a}" would return the entries of all types, and a quote that is not closed
+ would swallow the conditions after it. So the values are marked while the template is evaluated, and the filter is
+ parsed twice: with the values and without them. If a condition of the page is missing or an alternative was added,
+ the list is empty. An "||" that the page writes itself in an expression still works: "${cond ? 'a==1 || b==1' : ''}".
+ */
+const FILTER_KEYS = ['f', 'filter', 'resultFilter', 'lookupFilter']
+const NO_RESULT_FILTER = '_id==000000000000000000000000'
+const VALUE_MARK = '\uE000'
+// characters of the private use area: start (\uE...) and end (\uF...) of value number i
+const START_MARK = 0xE000, END_MARK = 0xF000
+
+// "${= ...}" and ### have their own meaning, there the whole filter counts as one value
+const canMarkValues = filter => isDynamicValue(filter) && !filter.startsWith('${=') && !filter.includes('###')
+
+// Tag function of the template of a filter. A value also has to stay inside of the string in the JSON text
+const markValues = (texts, ...values) => texts.reduce((filter, text, i) => filter + VALUE_MARK +
+    `${values[i - 1]}`.replace(/\\["\\/bfnrt]|###|[\\"\u0000-\u001f\uE000-\uF8FF]/g, m => m.length === 2 ? m : m === '"' ? '\\"' : m < ' ' ? ' ' : '') +
+    VALUE_MARK + text)
+
+const listConditions = ({parts, rest}) => [
+    ...Object.keys(parts).flatMap(key => [].concat(parts[key]).map(({comparator, value}) => key + comparator + value)),
+    ...rest.map(({value}) => String(value))
+]
+
+// what the page writes in the conditions: "data.a==<start>value<end>" -> "data.a==<start>", "<end>"
+const getPageTexts = node => listConditions(node).flatMap(condition => condition
+    .replace(/([\uE000-\uEFFF])[^\uF000-\uF8FF]*/g, '$1')
+    .replace(/^[^\uE000-\uF8FF]*(?=[\uF000-\uF8FF])/, '')
+    .split(/(?<=[\uE000-\uEFFF])/))
+
+// alternatives of an "or", a single condition as well as a group
+const getBranches = node => [
+    ...listConditions(node).map(value => ({operator: 'and', parts: {}, rest: [{value}], groups: []})),
+    ...node.groups
+]
+
+// the filter still has all conditions of the page at their place. More conditions are fine, more alternatives not
+const isNarrower = (node, pageNode) => {
+    if (node.operator !== pageNode.operator) {
+        return false
+    }
+    if (pageNode.operator === 'or') {
+        const branches = getBranches(node), pageBranches = getBranches(pageNode)
+        return branches.length === pageBranches.length &&
+            pageBranches.every(pageBranch => branches.some(branch => isNarrower(branch, pageBranch)))
+    }
+    const texts = getPageTexts(node)
+    return getPageTexts(pageNode).every(text => texts.includes(text)) &&
+        pageNode.groups.every(pageGroup => node.groups.some(group => isNarrower(group, pageGroup)))
+}
+
+const getLastComparator = text => (/[=~<>:!]$/.exec(text) || [''])[0]
+
+const sealFilter = (filter, rawFilter) => {
+    // text of the page, value, text, value, ...
+    let parts = restoreQuotes(filter).split(VALUE_MARK)
+    if (parts.length === 1) {
+        parts.unshift('')
+    }
+    if (!parts.some((part, i) => i % 2 && /["()[\]\\|]/.test(part))) {
+        return parts.join('')
+    }
+    // could be completed by the text after the value: "|" + "|", "\" + ")"
+    parts = parts.map((part, i) => i % 2 ? part.replace(/\\+$|^\|(?!\|)|(?<!\|)\|$/g, '') : part)
+
+    // what the page writes in the expressions
+    const written = (rawFilter.match(/'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`/g) || []).join('').replace(/['`"\\]/g, '')
+    if (!parts.some((part, i) => i % 2 === 0 && part.trim()) && !written.trim()) {
+        // no conditions of the page: "${params.f}"
+        return parts.join('')
+    }
+    const pageHasOr = written.includes('||') && ApiUtil.parseFilterV2('_id!=0 ' + written).operator === 'or'
+
+    const parse = withValues => ApiUtil.parseFilterV2(parts.map((part, i) => i % 2 === 0 ? part :
+        // the comparator is repeated: a "[" right after it has a meaning for the parser
+        String.fromCharCode(START_MARK + i) + getLastComparator(parts[i - 1]) +
+        (!withValues ? '' : pageHasOr ? `(${part})` : part) +
+        String.fromCharCode(END_MARK + i) + getLastComparator(part)
+    ).join(''))
+
+    if (!isNarrower(parse(true), parse(false))) {
+        console.warn('dataResolver: an inserted value would change the conditions of the filter - no results')
+        return NO_RESULT_FILTER
+    }
+    return parts.join('')
+}
+
+/*
+ Cache keys with template expressions: the inserted text can come from the request. With "News${params.id}" the id "Home"
+ would replace the list "NewsHome" for everybody, and with "Job${params.place}${params.s}" the search for "Bern" would get
+ the list of the place "Bern". So a mark of the segment and the inserted values are added: a value only leads to the entry
+ of the same list with the same values. They are added at the end, lists are removed from the cache by the start of the key.
+ */
+const markCacheKey = (key, values, segmentStr, tpl) => {
+    // the same for all requests: once per compiled template
+    tpl.mark ??= createHash('sha1').update(segmentStr).digest('base64url')
+    return `${key}~${tpl.mark}${JSON.stringify(values)}`
 }
 
 /**
@@ -167,7 +298,18 @@ export const templateSegment = (rawSegment, {scope, resolvedData, context, editm
         rawSegment.website.pipeline = null
     }
 
-    let segmentStr = JSON.stringify(rawSegment)
+    let template = rawSegment
+    for (const key of FILTER_KEYS) {
+        if (canMarkValues(rawSegment[key])) {
+            template = {...template, [key]: '${this.markValues`' + rawSegment[key] + '`}'}
+        }
+    }
+    const rawCacheKey = rawSegment.cache?.key
+    let cacheKeyValues = []
+    if (canMarkValues(rawCacheKey)) {
+        template = {...template, cache: {...rawSegment.cache, key: '${this.keepValues`' + rawCacheKey + '`}'}}
+    }
+    let segmentStr = JSON.stringify(template)
 
     // tpl nur ausführen wenn Template-Expressions vorhanden
     const needsTemplate = segmentStr.includes('${')
@@ -177,7 +319,7 @@ export const templateSegment = (rawSegment, {scope, resolvedData, context, editm
         const tpl = compileCached(`
             const {${Object.keys(scope).join(',')}} = this.scope
             const {data} = this
-            const Util = this.ClientUtil
+            const Util = this.ResolverUtil
             const _e = Util.escapeForJson
             const _j = ${TYPED_JSON_FN_CODE}
             const ApiUtil = this.ApiUtil
@@ -185,13 +327,21 @@ export const templateSegment = (rawSegment, {scope, resolvedData, context, editm
             return \`${unescapeControlChars(toTypedValues(segmentStr))}\`
         `)
 
+        // the browser inserts these two into its templates
+        const params = ['data', 'tr'].includes(segmentKind(rawSegment)) ? toDataValues(scope.params) : scope.params
+
         const replacedSegmentStr = tpl.call({
-            scope,
+            scope: params === scope.params ? scope : {...scope, params},
             data: resolvedData,
             context,
             editmode,
             dynamic,
-            ClientUtil,
+            markValues,
+            keepValues: (texts, ...values) => {
+                cacheKeyValues = values.map(String)
+                return String.raw({raw: texts}, ...cacheKeyValues)
+            },
+            ResolverUtil,
             ApiUtil,
             config,
             ObjectId
@@ -211,6 +361,18 @@ export const templateSegment = (rawSegment, {scope, resolvedData, context, editm
             // most likely a request value with quotes that tried to inject keys
             console.warn(`dataResolver: segment structure changed by inserted values at ${change} - segment ignored`)
             throw new Error('Invalid parameters in data resolver')
+        }
+
+        for (const key of FILTER_KEYS) {
+            if (isDynamicValue(rawSegment[key]) && typeof segment[key] === 'string') {
+                segment[key] = sealFilter(segment[key], rawSegment[key])
+            }
+        }
+
+        // an empty key stays empty: the list gets its key from the query then
+        const cacheKey = segment.cache?.key
+        if (cacheKey && cacheKey !== rawCacheKey) {
+            segment.cache.key = markCacheKey(cacheKey, cacheKeyValues, segmentStr, tpl)
         }
 
         // "$if" and "d" (as string) are executed as code by the type resolver. If they contain a

@@ -245,8 +245,8 @@ export const systemResolver = (db) => ({
                 }
             }
 
-            // without admin_options: only from the own website, own sender domain, no template of another
-            // site (api/util/mailGuard.mjs)
+            // without admin_options: only from the own website, own sender domain, no template
+            // (api/util/mailGuard.mjs)
             let mailData = data
             if (!await Util.userHasCapability(db, context, CAPABILITY_ADMIN_OPTIONS)) {
                 const guarded = await guardBrowserMail(db, context, req, data)

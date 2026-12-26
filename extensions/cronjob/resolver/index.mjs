@@ -2,7 +2,7 @@ import cronjobUtil from '../cronjobUtil.mjs'
 import Util from '../../../api/util/index.mjs'
 import {CAPABILITY_MANAGE_OTHER_USERS, CAPABILITY_RUN_SCRIPT} from '../../../util/capabilities.mjs'
 import {ObjectId} from 'mongodb'
-import {userHasAccessToObject} from '../../../api/util/access.mjs'
+import {userHasAccessToObject, groupRightsContext} from '../../../api/util/access.mjs'
 
 export default db => ({
     Query: {
@@ -19,7 +19,7 @@ export default db => ({
                 if (cronJob) {
                     props.script = cronJob.script
                 }
-                if (!userHasAccessToObject(context, cronJob)) {
+                if (!userHasAccessToObject(await groupRightsContext(db, context), cronJob)) {
                     // throw an error if use has no access to run this cronjob
                     await Util.checkIfUserHasCapability(db, context, CAPABILITY_MANAGE_OTHER_USERS)
                 }
@@ -102,7 +102,7 @@ export default db => ({
                 cronJob = await db.collection('CronJob').findOne({_id: new ObjectId(cronjobId)})
             }
 
-            if (!userHasAccessToObject(context, cronJob)) {
+            if (!userHasAccessToObject(await groupRightsContext(db, context), cronJob)) {
                 // throw an error if the user has no access to abort this cronjob
                 await Util.checkIfUserHasCapability(db, context, CAPABILITY_MANAGE_OTHER_USERS)
             }

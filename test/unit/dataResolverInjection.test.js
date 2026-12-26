@@ -45,8 +45,111 @@ describe('data resolver injection', () => {
             {t: 'x', "${a?'before':'#'}": [1]}, {t: 'x', before: [1], d: 'code'}))
     })
 
+    it('two templated keys with the same result leave no room for an own key', () => {
+        const raw = {t: 'x', "${params.a?'before':'#'}": 1, "${params.b?'after':'#'}": 2, l: '${params.l || 5}'}
+        assert.deepStrictEqual(Object.keys(run(raw, {})), ['t', '#', 'l'])
+        assert.deepStrictEqual(Object.keys(run(raw, {a: 1})), ['t', 'before', '#', 'l'])
+        assert.throws(() => run(raw, {l: '2","$if":"process.exit()'}), /Invalid parameters/)
+        assert.throws(() => run(raw, {a: 1, l: '2","after":"1'}), /Invalid parameters/)
+    })
+
+    it('the value of a templated key can not be replaced', () => {
+        const raw = {t: 'x', "${params.a?'before':'#'}": [{$match: {a: 1}}], l: '${params.l || 5}'}
+        assert.deepStrictEqual(run(raw, {a: 1}).before, [{$match: {a: 1}}])
+        assert.throws(() => run(raw, {a: 1, l: '2","before":[{"$match":{}}],"l":"2'}), /Invalid parameters/)
+        assert.throws(() => run({t: 'x', "${params.a?'before':'#'}": '###${params.p}###'}, {a: 1, p: '[{"$lookup":{"from":"User"}}]'}), /Invalid parameters/)
+    })
+
+    it('a computed key is allowed', () => {
+        assert.strictEqual(run({t: 'x', 'name_${params.lang}': 1}, {lang: 'de'}).name_de, 1)
+        assert.strictEqual(run({t: 'x', '${params.key}': 1, "${params.b?'after':'#'}": 2}, {key: 'k'}).k, 1)
+    })
+
+    it('an inserted object can not read other collections or run code in the database', () => {
+        const raw = {t: 'GenericData', afterRootMatch: '###${params.p}###'}
+        assert.deepStrictEqual(run(raw, {p: '[{"$match":{"data.a":1}}]'}).afterRootMatch, [{$match: {'data.a': 1}}])
+        assert.throws(() => run(raw, {p: '[{"$lookup":{"from":"User","as":"x"}}]'}), /Invalid parameters/)
+        assert.throws(() => run(raw, {p: '[{"$project":{"a":{"\\u0024function":{}}}}]'}), /Invalid parameters/)
+        assert.throws(() => run({t: 'x', before: [{$match: {}}, '###${params.p}###']}, {p: '{"$match":{}},{"$unionWith":"User"}'}), /Invalid parameters/)
+        // written in the page itself
+        const lookup = [{$lookup: {from: 'Media', as: 'x'}}, {$limit: '###${params.l || 5}###'}]
+        assert.deepStrictEqual(run({t: 'x', before: lookup}, {}).before, [lookup[0], {$limit: 5}])
+    })
+
+    it('a value in the data of a page can not become code or html of its template', () => {
+        const s = '19" <b>${1}`'
+        const raw = {data: {s: '###${JSON.stringify(params.s)}###'}}
+        assert.strictEqual(run(raw, {s: '19" and <20'}).data.s, '19" and <20')
+        assert.strictEqual(run(raw, {s}).data.s, '19" ＜b>$｛1｝｀')
+        assert.strictEqual(run({tr: raw.data}, {s}).tr.s, '19" ＜b>$｛1｝｀')
+        // a list gets the original value
+        assert.strictEqual(run({t: 'x', custom: raw.data.s}, {s}).custom, s)
+    })
+
     it('static strings with backslashes are not reported', () => {
         assert.strictEqual(findSegmentStructureChange({f: 'a!~/x\\\\sy/'}, {f: 'a!~/x\\sy/'}), null)
+    })
+})
+
+describe('inserted values in filters', () => {
+    const NO_RESULT = '_id==000000000000000000000000'
+    const filter = (f, params) => run({t: 'GenericData', f}, params).f
+
+    it('normal values are not changed', () => {
+        const f = 'definition.name==Event && data.type==${params.a} && data.status==approved'
+        for (const a of ['talk', 'talk show', '"talk show"', '[talk,show]', 'talk (new)', 'a=b', '']) {
+            assert.strictEqual(filter(f, {a}), f.replace('${params.a}', a))
+        }
+    })
+
+    it('a value can add conditions but no alternatives', () => {
+        const f = 'definition.name==Event && data.type==${params.a}'
+        assert.strictEqual(filter(f, {a: 'talk data.year==2026 (data.a==1 || data.b==1)'}), 'definition.name==Event && data.type==talk data.year==2026 (data.a==1 || data.b==1)')
+        assert.strictEqual(filter(f, {a: 'talk || _id!=1'}), NO_RESULT)
+        assert.strictEqual(filter(f, {a: 'talk) || (_id!=1'}), NO_RESULT)
+        // also not in a group of the page, or put together from two values
+        assert.strictEqual(filter('(data.public==true || data.owner=="${params.a}") && data.x==1', {a: 'x" || data.y!="1'}), NO_RESULT)
+        assert.strictEqual(filter('data.a==1 && data.b==${params.a}${params.b}', {a: 'x |', b: '| _id!=1'}), 'data.a==1 && data.b==x  _id!=1')
+    })
+
+    it('a value can not remove the conditions after it', () => {
+        const f = 'data.type==${params.a} && data.status==approved && data.owner==${params.b}'
+        assert.strictEqual(filter(f, {a: 'x data.y!="1', b: 'me'}), NO_RESULT)
+        assert.strictEqual(filter('(data.type==${params.a} || data.b==1) && data.status==approved', {a: 'x)'}), NO_RESULT)
+        assert.strictEqual(filter('data.type==[${params.a}] && data.status==approved', {a: '"] data.y!="1'}), NO_RESULT)
+        assert.strictEqual(filter('(data.a==1 || data.type==${params.a}) && data.status==approved', {a: 'x\\'}), '(data.a==1 || data.type==x) && data.status==approved')
+    })
+
+    it('a value can not replace the filter', () => {
+        assert.strictEqual(filter('data.status==approved && data.type==${params.a}', {a: 'x","f":"_id!=1'}), 'data.status==approved && data.type==x","f":"_id!=1')
+    })
+
+    it('conditions written in an expression are protected as well', () => {
+        const f = "${'data.status==approved'+(params.a?' && data.type=='+params.a:'')}"
+        assert.strictEqual(filter(f, {}), 'data.status==approved')
+        assert.strictEqual(filter(f, {a: 'talk'}), 'data.status==approved && data.type==talk')
+        assert.strictEqual(filter(f, {a: 'talk || _id!=1'}), NO_RESULT)
+        assert.strictEqual(filter(f.replace('${', '${= '), {a: 'talk || _id!=1'}), NO_RESULT)
+        const search = "data.status==approved${params.s?' && (data.title=\"'+params.s+'\" || data.text=\"'+params.s+'\")':''}"
+        assert.strictEqual(filter(search, {s: 'a b'}), 'data.status==approved && (data.title="a b" || data.text="a b")')
+        assert.strictEqual(filter(search, {s: 'a") || (_id!="1'}), NO_RESULT)
+    })
+
+    it('the page itself can write an "||" in an expression', () => {
+        const f = "${params.s?'name=='+params.s+' || keyword=='+params.s:''}"
+        assert.strictEqual(filter(f, {s: 'a'}), 'name==a || keyword==a')
+        assert.strictEqual(filter("public==true && (a==1${params.s?' || b==1':''})", {s: 'a'}), 'public==true && (a==1 || b==1)')
+    })
+
+    it('a value from a template (props of a component) has fullwidth quotes', () => {
+        const f = 'data.status==approved ${params.s}'
+        assert.strictEqual(filter(f, {s: '＂two words＂'}), 'data.status==approved "two words"')
+        assert.strictEqual(filter(f, {s: '＂two words＂ || _id!=1'}), NO_RESULT)
+        assert.strictEqual(filter('data.type==${params.a} && data.status==approved', {a: 'x data.y!=＂1'}), NO_RESULT)
+    })
+
+    it('a filter without conditions of the page is not changed', () => {
+        assert.strictEqual(filter("${params.f || ''}", {f: 'a==1 || b==2'}), 'a==1 || b==2')
     })
 })
 

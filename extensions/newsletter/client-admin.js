@@ -69,7 +69,9 @@ export default () => {
                 const dataForPreview = Object.assign({},dataToEdit)
                 delete dataForPreview.users
                 delete dataForPreview.mailSettings
-                openWindow({url:`/${dataToEdit.template.slug}?preview=true&context=${encodeURIComponent(JSON.stringify(dataForPreview))}`})
+                // not in the address: a page doesn't accept html from there (see cms/util/addressValues.mjs)
+                _app_.mailPreview = dataForPreview
+                openWindow({url:`/${dataToEdit.template.slug}?preview=true&context=opener`})
 
             }else if(action.key === 'test') {
 

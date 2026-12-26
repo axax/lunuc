@@ -21,6 +21,8 @@
  *    planner has a genuinely selective alternative and decides itself.
  */
 
+import {flattenPlan} from './queryPlanAnalysis.mjs'
+
 // Indexes practically only change with a deployment/restart, so a long TTL is fine.
 const INDEX_CACHE_TTL_MS = 24 * 60 * 60 * 1000
 const indexCache = new Map() // collectionName -> {expires, promise}
@@ -326,6 +328,61 @@ export const findCoveringIndex = async (collection, match) => {
         return pickCoveringIndex(await getIndexes(collection), fields)
     } catch (e) {
         console.warn('findCoveringIndex failed', e.message)
+        return null
+    }
+}
+
+/**
+ * Plain index that can return the matches in the order of the sort: every field
+ * in front of the sort fields has an equality condition. {name, sure} or null.
+ * sure: the index covers all conditions, there is no reason to use another one.
+ */
+export const pickSortIndex = (indexes, match, sort) => {
+    const sortKeys = Object.keys(sort || {})
+    if (sortKeys.length === 0) return null
+    const equality = collectEqualityFields(match)
+    const conditions = Object.keys(match || {}).length > 0 ? coverableMatchFields(match) : new Set()
+
+    let candidate = null
+    for (const index of indexes || []) {
+        if (!index?.key || index.hidden || index.partialFilterExpression || index.sparse || index.collation) continue
+        const keys = Object.keys(index.key)
+        const pos = keys.indexOf(sortKeys[0])
+        if (pos < 0 || keys.some(k => k.includes('$**') || typeof index.key[k] !== 'number')) continue
+        if (!keys.slice(0, pos).every(k => equality.has(k))) continue
+
+        // all sort fields in the direction of the index, or all reversed
+        const direction = index.key[keys[pos]] * sort[sortKeys[0]]
+        if (!sortKeys.every((k, i) => keys[pos + i] === k && index.key[k] * sort[k] === direction)) continue
+
+        const bound = keys.slice(0, pos + 1)
+        if (conditions && [...conditions].every(k => bound.includes(k))) return {name: index.name, sure: true}
+        if (!candidate) candidate = {name: index.name, sure: false}
+    }
+    return candidate
+}
+
+/**
+ * Name of the index that delivers the order of the sort, or null. Never throws.
+ * With other conditions left MongoDB decides: with many matches it reads them in
+ * the order of the index and stops after one page, with few it filters by another
+ * index and sorts in memory. Asked for the first page, so that all pages of a
+ * list get the same answer. The query has to use the index as hint.
+ */
+export const findSortIndex = async (collection, match, sort, limit) => {
+    try {
+        const index = pickSortIndex(await getIndexes(collection), match, sort)
+        if (!index || index.sure) return index ? index.name : null
+        // comparing plans would run the function for many documents
+        if (containsFunction(match)) return null
+
+        const {queryPlanner} = await collection.find(match, {allowDiskUse: true})
+            .sort(sort).limit(limit).explain('queryPlanner')
+        const stages = flattenPlan(queryPlanner.winningPlan)
+        const scans = stages.filter(({stage}) => stage === 'IXSCAN')
+        return scans.length === 1 && !stages.some(({stage}) => stage === 'SORT') ? scans[0].indexName : null
+    } catch (e) {
+        console.warn('findSortIndex failed', e.message)
         return null
     }
 }

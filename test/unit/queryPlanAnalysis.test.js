@@ -165,6 +165,20 @@ describe('queryPlanAnalysis', () => {
             expect(findingByCode(findings, 'blockingSort')).toBeDefined()
         })
 
+        it('leaves out the _id that only decides between equal sort values', () => {
+            const planner = {
+                parsedQuery: {status: {$eq: 'open'}},
+                winningPlan: {stage: 'SORT', sortPattern: {createdAt: -1, _id: -1},
+                    inputStage: {stage: 'FETCH', inputStage: {stage: 'IXSCAN', indexName: 'status_1', keyPattern: {status: 1}}}},
+                rejectedPlans: []
+            }
+            const suggestion = sort => findingByCode(analyseQueryPlan(explain(planner),
+                [{$match: {status: 'open'}}, {$sort: sort}], {documentCount: 250000}), 'blockingSort').suggestedIndex
+
+            expect(suggestion({createdAt: -1, _id: -1})).toEqual({status: 1, createdAt: -1})
+            expect(suggestion({_id: -1})).toEqual({status: 1, _id: -1})
+        })
+
         it('stays quiet on a small collection', () => {
             const planner = {
                 parsedQuery: {a: {$eq: 1}},

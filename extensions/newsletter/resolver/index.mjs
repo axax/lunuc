@@ -5,6 +5,7 @@ import crypto from 'crypto'
 import {clientAddress, getHostFromHeaders} from '../../../util/host.mjs'
 import {isTemporarilyBlocked} from '../../../server/util/requestBlocker.mjs'
 import {guardMailSender} from '../../../api/util/mailGuard.mjs'
+import {cleanMailContext} from '../../../util/mailContext.mjs'
 import {ApiError} from '../../../api/error.mjs'
 import config from '../../../gensrc/config.mjs'
 import Hook from '../../../util/hook.cjs'
@@ -299,7 +300,8 @@ export default db => ({
                     }
 
                     console.log(`sendNewsletter: preparing body for ${sub.email} (lang=${subLang}, test=${!!sub.testOnly})`)
-                    const body = Object.assign({html: finalHtml},sub)
+                    // meta and account: entered by the visitor
+                    const body = Object.assign({html: finalHtml}, cleanMailContext(sub))
 
                     if(mailingData && mailingData.contextProps){
                         try {

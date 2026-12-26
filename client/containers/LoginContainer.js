@@ -10,6 +10,7 @@ import {_t} from 'util/i18n.mjs'
 import Hook from '../../util/hook'
 import {AuthLayout, cardSx} from '../components/AuthLayout'
 import {LOGIN_RESULT_FIELDS} from '../constants/index.mjs'
+import {sameSiteUrl} from '../util/sameSiteUrl.mjs'
 
 class LoginContainer extends React.Component {
 
@@ -239,11 +240,7 @@ class LoginContainer extends React.Component {
     }
 
     getFromUrl() {
-        const params = Util.extractQueryParams()
-        if (params.forward) {
-            return params.forward
-        }
-        return config.ADMIN_BASE_URL
+        return sameSiteUrl(Util.extractQueryParams().forward, config.ADMIN_BASE_URL)
     }
 
     render() {

@@ -432,7 +432,8 @@ const Util = {
             if (resize === 'auto' || resize.responsive) {
                 const ww = window.innerWidth
                 w = RESPONSIVE_BREAKPOINTS.find(bp => ww <= bp) || RESPONSIVE_MAX_WIDTH
-                if (resize.width < w) {
+                // an emptied width field is '' and would count as the smallest width -> original size
+                if (resize.width && resize.width < w) {
                     w = resize.width
                 }
                 if (resize.minWidth > w) {

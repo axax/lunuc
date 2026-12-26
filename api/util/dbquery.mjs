@@ -2,6 +2,7 @@ import {ObjectId} from 'mongodb'
 import ClientUtil from '../../client/util/index.mjs'
 import {getType} from '../../util/types.mjs'
 import Util from './index.mjs'
+import {groupRightsContext} from './access.mjs'
 import {CAPABILITY_MANAGE_SAME_GROUP, CAPABILITY_MANAGE_OTHER_USERS} from '../../util/capabilities.mjs'
 import Cache from '../../util/cache.mjs'
 import Hook from '../../util/hook.cjs'
@@ -215,6 +216,10 @@ export const addFilterToMatchV2 = async ({ db, debugInfo, filterKey, filterValue
 
     } else if (type === 'ID') {
         if (filterValue) {
+            if (filterValue.constructor !== ObjectId) {
+                // "_id==true" is parsed as a boolean
+                filterValue = String(filterValue)
+            }
             if (filterValue.constructor === ObjectId) {
                 // Already an ObjectId – nothing to do
             } else if (filterValue.startsWith('[') && filterValue.endsWith(']')) {
@@ -451,14 +456,16 @@ export const extendWithOwnerGroupMatch = (typeDefinition, context, match, userFi
 /**
  * Builds a MongoDB match that limits results to documents the current user
  * is allowed to see, based on role, group membership, and type-level access config.
+ * @param allGroupMembers also for members of a group who get no rights through it (groupRightsContext)
  */
-export const createMatchForCurrentUser = async ({ typeName, db, context, operation = 'read' }) => {
+export const createMatchForCurrentUser = async ({ typeName, db, context, operation = 'read', allGroupMembers = false }) => {
     let match
+    const groupContext = allGroupMembers ? context : await groupRightsContext(db, context)
 
     if (typeName === 'UserRole') {
         match = { name: { $in: ['subscriber', context.role] } }
         const typeDefinition = getType(typeName)
-        match = extendWithOwnerGroupMatch(typeDefinition, context, match, true)
+        match = extendWithOwnerGroupMatch(typeDefinition, groupContext, match, true)
 
     } else if (typeName === 'User') {
         match = { _id: { $in: await Util.userAndJuniorIds(db, context.id) } }
@@ -497,7 +504,7 @@ export const createMatchForCurrentUser = async ({ typeName, db, context, operati
                         if (userFilter) {
                             match = { createdBy: { $in: await Util.userAndJuniorIds(db, context.id) } }
                         }
-                        match = extendWithOwnerGroupMatch(typeDefinition, context, match, userFilter)
+                        match = extendWithOwnerGroupMatch(typeDefinition, groupContext, match, userFilter)
                     }
                     // User has general access rights for this type
                     return match
@@ -512,7 +519,7 @@ export const createMatchForCurrentUser = async ({ typeName, db, context, operati
             match = { createdBy: { $in: await Util.userAndJuniorIds(db, context.id) } }
         }
 
-        match = extendWithOwnerGroupMatch(typeDefinition, context, match, userFilter)
+        match = extendWithOwnerGroupMatch(typeDefinition, groupContext, match, userFilter)
     }
 
     return match

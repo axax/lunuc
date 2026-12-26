@@ -14,6 +14,7 @@ import {
 } from './constants/index.mjs'
 import {addVersionedTrigger} from '../../api/subscription.mjs'
 import {getCurrentVersion} from '../../api/util/versionOverlay.mjs'
+import {cleanMailContext} from '../../util/mailContext.mjs'
 import renderReact from './renderReact.mjs'
 import {renderIsolated, compareIsolated, logIsolatedResult} from './util/isolatedRender.mjs'
 import {removeTemplateErrors} from './util/templateError.mjs'
@@ -207,7 +208,8 @@ Hook.on('cmsTemplateRenderer', async ({db, context, body, slug, recipient, subje
             mailContext = body
         }else {
             try {
-                mailContext = JSON.parse(body)
+                // JSON text = data, often of a visitor. Elements and code: only in an object of server code (above)
+                mailContext = cleanMailContext(JSON.parse(body))
             } catch (e) {
                 throw new Error(`Error in body: ${e.message}`)
                 mailContext = {}

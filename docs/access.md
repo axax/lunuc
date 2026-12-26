@@ -19,6 +19,8 @@ The same rules apply to every way of writing: admin, GraphQL, MCP / AI, cli / ZI
 
 Everybody but administrators (`manage_other_users`) only changes own entries and those of the own groups. Exact capabilities: `api/data/initialData.mjs` and the hook `createUserRoles`.
 
+Rights through a group (`ownerGroup`) are for people who work on the content: they need `manage_same_group`, `access_admin_page` or `view_cms_editor`. A site can put everybody who signs up into the group that owns its entries (hook `beforeSignUp`), without one of these capabilities they only have their own entries. In own checks use `groupRightsContext` (`api/util/access.mjs`), not `context.group`. Still open for every member of the group: private files (`allGroupMembers` of `createMatchForCurrentUser`), shared key values and pages restricted to a group.
+
 ## Writing checks
 
 `createEntity`, `updateEntity` and `cloneEntity` (`api/resolver/generic/genericResolver.mjs`) check, unless `skipCheck`:
@@ -51,7 +53,9 @@ The JSON / CSV import (`importCollection`, `api/resolver/system.mjs`) writes in 
 
 ### GenericData
 
-The lists of a page show all entries of a type, no matter who created them. Without `manage_other_users` entries can only be added to a type (or moved there) that belongs to the user, to a junior or to a user of one of his groups, or that has an entry he may change (`extensions/genericdata/util/createAccess.mjs`). `structure.access.create` of the type opens it for more users, e.g. `{"type": "role", "role": "access_admin_page"}`. Methods of a page (`serverScript`) decide themselves what they save.
+The lists of a page show all entries of a type, no matter who created them. Without `manage_other_users` entries can only be added to a type (or moved there) that belongs to the user, to a junior or (with rights through groups, see above) to a user of one of his groups, or that has an entry he may change (`extensions/genericdata/util/createAccess.mjs`). `structure.access.create` of the type opens it for more users, e.g. `{"type": "role", "role": "access_admin_page"}`. Methods of a page (`serverScript`) decide themselves what they save.
+
+People who have only signed up (none of the capabilities for rights through groups) own the entries the forms have saved for them. Directly (GraphQL) they add entries only with `structure.access.create` and change their own only with `structure.access.update`, otherwise they could approve their own event or mark their order as paid. So a form saves with a method of the page that sets such fields itself, never with `createGenericData` from the browser.
 
 ### Hostrules
 
@@ -62,7 +66,8 @@ The lists of a page show all entries of a type, no matter who created them. With
 ### Mails
 
 - `sendMail` from the browser is limited per ip and in total without `manage_same_group` (visitors and everybody who has signed up).
-- `sendMail` from the browser without `admin_options` goes through `api/util/mailGuard.mjs`: only from the own site, no template of another site, `from` only of the own domain or the domain of MailSettings, `fromName` cleaned.
+- `sendMail` from the browser without `admin_options` goes through `api/util/mailGuard.mjs`: only from the own site, no template (`slug`: it is rendered on the server and can read data), `from` only of the own domain or the domain of MailSettings, `fromName` cleaned.
+- Values of a mail template: a `body` in the form of JSON text is data of a visitor and goes through `cleanMailContext` (`util/mailContext.mjs`), `` " \ ` { } `` become similar characters (`"` around an html attribute becomes `'`) and instructions like `$for` are removed. Only an object that server code passes can contain elements. The subject and other texts for `replacePlaceholders` are code: never build them from the text of a visitor.
 - Mails of `signUp`, `sendConformationEmail` and `subscribeNewsletter`: sender like above (`guardMailSender`), the link only leads to a host of this installation (`confirmSlug`: only a path). `subscribeNewsletter` is limited per ip and per recipient. Who is subscribed already stays subscribed and keeps the token; new lists wait in `pendingList` for the confirmation.
 - Mails of a serverScript method (`cmsServerMethod`, forms of a page) to an address the visitor has entered: 30 per 10 minutes and ip (`api/util/pageMailLimit.mjs`). Not limited: mails to other addresses (the site gets every message) and users with `manage_same_group`.
 - Mail templates can be rendered in an isolated Chrome instead of Node (`extensions/cms/util/isolatedRender.mjs`), env `LUNUC_ISOLATED_MAIL_RENDER`: `shadow` (default) sends the Node result, renders both and logs differences; `on` = only Chrome, a failed rendering means no mail; `off` = only Node.
@@ -79,6 +84,10 @@ Mailings and subscribers can only be created and changed with `send_newsletter`.
 
 - `cmsCustomData`: only for the session of the publisher. An event with a `room` in its data goes to everybody who subscribes with exactly the filter `room==<room>`, so the room must not be guessable.
 - `subscribePost`: only for the owner of the post, except the public post of the page `liveedit`.
+
+## Redirects
+
+A target from the address (`?forward=…`, `?redirect=…`) only through `sameSiteUrl` (`client/util/sameSiteUrl.mjs`), otherwise a link leads to another site or runs a `javascript:` url after the login.
 
 ## Logins limited to scopes
 

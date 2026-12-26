@@ -12,7 +12,8 @@ import AggregationBuilderV2 from './AggregationBuilderV2.mjs'
 import Cache from '../../../util/cache.mjs'
 import {_t} from '../../../util/i18nServer.mjs'
 import {createMatchForCurrentUser} from '../../util/dbquery.mjs'
-import {findQueryHint, findCoveringIndex, clearIndexCache} from '../../util/queryHint.mjs'
+import {findQueryHint, findCoveringIndex, findSortIndex, clearIndexCache} from '../../util/queryHint.mjs'
+import {getCurrentVersion, isVersionedCollection} from '../../util/versionOverlay.mjs'
 import postQueryConvert from './postQueryConverter.mjs'
 import {unbatchPipeline} from './lookupBatching.mjs'
 import {ApiError} from "../../error.mjs";
@@ -20,6 +21,18 @@ import {WRITE_ACCESS_HOOK} from '../../util/writeAccess.mjs'
 
 // max entries per list query from a graphql client without login
 export const MAX_GRAPHQL_LIST_LIMIT = 1000
+
+// Lists that are being loaded for the cache right now: {cacheKey, stale}. If an
+// entry is saved meanwhile, the cache is cleared before the list is in it - the
+// list from before the save would be stored afterwards and stay for the whole
+// cache time. A Set, not a Map by key: the same list can load several times at once.
+const cachedLoads = new Set()
+
+Cache.onClear(prefixes => {
+    for (const load of cachedLoads) {
+        if (prefixes.some(p => load.cacheKey.startsWith(p))) load.stale = true
+    }
+})
 
 // ─── helpers (module-level, not inside the method) ──────────────────────────
 
@@ -247,6 +260,15 @@ function createAggregateRunner({collection, collectionName, typeName, otherOptio
 
 const GenericResolver = {
     entities: async (db, reqOrContext, typeName, data, options) => {
+        const load = {cacheKey: null, stale: false}
+        try {
+            return await GenericResolver._loadEntities(db, reqOrContext, typeName, data, options, load)
+        } finally {
+            cachedLoads.delete(load)
+        }
+    },
+    // load: entry for cachedLoads, only added if the result goes into the cache
+    _loadEntities: async (db, reqOrContext, typeName, data, options, load) => {
         const { context, req } = resolveRequestContext(reqOrContext)
 
         if (!context.lang) throw new Error('lang on context is missing')
@@ -316,6 +338,9 @@ const GenericResolver = {
                     return cached
                 }
             }
+
+            load.cacheKey = cacheKey
+            cachedLoads.add(load)
         }
 
         // ── hooks: before load ─────────────────────────────────────────────────
@@ -354,7 +379,7 @@ const GenericResolver = {
 
         const aggregationBuilder = new AggregationBuilderV2(...builderArgs)
 
-        const { dataQuery, countQuery, splitQuery, debugInfo } = await aggregationBuilder.query()
+        const { dataQuery, countQuery, splitQuery, sortStage, debugInfo } = await aggregationBuilder.query()
 
         //console.log(JSON.stringify(dataQuery,null,4),JSON.stringify(otherOptions,null,4))
 
@@ -408,10 +433,28 @@ const GenericResolver = {
             ? await findCoveringIndex(collection, splitQuery.match)
             : null
 
+        // Entries with the same sort value come in any order, and MongoDB may choose
+        // another one for every page: some would be on two pages, others on none. With
+        // _id as last field the order is fixed (newest first, as inside of a page).
+        // Not if an index delivers the order: as hint of the data query it is the same
+        // for all pages, and MongoDB stops after one page instead of reading and sorting
+        // every match. Not possible with a collation, with stages in front of the sort or
+        // in a version (two collections are merged before the sort).
+        let sortIndex = null
+        if (sortStage && !('_id' in sortStage.$sort)) {
+            if (!finalAggregateOptions.hint && !finalAggregateOptions.collation && !otherOptions.afterRootMatch &&
+                !(getCurrentVersion() && isVersionedCollection(collectionName))) {
+                const {$limit} = (coveringIndex ? splitQuery.dataQuery : dataQuery).find(stage => '$limit' in stage)
+                sortIndex = await findSortIndex(collection, dataQuery[0].$match, sortStage.$sort, $limit)
+            }
+            if (!sortIndex) sortStage.$sort = {...sortStage.$sort, _id: -1}
+        }
+        const dataOptions = sortIndex ? {...finalAggregateOptions, hint: sortIndex} : finalAggregateOptions
+
         // The pipeline that actually ran - handed to the typeLoaded hook, so the
         // slow query log explains what was executed and not the unused variant.
         let executedQuery = dataQuery
-        let executedHint = finalAggregateOptions.hint
+        let executedHint = dataOptions.hint
 
         // An automatically chosen hint must never break a query: if MongoDB rejects
         // it (index hidden or dropped since the index list was cached), the cache
@@ -449,14 +492,14 @@ const GenericResolver = {
                 (sortKeys.length === 0 || (sortKeys.length === 1 && sortKeys[0] === '_id'))
             const splitOptions = pinIndex
                 ? {...finalAggregateOptions, hint: coveringIndex}
-                : finalAggregateOptions
+                : dataOptions
             const [results, count] = await runWithHintFallback(() => Promise.all([
                 runAggregate('splitDataQuery', splitQuery.dataQuery, splitOptions),
                 // The count never sorts, so the covering index is always right for it
                 runAggregate('splitCountQuery', splitQuery.countQuery,
                     finalAggregateOptions.hint ? finalAggregateOptions : {...finalAggregateOptions, hint: coveringIndex})
             ]), () => Promise.all([
-                runAggregate('splitDataQuery', splitQuery.dataQuery, withoutHint(splitOptions, pinIndex || autoHint)),
+                runAggregate('splitDataQuery', splitQuery.dataQuery, withoutHint(splitOptions, pinIndex || autoHint || sortIndex)),
                 runAggregate('splitCountQuery', splitQuery.countQuery,
                     withoutHint(finalAggregateOptions.hint ? finalAggregateOptions : {...finalAggregateOptions, hint: coveringIndex}, true))
             ]))
@@ -473,9 +516,9 @@ const GenericResolver = {
             debugInfo.push({code: 'splitCount', message: `count separated from data, covered by index ${coveringIndex}`})
         } else {
             queryResults = await runWithHintFallback(
-                () => runAggregate('dataQuery', dataQuery, finalAggregateOptions),
-                () => runAggregate('dataQuery', dataQuery, withoutHint(finalAggregateOptions, autoHint)),
-                autoHint)
+                () => runAggregate('dataQuery', dataQuery, dataOptions),
+                () => runAggregate('dataQuery', dataQuery, withoutHint(dataOptions, autoHint || sortIndex)),
+                autoHint || !!sortIndex)
         }
 
         // Time of the data aggregation alone. aggregateTime below also covers
@@ -559,7 +602,8 @@ const GenericResolver = {
         if (queryResponse.meta) queryResponse.meta = JSON.stringify(queryResponse.meta)
 
         // ── cache (write) ──────────────────────────────────────────────────────
-        if (cacheKey) Cache.set(cacheKey, queryResponse, cacheOpts.cacheTime)
+        // not if an entry was saved while the list was loading (see cachedLoads), the next request loads it again
+        if (cacheKey && !load.stale) Cache.set(cacheKey, queryResponse, cacheOpts.cacheTime)
 
         console.debug(`GenericResolver: for ${collectionName} complete: query time = ${queryTime}ms aggregate time = ${aggregateTime}ms total time ${totalTime}ms`)
         return queryResponse

@@ -7,6 +7,7 @@ import {
     limitTemplateLinks,
     mayContainPreloadLinks
 } from '../../server/util/preloadLinks.mjs'
+import Util from '../../client/util/index.mjs'
 
 const media = {__typename: 'Media', _id: '60570d30e7b556231a2a277a', name: 'cv-creator.png', mimeType: 'image/png', alt: {de: 'CV'}}
 const options = {quality: '85', resize: {width: '450', height: '300'}, webp: true}
@@ -61,6 +62,31 @@ describe('preloadLinks', () => {
         const [links] = findTemplatePreloadLinks(smartImage({options: {resize: {responsive: true, width: 800, height: 400}}}))
         expect(links).toBe('<link rel="preload" as="image" href="/uploads/60570d30e7b556231a2a277a/-/cv-creator.png?width=720&amp;height=360" fetchpriority="high" media="(max-width: 720px)">' +
             '<link rel="preload" as="image" href="/uploads/60570d30e7b556231a2a277a/-/cv-creator.png?width=800&amp;height=400" fetchpriority="high" media="(min-width: 721px)">')
+    })
+
+    it('gives a responsive image with an emptied width field the widths of the breakpoints, like the client', () => {
+        // the editor saves an emptied field as ''
+        const emptied = {resize: {responsive: true, width: '', height: ''}, webp: true}
+        const links = findTemplatePreloadLinks(smartImage({options: emptied}))
+        expect(links).toEqual(findTemplatePreloadLinks(smartImage({options: {resize: {responsive: true}, webp: true}})))
+
+        const windowBefore = global.window
+        try {
+            for (const [innerWidth, width] of [[390, 720], [720, 720], [721, 1024], [1100, 1200], [1300, 1400], [2200, 1600]]) {
+                global.window = {innerWidth}
+                const {src} = Util.getImageObject(media, emptied)
+                expect(src).toBe(`/uploads/60570d30e7b556231a2a277a/-/cv-creator.png?width=${width}&format=webp`)
+                expect(links[0]).toContain(`href="${src.replace('&', '&amp;')}"`)
+                // a filled in width is still the upper limit
+                expect(Util.getImageObject(media, {resize: {responsive: true, width: '800'}}).src).toContain(`?width=${Math.min(width, 800)}`)
+            }
+        } finally {
+            if (windowBefore) {
+                global.window = windowBefore
+            } else {
+                delete global.window
+            }
+        }
     })
 
     it('takes static <link rel="preload|preconnect"> of the template into the head', () => {

@@ -1,6 +1,5 @@
 import Util from './index.mjs'
 import {getHostFromHeaders} from '../../util/host.mjs'
-import {getHostRules, getBestMatchingHostRule} from '../../util/hostrules.mjs'
 
 /*
  Mails sent from the browser (graphql sendMail, e.g. core/contact_form) by users without admin_options.
@@ -11,8 +10,8 @@ import {getHostRules, getBestMatchingHostRule} from '../../util/hostrules.mjs'
    - from: only an address of the own domain or of the sender of the MailSettings, otherwise the sender of
      the MailSettings is used (a form on kunde.ch may send as info@kunde.ch, not as ceo@bank.ch)
    - fromName: name of the visitor (e.g. contact form) - no line breaks, quotes, <, > or @, max. 60 chars
-   - slug: no template of another site (a page under the slugContext of another hostrule); shared
-     templates (e.g. core/...) and those of the own site stay possible
+   - slug: no template. It is rendered on the server with the values of the browser and may read data
+     (e.g. of the id in the body) - templates are for server code, signUp ... and users with admin_options
  */
 
 const siteName = host => String(host || '').toLowerCase().replace(/^www\./, '')
@@ -27,17 +26,6 @@ const addressDomain = address => {
     return match ? match[1].toLowerCase() : ''
 }
 export const cleanFromName = name => String(name || '').replace(/[\r\n<>"@\\]/g, ' ').replace(/\s+/g, ' ').trim().substring(0, 60)
-
-const ruleOf = entry => entry && (entry.hostrule || entry)
-const inContext = (slug, context) => typeof context === 'string' && context !== '' && (slug === context || slug.startsWith(context + '/'))
-
-const slugOfOtherSite = (slug, host) => {
-    const own = ruleOf(getBestMatchingHostRule(host, false, true)) || {}
-    const fallback = own.slugFallback && own.slugFallback.constructor === Object ? own.slugFallback : {}
-    const ownContexts = [own.slugContext, ...(Array.isArray(fallback.slugContexts) ? fallback.slugContexts : [])]
-    if (ownContexts.some(context => inContext(slug, context))) return false
-    return Object.values(getHostRules(false) || {}).some(entry => inContext(slug, (ruleOf(entry) || {}).slugContext))
-}
 
 /**
  * from / fromName of a mail whose sender comes from the browser (rules see above).
@@ -76,16 +64,10 @@ export const guardBrowserMail = async (db, context, req, data) => {
         }
     }
 
-    const result = {...data}
-
-    if (result.slug) {
-        const slug = String(result.slug).replace(/^\/+/, '')
-        if (slugOfOtherSite(slug, host)) {
-            console.warn(`sendMail refused: template ${slug} belongs to another site (host ${host})`)
-            return {error: `Template ${slug} doesn't exist`}
-        }
+    if (data.slug) {
+        console.warn(`sendMail refused: template ${data.slug} from the browser (host ${host})`)
+        return {error: 'Mails with a template can only be sent by an administrator.'}
     }
 
-    Object.assign(result, await guardMailSender(db, context, host, result))
-    return {data: result}
+    return {data: {...data, ...await guardMailSender(db, context, host, data)}}
 }

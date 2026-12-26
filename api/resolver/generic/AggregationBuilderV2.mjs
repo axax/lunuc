@@ -230,7 +230,10 @@ export default class AggregationBuilderV2 {
         const filterKey = name + (subQuery ? `.${subQuery.name}` : '')
 
         let filterPart = filters.parts[filterKey]
-        if (!filterPart && reference)  filterPart = filters.parts[`${filterKey}._id`]
+        if (reference && filters.parts[`${filterKey}._id`]) {
+            // "field==id" and "field._id==id" mean the same: one must not replace the other
+            filterPart = [].concat(filterPart || [], filters.parts[`${filterKey}._id`])
+        }
 
         let filterKeyFirstPart
         if (!filterPart && !exact){
@@ -263,8 +266,11 @@ export default class AggregationBuilderV2 {
 
             }
 
-        } else if (type === 'Object') {
-            // ── Object fields: check for nested sub-key filters (e.g. "meta.author") ──
+        }
+
+        if (type === 'Object') {
+            // ── Object fields: check for nested sub-key filters (e.g. "meta.author"),
+            //    also if there is a filter on the field itself ("data!=x data.status==y") ──
             for (const partFilterKey of Object.keys(filters.parts)) {
                 if (!partFilterKey.startsWith(`${filterKey}.`)) continue
 
@@ -481,9 +487,13 @@ export default class AggregationBuilderV2 {
         // The sort that actually establishes the order of the paginated result.
         // Only the includeCount/no-limitCount branch paginates inside the facet and
         // therefore already sorts with the tiebreaker; the other two branches
-        // paginate in dataQuery using the raw sort, so a trailing $sort: facetSort
+        // paginate in dataQuery using sortStage, so a trailing $sort: facetSort
         // is a real reordering there and must not be dropped.
         const paginationSort = includeCount && !this.options.limitCount ? facetSort : sort
+        // The $sort of those two branches: it decides which entries are on which
+        // page. The same object is in dataQuery and splitQuery, the resolver adds
+        // the tiebreaker to it unless an index delivers the order.
+        const sortStage  = hasSort ? { $sort: sort } : null
         // $skip: 0 is a no-op stage - omit it instead of pushing it
         const skipStages = offset > 0 ? [{ $skip: offset }] : []
         const typeFields = this._getFormFieldsByType(this.type, true)
@@ -533,7 +543,10 @@ export default class AggregationBuilderV2 {
                 lookupMatch.$and.push(...matches.lookupMatch)
             }
         }catch (e) {
-            console.log('AggregationBuilderV2: error', e)
+            // without its conditions the query would return all entries
+            console.error('AggregationBuilderV2: error', e)
+            this.debugInfo.push({code: 'filterError', message: 'The filter could not be applied'})
+            match.$and.push({_id: null})
         }
 
         // Always include createdBy and modifiedAt unless the caller controls the projection
@@ -587,7 +600,7 @@ export default class AggregationBuilderV2 {
         if (includeCount) {
             if (this.options.limitCount) {
                 // Pre-limit the dataset before the facet split
-                if (hasSort) dataQuery.push({ $sort: sort })
+                if (hasSort) dataQuery.push(sortStage)
                 dataQuery.push(...skipStages, { $limit: this.options.limitCount })
                 if (!lookupFilters) {
                     // $skip: 0 was a no-op here, only $limit is needed
@@ -600,7 +613,7 @@ export default class AggregationBuilderV2 {
                 }
             }
         } else {
-            if (hasSort) dataQuery.push({ $sort: sort })
+            if (hasSort) dataQuery.push(sortStage)
             dataQuery.push(...skipStages, { $limit: limit })
         }
 
@@ -829,7 +842,7 @@ export default class AggregationBuilderV2 {
             console.log(`AggregationBuilderV2: Aggregation time for ${this.type} query ${Date.now()-this.startTimeAggregate}ms`)
         }
 
-        return { dataQuery, countQuery, splitQuery, debugInfo: this.debugInfo }
+        return { dataQuery, countQuery, splitQuery, sortStage, debugInfo: this.debugInfo }
     }
 
     // ─── Field query orchestration ────────────────────────────────────────────

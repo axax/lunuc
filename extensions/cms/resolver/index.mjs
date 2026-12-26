@@ -306,6 +306,9 @@ export default db => ({
             let userCanPotentiallyChangePage = editmode && Util.isUserLoggedIn(context) && await Util.userHasCapability(db, context, CAPABILITY_VIEW_CMS_EDITOR)
             const userHasRightsToChangePage = userCanPotentiallyChangePage && (await Util.userHasCapability(db, context, CAPABILITY_MANAGE_OTHER_USERS) || userHasAccessToObject(context, cmsPages.results[0]))
 
+            // for the data resolver: only what the user is allowed to, not what the browser asks for (it shows drafts with it)
+            const allowedEditmode = !!userCanPotentiallyChangePage
+
             const scope = {
                 ...createScopeForDataResolver(query, props),
                 page: {
@@ -315,9 +318,9 @@ export default db => ({
                     userHasRightsToChangePage,
                     // logged in with the cms editor in edit mode, also without access to the page itself (e.g. role Author,
                     // userHasRightsToChangePage needs the ownerGroup of the page): e.g. to show drafts of GenericData
-                    userCanEditPage: !!userCanPotentiallyChangePage
+                    userCanEditPage: allowedEditmode
                 },
-                editmode
+                editmode: allowedEditmode
             }
 
             const tResolveStart = performance.now()
@@ -328,7 +331,7 @@ export default db => ({
                 scope,
                 nosession,
                 req,
-                editmode,
+                editmode: allowedEditmode,
                 dynamic,
                 timings: segmentTimings
             })

@@ -160,7 +160,7 @@ const responsivePreloadTags = (image, options) => {
     for (const bp of RESPONSIVE_BREAKPOINTS.concat(Infinity)) {
         // same calculation as in Util.getImageObject
         let w = bp === Infinity ? RESPONSIVE_MAX_WIDTH : bp, h
-        if (resize.width < w) {
+        if (resize.width && resize.width < w) {
             w = resize.width
         }
         if (resize.minWidth > w) {

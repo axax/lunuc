@@ -7,7 +7,9 @@ import {
     findQueryHint,
     coverableMatchFields,
     pickCoveringIndex,
-    findCoveringIndex
+    findCoveringIndex,
+    pickSortIndex,
+    findSortIndex
 } from '../../api/util/queryHint.mjs'
 
 const GENERIC_DATA_INDEXES = [
@@ -189,5 +191,99 @@ describe('wildcard index without path bound', () => {
         expect(await findQueryHint(collectionWith('GD_w4', indexes), expr)).toBe(null)
         const plainOnly = indexes.filter(i => !i.name.includes('$**'))
         expect(await findQueryHint(collectionWith('GD_w5', plainOnly), [{$match: def()}])).toBe(null)
+    })
+})
+
+describe('index that delivers the order of a sort', () => {
+    const definition = new ObjectId('609c04fa5eb5c40a15b5206a')
+    const INDEXES = [
+        ...GENERIC_DATA_INDEXES,
+        {name: 'modifiedAt_1', key: {modifiedAt: 1}},
+        {name: 'group_1_mimeType_1', key: {group: 1, mimeType: 1}}
+    ]
+    const pick = (match, sort, indexes = INDEXES) => pickSortIndex(indexes, match, sort)
+    const sure = name => ({name, sure: true}), unsure = name => ({name, sure: false})
+
+    test('nothing filtered: an index on the sort field, in both directions', () => {
+        expect(pick({}, {modifiedAt: 1})).toEqual(sure('modifiedAt_1'))
+        expect(pick(undefined, {modifiedAt: -1})).toEqual(sure('modifiedAt_1'))
+        expect(pick({}, {name: 1})).toBeNull()
+        expect(pick({}, {})).toBeNull()
+    })
+
+    test('several sort fields: the fields and directions of the index, or all reversed', () => {
+        expect(pick({}, {group: 1, mimeType: 1})).toEqual(sure('group_1_mimeType_1'))
+        expect(pick({}, {group: -1, mimeType: -1})).toEqual(sure('group_1_mimeType_1'))
+        expect(pick({}, {group: 1, mimeType: -1})).toBeNull()
+        expect(pick({}, {mimeType: 1, group: 1})).toBeNull()
+        expect(pick({}, {mimeType: 1})).toBeNull()
+    })
+
+    test('only sure if the index covers every condition', () => {
+        expect(pick({modifiedAt: {$gte: 5}}, {modifiedAt: -1})).toEqual(sure('modifiedAt_1'))
+        expect(pick({group: 'a'}, {mimeType: 1})).toEqual(sure('group_1_mimeType_1'))
+        expect(pick({group: {$in: ['a', 'b']}}, {mimeType: 1})).toBeNull()
+        // admin: the entries of one type by change date
+        expect(pick({definition}, {modifiedAt: -1})).toEqual(unsure('modifiedAt_1'))
+        expect(pick({$and: [{modifiedAt: {$gte: 5}}, {definition}]}, {modifiedAt: -1})).toEqual(unsure('modifiedAt_1'))
+        expect(pick({$or: [{createdBy: definition}, {ownerGroup: definition}]}, {modifiedAt: -1})).toEqual(unsure('modifiedAt_1'))
+    })
+
+    test('no index that is hidden, incomplete or without an order', () => {
+        for (const option of [{hidden: true}, {sparse: true}, {partialFilterExpression: {name: 'a'}}, {collation: {locale: 'de'}}]) {
+            expect(pick({}, {name: 1}, [{name: 'name_1', key: {name: 1}, ...option}])).toBeNull()
+        }
+        expect(pick({}, {name: 1}, [{name: 'name_hashed', key: {name: 'hashed'}}])).toBeNull()
+        expect(pick({definition, 'data.date': {$gte: 5}}, {'data.date': 1})).toBeNull()
+        expect(pick({}, {name: 1}, undefined)).toBeNull()
+    })
+
+    describe('other conditions left: the plan of MongoDB decides', () => {
+        const scan = {stage: 'IXSCAN', indexName: 'modifiedAt_1'}
+        // asked: the queries MongoDB was asked for
+        const find = async (winningPlan, match = {definition}, sort = {modifiedAt: -1}) => {
+            const asked = []
+            const collection = {
+                ...collectionWith('SortTest', INDEXES),
+                find: match => ({sort: sort => ({limit: limit => ({explain: async () => {
+                    asked.push({match, sort, limit})
+                    if (!winningPlan) throw new Error('no plan')
+                    return {queryPlanner: {winningPlan}}
+                }})})})
+            }
+            return {index: await findSortIndex(collection, match, sort, 10), asked}
+        }
+
+        test('it reads in the order of the index', async () => {
+            const {index, asked} = await find({stage: 'LIMIT', inputStage: {stage: 'FETCH', inputStage: scan}})
+            expect(index).toBe('modifiedAt_1')
+            expect(asked).toEqual([{match: {definition}, sort: {modifiedAt: -1}, limit: 10}])
+        })
+
+        test('it filters by another index and sorts in memory', async () => {
+            const plan = {stage: 'SORT', inputStage: {stage: 'FETCH', inputStage: {stage: 'IXSCAN', indexName: 'definition_1__id_1'}}}
+            expect((await find(plan)).index).toBeNull()
+            expect((await find({queryPlan: plan})).index).toBeNull()
+        })
+
+        test('several scans have no index that can be used as hint', async () => {
+            expect((await find({stage: 'SORT_MERGE', inputStages: [scan, scan]})).index).toBeNull()
+        })
+
+        test('it is not asked if the index is sure, for a $function, or without an index', async () => {
+            expect(await find(null, {}, {modifiedAt: 1})).toEqual({index: 'modifiedAt_1', asked: []})
+            expect(await find(null, deepSearchMatch())).toEqual({index: null, asked: []})
+            expect(await find(null, {definition}, {'data.date': 1})).toEqual({index: null, asked: []})
+        })
+
+        test('an error means no index', async () => {
+            const warn = console.warn
+            console.warn = () => {}
+            try {
+                expect((await find(null)).index).toBeNull()
+            } finally {
+                console.warn = warn
+            }
+        })
     })
 })

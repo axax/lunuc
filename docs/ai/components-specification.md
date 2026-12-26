@@ -106,7 +106,7 @@ Fetches a **paginated collection** from a server source and stores it under `sco
 | `d` | yes | Fields to fetch (selection array) |
 | `f` | no | Filter criteria |
 | `l` | no | Limit (max number of records) |
-| `s` | no | Sort order, e.g. `"_id desc"` |
+| `s` | no | Sort order, e.g. `"_id desc"` or `"data.date desc, data.title asc"`. Entries with equal values keep the same order on every page, `_id` behind it is not needed |
 | `cache` | no | Caching config (see below) |
 
 > **`t` and `genericType` name data that must already exist — they are looked up, never invented.**
@@ -126,7 +126,7 @@ Fetches a **paginated collection** from a server source and stores it under `sco
 
 * `==` exact, `!==` not equal, `=` contains (case-insensitive), `!=` does not contain, `^=` begins with, `$=` ends with (both case-insensitive), `=~` regular expression, `>` `>=` `<` `<=` numbers
 * One of several values: `status==[draft,public]`
-* Combine with `&&`, `||`, and parentheses
+* Combine with `&&`, `||`, and parentheses. Generic types: inside parentheses write the field with its prefix, `type==a && (data.color==blue || data.color==red)`. Without `data.` the parentheses match nothing
 * Reference fields: filter a referenced collection by one of its fields with dot notation, e.g. `group.name==GroupName`
 * Reference by id: filter a reference directly by its id without dot notation, e.g. `group==Id`
 * Example: `status==available && type=sedan && (color=blue || color==red)`
@@ -175,6 +175,19 @@ Fetches a **paginated collection** from a server source and stores it under `sco
   "expires": 86400000
 }
 ```
+
+The list is stored for `expires` milliseconds. How the key starts decides whether it is renewed earlier:
+
+* Generic type: the name of the type, `YOUR_GENERIC_TYPE-…`. Renewed when an entry of this type is created, changed or deleted, not when it is cloned
+* Native type: `$` and the name, `$Media-…`. Renewed when an entry is changed, not when one is created or deleted
+* Any other key, or none: not renewed, changes are visible after `expires`
+
+What the rest of the key has to contain:
+
+* **Key with `${…}`:** every value the list depends on, `"YOUR_GENERIC_TYPE-${data.cat}-${data.page}"`. The server adds the inserted values and a mark of the block at the end of the key, so whatever a visitor writes into the address, a value never leads to the entry of another list. A value that is missing in the key is not noticed.
+* **Fixed key:** stays as it is. All blocks with this key share one entry, also on other pages: only use the same key if type, fields, filter, sort and limit are the same.
+
+Not renewed in any case: when a script saves generic entries with `ignoreHooks` or writes directly into the database, when an entry of **another** type that the list shows was saved, and on other servers with the same database.
 
 ##### Native vs. generic types
 
@@ -357,7 +370,7 @@ The expression inside `${…}` is evaluated server-side, per request:
 | `props.*` | props passed into the component |
 | `page.slug`, `page.host`, `page.lang` | the current page, host and language |
 | `this.context` | the login: `id`, `username`, `lang` |
-| `this.editmode` | true while the page is being edited in the CMS |
+| `this.editmode` | true while the page is being edited in the CMS, only for users who are allowed to (`view_cms_editor`). A visitor can't set it, so it can decide whether drafts are shown |
 
 Values are plain JavaScript expressions — ternaries, `||` defaults, `isNaN()`, string methods. No statements, no assignments.
 
@@ -403,7 +416,7 @@ Any following block, in every field that accepts an expression:
     "f": "category==${data.cat} && status==public",
     "l": 24,
     "s": "_id desc",
-    "cache": { "key": "products-${data.cat}", "expires": 86400000 }
+    "cache": { "key": "YOUR_GENERIC_TYPE-${data.cat}", "expires": 86400000 }
   },
   {
     "if": "${data.cat ? true : false}",
@@ -412,7 +425,7 @@ Any following block, in every field that accepts an expression:
 ]
 ```
 
-Note the cache key: it includes `${data.cat}`, so each category gets its own cache entry. A cache key that ignores the values the query depends on serves the first category's result to every other category.
+Note the cache key: it starts with the type name, so the list is renewed when an entry is saved, and it includes `${data.cat}`, so each category gets its own cache entry. A cache key that ignores the values the query depends on serves the first category's result to every other category.
 
 ##### Escaping user input
 
@@ -421,6 +434,12 @@ Anything coming from `params` reaches a filter expression as text. Wrap it so it
 ```json
 { "data": { "search": "${Util.escapeForJson(params.q || '')}" } }
 ```
+
+What the server does on top of that:
+
+* **Filters:** an inserted value can only narrow a list. If it adds an alternative (`||`) or ends a quote or parenthesis of the filter, the list is empty. For that the block needs a condition of its own: in `"f": "${params.f}"` the visitor writes the whole filter, only use it for data that is public anyway.
+* **Structure:** a value that adds keys to the block, or a `$lookup` / `$function` to a pipeline, fails with `Invalid parameters in data resolver`.
+* **`data` and `tr` blocks:** in `params` the characters `` ` `` `\` `{` `}` and a `<` that starts a tag have their fullwidth form (`＜b>`), because templates insert these values. An `eval` block gets the original values: check them there (`/^[a-z]{2}$/.test(params.lang) ? params.lang : 'de'`).
 
 ##### Common mistakes
 
@@ -435,7 +454,9 @@ Anything coming from `params` reaches a filter expression as text. Wrap it so it
 | `"f": "title==${data.search}"` for free text | a value with a space breaks the filter | `"f": "title==\\\"${data.search}\\\""` |
 | `"f": "status=='${data.status}'"` | single quotes are not a filter delimiter | `"f": "status==${data.status}"` |
 | `data.options.page` written as `data.page` | the read path must mirror the nesting | `${data.options.page}` |
-| cache key without the values it depends on | one category's result is served for all | `"key": "products-${data.cat}"` |
+| cache key without the values it depends on | one category's result is served for all | `"key": "YOUR_GENERIC_TYPE-${data.cat}"` |
+| the same fixed cache key in two blocks with other fields, filter or limit | one block gets the list of the other | a key of its own, `"key": "YOUR_GENERIC_TYPE-names"` |
+| cache key that does not start with the type name, `"products-${data.cat}"` | a saved entry is only visible after `expires` | `"key": "YOUR_GENERIC_TYPE-${data.cat}"` |
 
 ---
 
@@ -725,6 +746,12 @@ Adding `.data` to a plain object silently renders nothing — there is no error,
 Every expression is inserted into a quoted JSON string, so escape every dynamic value — in `c`, `$c` **and attribute values** (`p`, event payloads). Inside a loop the call sits **inside** the braces. Not needed only inside `${= …}` (inserted as JSON) and for expressions that yield `true`/`false` or a number (`$is`, a ternary of literals).
 
 To show an object as text: `"$.item{_e(JSON.stringify(item))}"`.
+
+**Values of the address** (`params`, `hashParams`) can't become elements, html or code: in a template the characters `"` `\` `` ` `` `{` `}` and a `<` that starts a tag have their fullwidth form (`＂`). `script` and events get the original values, `value` / `defaultValue` of an `input`, `textarea` or `select` show them. A value that the script puts into the scope (`scope.search = scope.params.q`) is not protected: `_e()`. And never write a value into the expression of a loop, it is run as code there:
+
+```text
+❌  "$.item{'${params.cat}'==item._id?'active':''}"     ✅  "$.item{this.scope.params.cat==item._id?'active':''}"
+```
 
 ```json
 [
