@@ -96,12 +96,7 @@ const DomUtil = {
         return tag
     },
     styleObjectToString(style) {
-        const styleString = (
-            Object.entries(style).reduce((styleString, [propName, propValue]) => {
-                return `${styleString}${propName}:${propValue};`
-            }, '')
-        )
-        return styleString
+        return Object.keys(style).map(key => `${key}:${style[key]};`).join('')
     },
     toES5: (code) => {
         if (code && _app_.toLegacyJs) {

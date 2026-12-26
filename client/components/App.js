@@ -70,7 +70,8 @@ export default function App(props) {
     }
 
 
-    const [state, dispatch] = useReducer(reducerFn, globalDefaultState)
+    // no array destructuring: it pulls the babel helpers for iterables (~1kb) into the main bundle
+    const store = useReducer(reducerFn, globalDefaultState), state = store[0], dispatch = store[1]
 
     _app_.dispatcher = {
         dispatch,

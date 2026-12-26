@@ -42,7 +42,7 @@ const createMerger = ({mergeArray, concatArrays, arrayCutToLast, arrayIdProperty
                 }
                 return out
             }
-            return concatArrays ? a.concat(...b) : b
+            return concatArrays ? a.concat.apply(a, b) : b
         }
 
         if (isObject(a) && isObject(b)) {

@@ -143,12 +143,12 @@ export default function (WrappedComponent) {
          * local mode: the cmsPage is passed in as json with the cmsData prop and every change
          * is returned as json instead of being written through graphql
          */
-        get isLocal() {
+        isLocal() {
             return !!this.props.cmsData
         }
 
         getCmsPage() {
-            return this.isLocal ? this._localCmsPage : this.props.cmsPage
+            return this.isLocal() ? this._localCmsPage : this.props.cmsPage
         }
 
         /**
@@ -156,7 +156,7 @@ export default function (WrappedComponent) {
          * @returns {Object|null} the store data containing the cmsPage
          */
         readCmsPage = () => {
-            if (this.isLocal) {
+            if (this.isLocal()) {
                 return {cmsPage: this._localCmsPage}
             }
             try {
@@ -175,7 +175,7 @@ export default function (WrappedComponent) {
          * @param {Object} storeData the store data containing the cmsPage
          */
         writeCmsPage = (storeData) => {
-            if (this.isLocal) {
+            if (this.isLocal()) {
                 // keep it in a field instead of the state, so two writes in the same tick
                 // do not read a stale value
                 this._localCmsPage = storeData.cmsPage
@@ -198,7 +198,7 @@ export default function (WrappedComponent) {
             const cmsPage = this.getCmsPage()
 
             const cmsProps = {
-                cmsLocal: this.isLocal,
+                cmsLocal: this.isLocal(),
                 readCmsPage: this.readCmsPage,
                 writeCmsPage: this.writeCmsPage,
                 updateResolvedData: this.updateResolvedData.bind(this),
@@ -271,7 +271,7 @@ export default function (WrappedComponent) {
             }
 
             // in local mode there is no server roundtrip
-            if(local || this.isLocal){
+            if(local || this.isLocal()){
                 return getKeyValueFromLS(key)
             }
 
@@ -314,7 +314,7 @@ export default function (WrappedComponent) {
             }
 
             // local mode: nothing is persisted, the value only lives in the returned json
-            if (this.isLocal) {
+            if (this.isLocal()) {
                 if (resolvedDataJson) {
                     this.updateResolvedData({json: resolvedDataJson})
                 }

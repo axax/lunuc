@@ -202,7 +202,12 @@ const config = {
                 /*exclude: excludeFunction,*/
                 // the shared babel helpers must not be transformed themselves (circular imports)
                 exclude: /node_modules[\\/]@babel[\\/]runtime[\\/]/,
-                loader: 'babel-loader'
+                loader: 'babel-loader',
+                options: {
+                    // was part of loose mode in Babel 7: without it every class calls the helper createClass.
+                    // Here and not in babel.config.json: Babel 7 (e.g. in jest) refuses a config with an unknown assumption
+                    assumptions: {noClassPrototypeAssign: true}
+                }
             },
             {
                 test: /\.global\.css$/,
@@ -499,6 +504,9 @@ if (DEV_MODE) {
         }
     }
     config.optimization.minimize = true
+    // export names as short as possible (default: 2 characters). Only here: in the dev build the real names are easier
+    // to debug
+    config.optimization.mangleExports = 'size'
     config.optimization.minimizer.push(
         new TerserPlugin(terserOptions)
     )

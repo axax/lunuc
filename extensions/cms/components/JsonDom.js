@@ -1872,6 +1872,10 @@ class JsonDom extends React.Component {
         // pass event to components
         if (finalArgs._passEvent) {
             const parentRef = this.props._parentRef
+            // apply / concat instead of spread: spread pulls the babel helpers for iterables into the main bundle
+            const passEvent = (comp, eventArgs) => {
+                results.push.apply(results, comp.runJsEvent.apply(comp, [name, async].concat(eventArgs)))
+            }
             if (finalArgs._passEvent == 'all') {
                 // to all components
                 const comps = this.getAllComponents()
@@ -1881,12 +1885,12 @@ class JsonDom extends React.Component {
                 for (let i = 0; i < keys.length; i++) {
                     const o = comps[keys[i]]
                     if (o.comp !== this) {
-                        results.push(...o.comp.runJsEvent(name, async, ...newArgs))
+                        passEvent(o.comp, newArgs)
                     }
                 }
             } else if (parentRef) {
                 // to parents only
-                results.push(...parentRef.runJsEvent(name, async, ...args))
+                passEvent(parentRef, args)
             }
         }
         return results

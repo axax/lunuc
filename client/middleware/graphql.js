@@ -339,12 +339,7 @@ export const finalFetch = ({type = RequestType.query, cacheKey, id, timeout, que
             }
         }
 
-        let body
-        if (hiddenVariables) {
-            body = JSON.stringify({query, variables: {...variables, ...hiddenVariables}})
-        } else {
-            body = JSON.stringify({query, variables})
-        }
+        const body = JSON.stringify({query, variables: hiddenVariables ? {...variables, ...hiddenVariables} : variables})
 
         const graphQlUrl = getGraphQlUrl()
 
@@ -707,11 +702,7 @@ export const client = {
         delete CACHE_QUERIES[resolveAlias(cacheKey)]
     },
     clearCacheStartsWith: (key) => {
-        Object.keys(CACHE_QUERIES).forEach(k => {
-            if (k.startsWith(key)) {
-                delete CACHE_QUERIES[k]
-            }
-        })
+        client.clearCacheWith({start: key})
     },
     addQueryWatcher: ({cacheKey, update}) => {
         if (!cacheKey || !update) {
@@ -1016,7 +1007,8 @@ export const useQuery = (query, {variables, hiddenVariables, fetchPolicy = CACHE
         return initialData
     }
 
-    const [response, setResponse] = useState(initialData)
+    // no array destructuring: it pulls the babel helpers for iterables (~1kb) into the main bundle
+    const responseState = useState(initialData), response = responseState[0], setResponse = responseState[1]
 
     // FIX 4 & 5: Offizielles React-Pattern für State-Updates direkt im Render-Durchlauf.
     // Falls sich der Cache-Key ändert (z.B. neue Variablen), triggern wir sofort

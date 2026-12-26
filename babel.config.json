@@ -113,7 +113,9 @@
         [
           "@babel/preset-env",
           {
-            "modules": false
+            "modules": false,
+            // only needed for a polyfilled Symbol: turned every typeof x === "object" into a function call (also in preact)
+            "exclude": ["transform-typeof-symbol"]
           }
         ]
       ]

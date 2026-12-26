@@ -8,7 +8,7 @@ import {_t} from '../../util/i18n.mjs'
 /**
  * Object with general client helper methods. It is also accessible in the CMS Editor
  */
-const JSON_ESCAPE_MAP = {'\\': '\\\\', '\"': '\\\"','"': '\\\"', '\b': '\\b', '\f': '\\f', '\n': '\\n', '\r': '\\r', '\t': '\\t'}
+const JSON_ESCAPE_MAP = {'\\': '\\\\', '"': '\\"', '\b': '\\b', '\f': '\\f', '\n': '\\n', '\r': '\\r', '\t': '\\t'}
 const DATE_FORMATS = {}
 const OBJECT_ID = /^[0-9a-f]{24}$/i
 const ABSOLUTE_URL = /^https?:\/\//
@@ -84,9 +84,7 @@ const Util = {
             }
         }
 
-        return str.replace(/[\\]|[\"]|["]|[\b]|[\f]|[\n]|[\r]|[\t]/g, (matched) => {
-            return JSON_ESCAPE_MAP[matched]
-        })
+        return str.replace(/[\\"\b\f\n\r\t]/g, matched => JSON_ESCAPE_MAP[matched])
 
         /*return str.replace(/[\\]/g, '\\\\')
             .replace(/[\"]/g, '\\\"')
@@ -171,14 +169,11 @@ const Util = {
         if (objectId && !Util.isDateId(objectId)) return ''
         return Util.getDateTimeFormat(options).format(Util.dateFromObjectId(objectId, new Date()))
     },
-    formattedDatetimeFromObjectId: (objectId) => {
-        if (objectId && !Util.isDateId(objectId)) return ''
-        return Util.getDateTimeFormat().format(Util.dateFromObjectId(objectId, new Date()))
-    },
+    formattedDatetimeFromObjectId: (objectId) => Util.formattedDateFromObjectId(objectId),
     /* true for an ObjectId (24 hex) or a tmp id '#timestamp' */
     isDateId: (id) => {
         const s = String(id)
-        return /^[0-9a-f]{24}$/i.test(s) || /^#\d+$/.test(s)
+        return OBJECT_ID.test(s) || /^#\d+$/.test(s)
     },
     formattedDatetime(stamp, options) {
         if (!stamp) return ''
