@@ -85,14 +85,6 @@ const Util = {
         }
 
         return str.replace(/[\\"\b\f\n\r\t]/g, matched => JSON_ESCAPE_MAP[matched])
-
-        /*return str.replace(/[\\]/g, '\\\\')
-            .replace(/[\"]/g, '\\\"')
-            .replace(/[\b]/g, '\\b')
-            .replace(/[\f]/g, '\\f')
-            .replace(/[\n]/g, '\\n')
-            .replace(/[\r]/g, '\\r')
-            .replace(/[\t]/g, '\\t')*/
     },
     escapeRegex: (str) => {
         return str.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&')
@@ -129,16 +121,10 @@ const Util = {
         return new Date(parseInt(objectId.substring(0, 8), 16) * 1000)
     },
     getDateTimeFormat: (options) => {
-        let lang
-        if (options) {
-            lang = options.lang
-        }
         if (!Util._intl) {
             Util._intl = Intl.DateTimeFormat().resolvedOptions()
         }
-        if (!lang) {
-            lang = _app_.lang || Util._intl.locale
-        }
+        const lang = (options && options.lang) || _app_.lang || Util._intl.locale
         const numeric = 'numeric',
             o = Object.assign({
                 year: numeric,
@@ -195,66 +181,34 @@ const Util = {
             return ''
         }
     },
-    /*textFromHtml: str => {
-        if (str.constructor !== String) return str
-        return str.replace(/<[^>]+>/g, ' ').replace(/\s/g, ' ')
-    },*/
-    /*escapeHtml: (str) => {
-        const entityMap = {
-            '&': '&amp;',
-            '<': '&lt;',
-            '>': '&gt;',
-            '"': '&quot;',
-            '\'': '&#39;',
-            '/': '&#x2F;',
-            '`': '&#x60;',
-            '=': '&#x3D;'
-        }
-        return String(str).replace(/[&<>"'`=\/]/g, function (s) {
-            return entityMap[s]
-        })
-    },*/
     removeNullValues: (obj, options = {}) => {
         Object.keys(obj).forEach((prop) => {
-
-            if (obj[prop] === undefined) {
-                if (options.removeUndefined) {
-                    delete obj[prop]
-                }
-            }else if(obj[prop] === 0){
-                if (options.removeZero) {
-                    delete obj[prop]
-                }
-            }else if(obj[prop] === ''){
-                if (options.removeEmpty) {
-                    delete obj[prop]
-                }
-            } else if (obj[prop] !== null) {
-                if (Array.isArray(obj[prop])) {
-                    if (options.emptyArray && obj[prop].length === 0) {
-                        //remove empty arrays
-                        delete obj[prop]
-                    } else if (options.recursiv) {
-
-                        let index = obj[prop].length - 1
-
-                        while (index >= 0) {
-                            const aObj = obj[prop][index]
-                            if (aObj && aObj.constructor === Object) {
-                                Util.removeNullValues(aObj, options)
-                            } else if (options.nullArrayItems && (aObj === null || aObj === undefined)) {
-                                obj[prop].splice(index, 1)
-                            }
-                            index -= 1
+            const value = obj[prop]
+            let remove = value === null
+            if (value === undefined) {
+                remove = options.removeUndefined
+            } else if (value === 0) {
+                remove = options.removeZero
+            } else if (value === '') {
+                remove = options.removeEmpty
+            } else if (Array.isArray(value)) {
+                if (options.emptyArray && value.length === 0) {
+                    remove = true
+                } else if (options.recursiv) {
+                    for (let index = value.length - 1; index >= 0; index--) {
+                        const item = value[index]
+                        if (item && item.constructor === Object) {
+                            Util.removeNullValues(item, options)
+                        } else if (options.nullArrayItems && (item === null || item === undefined)) {
+                            value.splice(index, 1)
                         }
                     }
-                } else if (options.recursiv && obj[prop].constructor === Object) {
-                    Util.removeNullValues(obj[prop], options)
-                    if (options.emptyObject && Object.keys(obj[prop]).length === 0) {
-                        delete obj[prop]
-                    }
                 }
-            } else {
+            } else if (value && options.recursiv && value.constructor === Object) {
+                Util.removeNullValues(value, options)
+                remove = options.emptyObject && Object.keys(value).length === 0
+            }
+            if (remove) {
                 delete obj[prop]
             }
         })
@@ -291,15 +245,8 @@ const Util = {
                     b[key] = ''
                 else {
                     const str = p[1].replace(/\+/g, ' ').trim()
-                    if (options.typeDetection) {
-                        if (str === 'true') {
-                            b[key] = true
-                        } else if (str === 'false') {
-                            b[key] = false
-                        } else {
-                            decodeAndSet(key, str)
-                        }
-
+                    if (options.typeDetection && (str === 'true' || str === 'false')) {
+                        b[key] = str === 'true'
                     } else {
                         decodeAndSet(key, str)
                     }
@@ -317,7 +264,7 @@ const Util = {
         }, []).join('&')
     },
     hasCapability(user, capa) {
-        const userData = user ? user.userData ? user.userData : user : {}
+        const userData = (user && user.userData) || user || {}
         const capabilities = (userData.role && userData.role.capabilities) || []
         return capabilities.indexOf(capa) >= 0
     },
@@ -337,14 +284,6 @@ const Util = {
 
         return text.replace(pattern, match => `<span style='${style || ''}' class='${className || ''}'>${match}</span>`);
     },
-    /*getProfileImage(userAny) {
-        const user = userAny && userAny.userData ? userAny.userData : userAny
-        if (user && user.picture) {
-
-            return _app_.config.UPLOAD_URL + '/' + (user.picture._id ? user.picture._id : user.picture)
-        }
-        return '/placeholder.svg'
-    },*/
     getImageObject(raw, options) {
         if (!options) {
             options = {}
@@ -533,27 +472,22 @@ const Util = {
         return url
     },
     urlContext(path) {
-        const parts = path.split('/')
-        let contextLanguage = parts.length > 1 ? parts[1].split('?')[0].split('#')[0].toLowerCase() : ''
-        if(config.LANGUAGES.indexOf(contextLanguage) < 0){
-            contextLanguage = ''
-        }
-        return contextLanguage
+        const contextLanguage = (path.split('/')[1] || '').split(/[?#]/)[0].toLowerCase()
+        return config.LANGUAGES.indexOf(contextLanguage) < 0 ? '' : contextLanguage
+    },
+    // path of a language in an url: "/en", or "" for DEFAULT_LANGUAGE ("/foo" is the page in the default language).
+    // On a domain with another defaultLanguage every language has a path: "/foo" redirects to defaultLanguage there
+    languagePath(lang) {
+        return !lang || (lang === config.DEFAULT_LANGUAGE && (_app_.defaultLang || lang) === lang) ? '' : '/' + lang
     },
     setUrlContext(path) {
         const contextLanguage = Util.urlContext(path)
-        if(contextLanguage){
-            _app_.contextPath =  '/' + contextLanguage
-        }else if(_app_.contextPath === '/' + config.DEFAULT_LANGUAGE){
-            _app_.contextPath = ''
-        }
+        _app_.contextPath = contextLanguage ? '/' + contextLanguage : Util.languagePath((_app_.contextPath || '').substring(1))
         return contextLanguage
     },
     addUrlContext(path) {
-        if(path && _app_.contextPath && _app_.contextPath !== '/' + config.DEFAULT_LANGUAGE && (path.indexOf('/')===0 || path.indexOf('?')===0) && !Util.urlContext(path)){
-            return _app_.contextPath + path
-        }
-        return path
+        const contextPath = Util.languagePath((_app_.contextPath || '').substring(1))
+        return path && contextPath && /^[/?]/.test(path) && !Util.urlContext(path) ? contextPath + path : path
     },
     translateUrl(lang) {
         const loc = window.location
@@ -563,11 +497,7 @@ const Util = {
             if(contextLanguage){
                 path = path.substring(contextLanguage.length+1)
             }
-            if(lang !== config.DEFAULT_LANGUAGE) {
-                path = '/' + lang + path
-            }else if(!path){
-                path = '/'
-            }
+            path = Util.languagePath(lang) + path || '/'
         }
         return path + loc.search + loc.hash
     },
@@ -634,6 +564,3 @@ const Util = {
     }
 }
 export default Util
-/*console.log('xxxxx',
-Util.shallowCompare({"icons":[{"name":"facebook","url":"https://www.facebook.com/pokerhelden.ch"},{"name":"instagram","url":"https://www.instagram.com/pokerhelden.ch"},{"url":"https://www.twitch.tv/pokerhelden","name":"twitch"},{"name":"youtube","url":"https://www.youtube.com/channel/UCBGIo7_PqA8vKVzWO5TP-JA"}]},
-{"icons":[{"name":"facebook","url":"https://www.facebook.com/pokerhelden.ch"},{"name":"instagram","url":"https://www.instagram.com/pokerhelden.ch"},{"url":"https://www.twitch.tv/pokerhelden","name":"twitch"},{"name":"youtube","url":"https://www.youtube.com/channel/UCBGIo7_PqA8vKVzWO5TP-JA"}]}))*/

@@ -20,10 +20,8 @@ import {getImageTag, isValidImage, getImageSrc} from 'client/util/media'
 import {convertRawValuesFromPicker} from 'client/util/picker'
 import {queryStatemantForType} from 'util/types.mjs'
 import {typeDataToLabel} from 'util/typesAdmin.mjs'
-import config from 'gen/config-client'
 import {getFormFieldsByFieldList} from '../../util/typesAdmin.mjs'
 
-const {DEFAULT_LANGUAGE} = config
 import {SimpleMenu, EditIcon} from 'ui/admin'
 import {client} from '../middleware/graphql'
 import Util from '../util/index.mjs'
@@ -342,7 +340,7 @@ class TypePicker extends React.Component {
                         }
                     })
                 }
-                url = `${_app_.lang !== DEFAULT_LANGUAGE ? '/' + _app_.lang : ''}/admin/typesblank/?opener=true&includeFields=${includeFields.join(',')}&multi=${!!multi}&fixType=${type}${genericType ? '&meta=' + genericType : ''}${filter ? '&baseFilter=' + encodeURIComponent(filter) : ''}${label ? '&title=' + encodeURIComponent(label) : ''}`
+                url = `${Util.languagePath(_app_.lang)}/admin/typesblank/?opener=true&includeFields=${includeFields.join(',')}&multi=${!!multi}&fixType=${type}${genericType ? '&meta=' + genericType : ''}${filter ? '&baseFilter=' + encodeURIComponent(filter) : ''}${label ? '&title=' + encodeURIComponent(label) : ''}`
                 /*if(value && value._id){
                     url +='&prettyFilter='+JSON.stringify({_id:value._id})
                 }*/

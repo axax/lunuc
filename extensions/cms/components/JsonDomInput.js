@@ -2,8 +2,6 @@ import React from 'react'
 
 /* Wrapper for input so we are able to pass a value prop  */
 class JsonDomInput extends React.Component {
-    state = {value: ''}
-
     constructor(props) {
         super(props)
         this.state = JsonDomInput.getStateFromProps(props)
@@ -28,10 +26,6 @@ class JsonDomInput extends React.Component {
         // it is importent to return the prevState here
         // otherwise it won't refresh when property like style or placeholder change
         return prevState
-    }
-
-    shouldComponentUpdate(props, state) {
-        return state.value !== this.state
     }
 
     valueChange = (e) => {

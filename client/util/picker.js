@@ -2,7 +2,6 @@ import Hook from '../../util/hook.cjs'
 import {performFieldProjection} from '../../util/project.mjs'
 import Util from './index.mjs'
 import {openWindow} from './window'
-import config from 'gen/config-client'
 
 const convertRawValuesFromPicker = ({type, fieldsToProject, rawValue, multi}) => {
     Hook.call('TypePickerBeforeHandlePick', {type, fieldsToProject, rawValue})
@@ -45,7 +44,7 @@ const convertRawValuesFromPicker = ({type, fieldsToProject, rawValue, multi}) =>
  */
 const openTypePickerWindow = ({type, multi, filter, label, genericType, includeFields, onSelect}) => {
     const fields = ['info', ...(includeFields || [])].filter((f, i, a) => a.indexOf(f) === i)
-    const url = `${_app_.lang !== config.DEFAULT_LANGUAGE ? '/' + _app_.lang : ''}/admin/typesblank/?opener=true&includeFields=${fields.join(',')}&multi=${!!multi}&fixType=${type}${genericType ? '&meta=' + genericType : ''}${filter ? '&baseFilter=' + encodeURIComponent(filter) : ''}${label ? '&title=' + encodeURIComponent(label) : ''}`
+    const url = `${Util.languagePath(_app_.lang)}/admin/typesblank/?opener=true&includeFields=${fields.join(',')}&multi=${!!multi}&fixType=${type}${genericType ? '&meta=' + genericType : ''}${filter ? '&baseFilter=' + encodeURIComponent(filter) : ''}${label ? '&title=' + encodeURIComponent(label) : ''}`
     const newwindow = openWindow({url})
     setTimeout(() => {
         newwindow.addEventListener('beforeunload', (e) => {

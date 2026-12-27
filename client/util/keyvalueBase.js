@@ -44,13 +44,5 @@ export const setKeyValueToLS = ({key, value, server}) => {
 }
 
 const getValuesFromLocalStorageAsJson = (localStorageKey) => {
-    let json = {}
-    if (!_app_.noStorage) {
-        const kv = localStorage.getItem(localStorageKey)
-        if (kv) {
-            json = parseOrElse(kv,{})
-        }
-    }
-
-    return json
+    return parseOrElse(!_app_.noStorage && localStorage.getItem(localStorageKey), {})
 }

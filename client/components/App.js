@@ -27,11 +27,11 @@ export default function App(props) {
         messages:{},
         notifications:[]
     }
-    const reducerFn = (state, action) => {
-        const {type, payload} = action
+    // returns the changed values, undefined if nothing changed
+    const getChanges = (state, {type, payload}) => {
         switch (type) {
             case 'NETWORK_STATUS':
-                return Object.assign({},state,{networkStatus:payload})
+                return {networkStatus:payload}
             case 'MESSAGE':
                 let messages = state.messages
                 if(payload.add){
@@ -39,17 +39,17 @@ export default function App(props) {
                 }
                 if(payload.remove){
                     if(!messages[payload.remove]){
-                        return state
+                        return
                     }
                     delete messages[payload.remove]
                 }
                 if(payload.removeAll){
                     if(Object.keys(messages).length===0){
-                        return state
+                        return
                     }
                     messages = {}
                 }
-                return Object.assign({},state,{messages})
+                return {messages}
             case 'NOTIFICATION':
                 const notifications = state.notifications
                 if(payload) {
@@ -57,16 +57,18 @@ export default function App(props) {
                 }else{
                     notifications.shift()
                 }
-                return Object.assign({},state,{notifications})
+                return {notifications}
             case 'LOGIN':
                 const user = Object.assign({},payload, {
                     isAuthenticated:!!payload, /* attribute is deprecated */
                     userData: payload /* attribute is deprecated */
                 })
-                return Object.assign({},state,{messages:{},user:user})
-            default:
-                return state
+                return {messages:{},user}
         }
+    }
+    const reducerFn = (state, action) => {
+        const changes = getChanges(state, action)
+        return changes ? Object.assign({}, state, changes) : state
     }
 
 

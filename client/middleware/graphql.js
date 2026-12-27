@@ -29,10 +29,8 @@ export const getGraphQlUrl = () => {
         if (_app_.graphqlOptions) {
             GRAPHQL_URL = _app_.graphqlOptions.url
         } else {
-            const location = window.location
-            // FIX: port weglassen wenn leer (Standard-Ports 80/443)
-            const port = location.port ? `:${location.port}` : ''
-            GRAPHQL_URL = `${location.protocol}//${location.hostname}${port}/graphql`
+            // host: with the port, but only if it is not the default port (80 / 443)
+            GRAPHQL_URL = `${window.location.protocol}//${window.location.host}/graphql`
         }
     }
     return GRAPHQL_URL
@@ -43,10 +41,7 @@ export const getGraphQlWsUrl = () => {
         if (_app_.graphqlOptions) {
             GRAPHQL_WS_URL = _app_.graphqlOptions.wsUrl
         } else {
-            const location = window.location
-            // FIX: port weglassen wenn leer (Standard-Ports 80/443)
-            const port = location.port ? `:${location.port}` : ''
-            GRAPHQL_WS_URL = (location.protocol === 'https:' ? 'wss' : 'ws') + `://${location.hostname}${port}/lunucws`
+            GRAPHQL_WS_URL = (window.location.protocol === 'https:' ? 'wss' : 'ws') + `://${window.location.host}/lunucws`
         }
     }
     return GRAPHQL_WS_URL
@@ -59,17 +54,11 @@ export const setGraphQlOptions = ({url}) => {
 // Loading counter middleware
 let loadingCounter = 0
 
-function addLoader() {
-    loadingCounter++
-    if (loadingCounter === 1 && _app_.dispatcher) {
-        _app_.dispatcher.dispatch({type: 'NETWORK_STATUS', payload: {loading: true}})
-    }
-}
-
-function removeLoader() {
-    loadingCounter--
-    if (loadingCounter === 0 && _app_.dispatcher) {
-        _app_.dispatcher.dispatch({type: 'NETWORK_STATUS', payload: {loading: false}})
+// loading: true = a request starts, false = it is finished. Only the first start and the last end are dispatched
+function countLoader(loading) {
+    loadingCounter += loading ? 1 : -1
+    if (loadingCounter === (loading ? 1 : 0) && _app_.dispatcher) {
+        _app_.dispatcher.dispatch({type: 'NETWORK_STATUS', payload: {loading}})
     }
 }
 
@@ -79,8 +68,13 @@ let wsCurrentConnection, subscribeCount = 0, openWsSubscription = [], sharedKeyI
 
 const isConnected = ws => ws && ws.readyState === 1
 
+const findWsSubscription = id => openWsSubscription.find(f => f.id === id)
+
+const startWsSubscription = ({id, payload}) =>
+    wsCurrentConnection.send(JSON.stringify({type: 'start', clientId: _app_.clientId, id, payload}))
+
 const createWsSubscription = (id, subId, payload, next) => {
-    const withSameId = openWsSubscription.find(f => f.id === id)
+    const withSameId = findWsSubscription(id)
 
     if (withSameId) {
         withSameId.nexts[subId] = next
@@ -92,24 +86,20 @@ const createWsSubscription = (id, subId, payload, next) => {
         })
 
         if (isConnected(wsCurrentConnection)) {
-            wsCurrentConnection.send(JSON.stringify({type: 'start', clientId: _app_.clientId, id, payload}))
+            startWsSubscription({id, payload})
         }
     }
 }
 
 const removeWsSubscription = (id, subId) => {
-    for (let i = 0; i < openWsSubscription.length; i++) {
-        if (openWsSubscription[i].id === id) {
-            const data = openWsSubscription[i]
+    const sub = findWsSubscription(id)
+    if (sub) {
+        delete sub.nexts[subId]
 
-            delete data.nexts[subId]
-
-            if (Object.keys(data.nexts).length > 0) {
-                return false
-            }
-            openWsSubscription.splice(i, 1)
-            break
+        if (Object.keys(sub.nexts).length > 0) {
+            return false
         }
+        openWsSubscription.splice(openWsSubscription.indexOf(sub), 1)
     }
 
     if (isConnected(wsCurrentConnection)) {
@@ -135,10 +125,7 @@ const setUpWs = () => {
             wsCurrentConnection.onopen = () => {
                 wsCurrentConnection.send('{"type":"connection_init","payload":{}}')
 
-                for (let i = 0; i < openWsSubscription.length; i++) {
-                    const sub = openWsSubscription[i]
-                    wsCurrentConnection.send(JSON.stringify({type: 'start', id: sub.id, clientId: _app_.clientId, payload: sub.payload}))
-                }
+                openWsSubscription.forEach(startWsSubscription)
 
                 wsReconnectDelay = WS_RECONNECT_MIN_MS
                 // events sent while the connection was down are lost - apps load what they show again.
@@ -169,14 +156,9 @@ const setUpWs = () => {
                 if (msg.payload) {
                     Hook.call('ApiClientWsResponse', {payload: msg.payload})
 
-                    for (let i = 0; i < openWsSubscription.length; i++) {
-                        const sub = openWsSubscription[i]
-                        if (msg.id === sub.id) {
-                            const subIds = Object.keys(sub.nexts)
-                            subIds.forEach(subId => {
-                                sub.nexts[subId](msg.payload)
-                            })
-                        }
+                    const sub = findWsSubscription(msg.id)
+                    if (sub) {
+                        Object.keys(sub.nexts).forEach(subId => sub.nexts[subId](msg.payload))
                     }
                 }
             }, false)
@@ -322,19 +304,24 @@ export const finalFetch = ({type = RequestType.query, cacheKey, id, timeout, que
 
     const promise = new Promise((resolve, reject) => {
 
+        const fetchMoreOf = prevData => getFetchMore({prevData, fetchPolicy, variables, type, query})
+        const rejectWith = (error, aborted) => reject({error, loading: false, networkStatus: NetworkStatus.error, aborted})
+        const addError = (key, msg, meta) => {
+            if (!silent) _app_.dispatcher.addError({key, msg, meta})
+        }
+
         // Cache-Check läuft nur einmal, nicht pro Versuch.
         if (type === RequestType.query && fetchPolicy === CACHE_FIRST) {
             const fromCache = client.readQuery({cacheKey})
             if (fromCache) {
                 finalizeRequest()
-                const resolveData = {
+                resolve({
                     data: fromCache,
                     loading: false,
                     networkStatus: NetworkStatus.ready,
-                    fetchMore: getFetchMore({prevData: fromCache, fetchPolicy, variables, type, query})
-                }
-                resolve(resolveData)
-                setUpWsIfNeeded(resolveData.data)
+                    fetchMore: fetchMoreOf(fromCache)
+                })
+                setUpWsIfNeeded(fromCache)
                 return
             }
         }
@@ -347,11 +334,16 @@ export const finalFetch = ({type = RequestType.query, cacheKey, id, timeout, que
         // Wiederholungen NACH diesem Versuch. Nur Queries bekommen attemptsLeft > 0.
         const attempt = (attemptsLeft) => {
 
-            addLoader()
+            countLoader(true)
             attempts++
 
             const startTime = now()   // NEU
             const headers = getHeaders(lang, headersExtra)
+            const retry = (reason) => {
+                if (!firstError) firstError = reason
+                console.log(`finalFetch: transient error (${reason}), retry in ${RETRY_BACKOFF}ms (${cacheKey})`)
+                setTimeout(() => attempt(attemptsLeft - 1), RETRY_BACKOFF)
+            }
 
             // plain promises instead of async/await: avoids the regenerator runtime in the main bundle (IE11 build)
             if (typeof CompressionStream !== 'undefined' && body.length > 10000) {
@@ -380,7 +372,7 @@ export const finalFetch = ({type = RequestType.query, cacheKey, id, timeout, que
                     headers,
                     body: sendBody
                 }).then(r => {
-                    removeLoader()
+                    countLoader(false)
 
                     if (r.ok) {
                         _app_.session = r.headers.get('x-session')
@@ -403,31 +395,27 @@ export const finalFetch = ({type = RequestType.query, cacheKey, id, timeout, que
                                 _app_.dispatcher.setUser(null)
                             }
 
+                            const result = {...response, loading: false, networkStatus: NetworkStatus.ready}
                             if (response.errors) {
-                                const rejectData = {...response, loading: false, networkStatus: NetworkStatus.ready}
-                                rejectData.error = response.errors[0]
+                                const error = result.error = response.errors[0]
                                 // handled by the caller itself with a dialog: a conflict while saving a cms page,
                                 // a used media that an admin can delete anyway
-                                if (rejectData.error.key !== 'cms_page_conflict' && rejectData.error.key !== 'media_in_use_confirm') {
-                                    if (!silent) _app_.dispatcher.addError({
-                                        key: 'graphql_error',
-                                        msg: rejectData.error.message
-                                    })
+                                if (error.key !== 'cms_page_conflict' && error.key !== 'media_in_use_confirm') {
+                                    addError('graphql_error', error.message)
                                 }
-                                reject(rejectData)
+                                reject(result)
                             } else {
-                                const resolveData = {...response, loading: false, networkStatus: NetworkStatus.ready}
                                 setUpWsIfNeeded(response.data)
 
                                 if (type === RequestType.query) {
-                                    resolveData.fetchMore = getFetchMore({prevData: response.data, fetchPolicy, variables, type, query})
+                                    result.fetchMore = fetchMoreOf(response.data)
                                     Hook.call('ApiClientQueryResponse', {response})
-                                    resolve(resolveData)
+                                    resolve(result)
                                     if (fetchPolicy !== 'no-cache') {
                                         client.writeQuery({cacheKey, query, variables, data: response.data})
                                     }
                                 } else {
-                                    resolve(resolveData)
+                                    resolve(result)
                                 }
                             }
 
@@ -435,7 +423,7 @@ export const finalFetch = ({type = RequestType.query, cacheKey, id, timeout, que
                             // JSON-Parse-Fehler: keine sinnvolle Retry-Situation -> terminal
                             finalizeRequest()
                             const intentionalAbort = controller.signal.aborted && !controller._timeout
-                            reject({error, loading: false, networkStatus: NetworkStatus.error, aborted: intentionalAbort})
+                            rejectWith(error, intentionalAbort)
 
                             // Intentional abort (e.g. useQuery cleanup) while the body was still being read:
                             // r.json() then rejects with the abort reason (e.g. 'useQuery') -> fail silently.
@@ -444,54 +432,43 @@ export const finalFetch = ({type = RequestType.query, cacheKey, id, timeout, que
                             }
 
                             console.error('graphql post-processing error', error, {query, variables})
-                            if (!silent) _app_.dispatcher.addError({
-                                key: 'graphql_error',
-                                msg: (error?.message || String(error)) + (error?.path ? ' (in operation ' + error.path.join('/') + ')' : '')
-                            })
+                            addError('graphql_error', (error?.message || String(error)) + (error?.path ? ' (in operation ' + error.path.join('/') + ')' : ''))
                         })
 
                     } else {
+                        const status = r.status + ' - ' + r.statusText
                         // RETRY: transiente Gateway-Fehler (502/503/504/512) -> ein Query-Retry.
                         // Diese kommen typischerweise vom Proxy, wenn der Upstream einen
                         // Keep-Alive-Socket abgerissen hat.
                         if (attemptsLeft > 0 && RETRYABLE_STATUS.indexOf(r.status) > -1) {
-                            if (!firstError) firstError = r.status + ' - ' + r.statusText
-                            console.log(`finalFetch: transient ${r.status}, retry in ${RETRY_BACKOFF}ms (${cacheKey})`)
-                            setTimeout(() => attempt(attemptsLeft - 1), RETRY_BACKOFF)
-                            return
+                            return retry(status)
                         }
 
                         finalizeRequest()
-                        reject({error: {message: r.statusText}, loading: false, networkStatus: NetworkStatus.error})
-                        if (!silent) _app_.dispatcher.addError({
-                            key: 'api_error',
-                            msg: r.status + ' - ' + r.statusText,
-                            meta: {query, variables}
-                        })
+                        rejectWith({message: r.statusText})
+                        addError('api_error', status, {query, variables})
                     }
 
                 }).catch(error => {
-                    removeLoader()
+                    countLoader(false)
 
                     const isTimeout = controller._timeout
                     const isAborted = !isTimeout && (error.name === 'AbortError' || controller.signal.aborted)
                     // Node >= 21 hat ein globales navigator ohne onLine -> nur echtes boolean auswerten
-                    const isOffline = typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean' && !navigator.onLine
+                    const nav = typeof navigator !== 'undefined' && navigator
+                    const isOffline = nav && nav.onLine === false
 
                     // Bewusste Aborts (z.B. Unmount): nie retrien, still scheitern.
                     if (isAborted) {
                         finalizeRequest()
-                        reject({error, loading: false, networkStatus: NetworkStatus.error, aborted: true})
+                        rejectWith(error, true)
                         return
                     }
 
                     // RETRY: transienter Netzwerkfehler ("Failed to fetch", Reset) -> ein Query-Retry.
                     // NICHT bei Timeout (Backend ist eh zu langsam) und NICHT offline (zwecklos).
                     if (attemptsLeft > 0 && !isTimeout && !isOffline) {
-                        if (!firstError) firstError = (error.name ? error.name + ': ' : '') + error.message
-                        console.log(`finalFetch: transient network error, retry in ${RETRY_BACKOFF}ms (${cacheKey})`)
-                        setTimeout(() => attempt(attemptsLeft - 1), RETRY_BACKOFF)
-                        return
+                        return retry((error.name ? error.name + ': ' : '') + error.message)
                     }
 
                     finalizeRequest()
@@ -502,7 +479,7 @@ export const finalFetch = ({type = RequestType.query, cacheKey, id, timeout, que
                             ? 'No network connection'
                             : `Network Error: ${error.message}`
 
-                    reject({error, loading: false, networkStatus: NetworkStatus.error})
+                    rejectWith(error)
 
                     // Seite war im Hintergrund / Gerät schlief: kein Backend-Problem, nicht melden.
                     if (wasHidden) {
@@ -520,39 +497,35 @@ export const finalFetch = ({type = RequestType.query, cacheKey, id, timeout, que
                         }
                     }
 
-                    if (!silent) _app_.dispatcher.addError({
-                        key: 'api_error',
-                        msg,
-                        meta: {
-                            query,
-                            variables,
-                            hiddenVariables,
-                            headers,
-                            name: error.name,
-                            stack: error.stack,
-                            graphQlUrl,
-                            cacheKey,
-                            // --- Zusatz-Diagnose ---
-                            isTimeout,
-                            isOffline,
-                            requestType: type === RequestType.mutate ? 'mutation' : 'query',
-                            effectiveTimeout,                              // welcher Timeout galt (0 = disabled)
-                            durationMs: Math.round(now() - startTime),   // nur der letzte Versuch
-                            totalDurationMs: Math.round(now() - requestStart), // seit dem ersten Versuch
-                            attempts,
-                            firstError,                                    // woran der erste Versuch scheiterte (bei Retry)
-                            wasHidden,
-                            bodySize: body ? body.length : 0,             // Payload-Grösse in Bytes
-                            attemptsLeft,                                  // verbleibende Retries zum Fehlerzeitpunkt
-                            online: typeof navigator !== 'undefined' ? navigator.onLine : null,
-                            connection: typeof navigator !== 'undefined' && navigator.connection
-                                ? {
-                                    effectiveType: navigator.connection.effectiveType,   // '4g', '3g', ...
-                                    downlink: navigator.connection.downlink,             // Mbit/s
-                                    rtt: navigator.connection.rtt                        // ms
-                                }
-                                : null
-                        }
+                    addError('api_error', msg, {
+                        query,
+                        variables,
+                        hiddenVariables,
+                        headers,
+                        name: error.name,
+                        stack: error.stack,
+                        graphQlUrl,
+                        cacheKey,
+                        // --- Zusatz-Diagnose ---
+                        isTimeout,
+                        isOffline,
+                        requestType: type === RequestType.mutate ? 'mutation' : 'query',
+                        effectiveTimeout,                              // welcher Timeout galt (0 = disabled)
+                        durationMs: Math.round(now() - startTime),   // nur der letzte Versuch
+                        totalDurationMs: Math.round(now() - requestStart), // seit dem ersten Versuch
+                        attempts,
+                        firstError,                                    // woran der erste Versuch scheiterte (bei Retry)
+                        wasHidden,
+                        bodySize: body.length,                         // Payload-Grösse in Bytes
+                        attemptsLeft,                                  // verbleibende Retries zum Fehlerzeitpunkt
+                        online: nav ? nav.onLine : null,
+                        connection: nav && nav.connection
+                            ? {
+                                effectiveType: nav.connection.effectiveType,   // '4g', '3g', ...
+                                downlink: nav.connection.downlink,             // Mbit/s
+                                rtt: nav.connection.rtt                        // ms
+                            }
+                            : null
                     })
                 })
             }
@@ -603,7 +576,11 @@ const QUERY_WATCHER = {}
 _app_.CACHE_QUERIES = CACHE_QUERIES
 _app_.CACHE_ALIASES = CACHE_ALIASES
 
-const resolveAlias = (cacheKey) => CACHE_ALIASES[cacheKey] || cacheKey
+// key under which the data of a query is stored. Never an alias key
+const getStoreKey = ({query, variables, cacheKey}) => {
+    const key = cacheKey || getCacheKey({query, variables})
+    return CACHE_ALIASES[key] || key
+}
 
 export const client = {
     query: ({query, variables, fetchPolicy, timeout, id, silent}) => {
@@ -657,16 +634,12 @@ export const client = {
             }
         }
 
-        if (!cacheKey) {
-            cacheKey = getCacheKey({query, variables})
-        }
-        // never store data under an alias key
-        cacheKey = resolveAlias(cacheKey)
+        cacheKey = getStoreKey({query, variables, cacheKey})
 
         CACHE_QUERIES[cacheKey] = data
 
         // Notify every watcher on the canonical key AND on every key aliasing to it.
-        const payload = data.__optimistic ? data.__optimistic : data
+        const payload = data.__optimistic || data
         const notified = {}
         const notify = (key) => {
             if (!key || notified[key]) return
@@ -685,21 +658,12 @@ export const client = {
             }
         })
     },
-    readQuery: ({query, variables, cacheKey}) => {
-        if (!cacheKey) {
-            cacheKey = getCacheKey({query, variables})
-        }
-        const res = CACHE_QUERIES[resolveAlias(cacheKey)]
-        if (res && res.__optimistic) {
-            return res.__optimistic
-        }
-        return res
+    readQuery: (options) => {
+        const res = CACHE_QUERIES[getStoreKey(options)]
+        return (res && res.__optimistic) || res
     },
-    clearCache: ({query, variables, cacheKey}) => {
-        if (!cacheKey) {
-            cacheKey = getCacheKey({query, variables})
-        }
-        delete CACHE_QUERIES[resolveAlias(cacheKey)]
+    clearCache: (options) => {
+        delete CACHE_QUERIES[getStoreKey(options)]
     },
     clearCacheStartsWith: (key) => {
         client.clearCacheWith({start: key})
@@ -737,15 +701,10 @@ export const client = {
         }
     },
     resetStore: () => {
-        for (const key in CACHE_QUERIES) {
-            delete CACHE_QUERIES[key]
-        }
         // a full reset (logout, language switch) also drops the routing info
-        for (const key in CACHE_ALIASES) {
-            delete CACHE_ALIASES[key]
-        }
+        ;[CACHE_QUERIES, CACHE_ALIASES].forEach(cache => Object.keys(cache).forEach(key => delete cache[key]))
     },
-    mutate: ({mutation, variables, update, optimisticResponse, silent}, _ref) => {
+    mutate: ({mutation, variables, update, optimisticResponse, silent}) => {
         const res = finalFetch({type: RequestType.mutate, query: mutation, variables, silent})
 
         if (update) {
@@ -755,39 +714,35 @@ export const client = {
                 proxy = {
                     ...client,
                     readQuery: ({query, variables, cacheKey}) => {
-                        if (!cacheKey) {
-                            cacheKey = getCacheKey({query, variables})
-                        }
-                        const res = CACHE_QUERIES[cacheKey]
+                        const res = CACHE_QUERIES[cacheKey || getCacheKey({query, variables})]
                         if (res) {
                             delete res.__optimistic
                         }
                         return res
                     },
                     writeQuery: ({query, variables, data, cacheKey}) => {
-                        const existingData = proxy.readQuery({query, variables, cacheKey})
-                        if (existingData) {
-                            delete existingData.__optimistic
-                        }
-                        data = {...existingData, __optimistic: data}
+                        // __optimistic of the last write is already removed by proxy.readQuery
+                        data = {...proxy.readQuery({query, variables, cacheKey}), __optimistic: data}
                         client.writeQuery({cacheKey, query, variables, data})
                     }
                 }
                 update(proxy, {data: optimisticResponse})
             }
 
+            const done = (r) => {
+                proxy.writeQuery = client.writeQuery
+                update(proxy, r)
+            }
             res.then((r) => {
                 if (optimisticResponse) {
                     Object.keys(r.data).forEach(key => {
                         r.data[key] = {...optimisticResponse[key], ...r.data[key]}
                     })
                 }
-                proxy.writeQuery = client.writeQuery
-                update(proxy, r)
+                done(r)
             }).catch((e) => {
-                proxy.writeQuery = client.writeQuery
                 console.log(e)
-                update(proxy, e)
+                done(e)
             })
         }
         return res
@@ -872,9 +827,7 @@ export const graphql = (query, operationOptions = {}) => {
 
                 if (finalQuery.startsWith('mutation')) {
                     const props = operationOptions.props({
-                        mutate: (props) => {
-                            return client.mutate({mutation: finalQuery, ...props}, this)
-                        },
+                        mutate: (props) => client.mutate({mutation: finalQuery, ...props}),
                         ownProps: this.props
                     })
 
@@ -986,7 +939,7 @@ export const useQuery = (query, {variables, hiddenVariables, fetchPolicy = CACHE
     }
     // just preloaded and unchanged since then: cache-and-network does not need to request it again
     const isPreloaded = currentData && PRELOADED[cacheKey] === currentData
-    const initialLoading = (_app_.ssr || skip || isPreloaded || (fetchPolicy === 'cache-first' && currentData)) ? false : true
+    const initialLoading = !(_app_.ssr || skip || isPreloaded || (fetchPolicy === CACHE_FIRST && currentData))
     const initialData = {
         cacheKey,
         data: currentData,
@@ -1034,12 +987,7 @@ export const useQuery = (query, {variables, hiddenVariables, fetchPolicy = CACHE
         // The callback is kept in a variable so exactly THIS watcher can be removed
         // on cleanup without touching the watchers of other components on the same key.
         const watcherUpdate = data => {
-            setResponse(prev => {
-                if (data !== prev.data) {
-                    return {...prev, loading: false, data}
-                }
-                return prev
-            })
+            setResponse(prev => data !== prev.data ? {...prev, loading: false, data} : prev)
         }
 
         client.addQueryWatcher({cacheKey, update: watcherUpdate})
@@ -1061,7 +1009,7 @@ export const useQuery = (query, {variables, hiddenVariables, fetchPolicy = CACHE
                     setResponse({...res, cacheDeletedAt, cacheKey})
                 }).catch(error => {
                     const ctrl = promise._controller
-                    if (!ctrl || !ctrl.signal.aborted || ctrl._timeout) {
+                    if (!ctrl.signal.aborted || ctrl._timeout) {
                         setResponse({...error, cacheKey})
                     }
                 })
@@ -1071,11 +1019,7 @@ export const useQuery = (query, {variables, hiddenVariables, fetchPolicy = CACHE
         return () => {
             if (pending) {
                 // only aborts once the last consumer of a shared request is gone
-                if (pending._release) {
-                    pending._release('useQuery')
-                } else if (pending._controller) {
-                    pending._controller.abort('useQuery')
-                }
+                pending._release('useQuery')
             }
             client.removeQueryWatcher(cacheKey, watcherUpdate)
         }

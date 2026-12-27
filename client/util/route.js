@@ -1,6 +1,5 @@
 import React from 'react'
 import Util from './index.mjs'
-import config from '../../gensrc/config-client'
 
 export const Link = ({to, href, target, onClick, ...rest}) => {
     const newHref = to || href
@@ -50,8 +49,9 @@ export class RouteHistory {
         if(contextLanguage && _app_.lang !== contextLanguage) {
             console.log(`switch language from ${_app_.lang} to ${contextLanguage}`)
             _app_.lang = contextLanguage
-            if(contextLanguage === config.DEFAULT_LANGUAGE){
-                url = url.substring(contextLanguage.length+1)
+            if(!Util.languagePath(contextLanguage)){
+                // "/de" -> "/", an empty url would keep the current one
+                url = url.substring(contextLanguage.length+1).replace(/^(?!\/)/, '/')
                 _app_.contextPath = ''
             }
         }
@@ -90,13 +90,17 @@ export class RouteHistory {
         })
     }
 
-    _callBlockers = (newPath) =>{
-        for(let i=0;i<this._blocker.length;i++){
-            if(!this._blocker[i](newPath)){
-                return false
+    _callBlockers = (newPath) => this._blocker.every(fn => fn(newPath))
+
+    // adds fn to the list, returns a function that removes it
+    _register = (list, fn) => {
+        list.push(fn)
+        return () => {
+            const idx = list.indexOf(fn)
+            if (idx !== -1) {
+                list.splice(idx, 1)
             }
         }
-        return true
     }
 
     push = (path) => {
@@ -107,15 +111,7 @@ export class RouteHistory {
         this._pushReplace(path, {replace:true})
     }
 
-    listen = (fn) => {
-        this._listeners.push(fn)
-        return () => {
-            const idx = this._listeners.indexOf(fn)
-            if (idx !== -1) {
-                this._listeners.splice(idx, 1)
-            }
-        }
-    }
+    listen = (fn) => this._register(this._listeners, fn)
 
     // same api as window.history - the router reacts via the popstate listener (blockers included)
     back = () => {
@@ -128,13 +124,5 @@ export class RouteHistory {
         window.history.go(delta)
     }
 
-    block = (fn) => {
-        this._blocker.push(fn)
-        return () => {
-            const idx = this._blocker.indexOf(fn)
-            if (idx !== -1) {
-                this._blocker.splice(idx, 1)
-            }
-        }
-    }
+    block = (fn) => this._register(this._blocker, fn)
 }

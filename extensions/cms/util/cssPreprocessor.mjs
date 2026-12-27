@@ -36,7 +36,7 @@ function flatten(css, parentSelector = '') {
         if(parentSelector) {
             const propsArray = splitProperties(properties);
             if (propsArray.length > 0) {
-                const formattedProps = propsArray.map(p => `${p.trim()};`).join('');
+                const formattedProps = propsArray.join(';') + ';';
                 resultParts.push(`${parentSelector}{${formattedProps}}`);
             }
         }else{
@@ -90,16 +90,12 @@ function parseCssBlocks(css) {
                 const precedingText = css.substring(lastBreak, i);
                 const lastSemicolon = precedingText.lastIndexOf(';');
 
-                let selector;
                 if (lastSemicolon !== -1) {
                     propertiesParts.push(precedingText.substring(0, lastSemicolon + 1));
-                    selector = precedingText.substring(lastSemicolon + 1).trim();
-                } else {
-                    selector = precedingText.trim();
                 }
 
                 // We have the selector, create a new rule object to be populated.
-                currentRule = { selector: selector, startIndex: i + 1 };
+                currentRule = { selector: precedingText.substring(lastSemicolon + 1).trim(), startIndex: i + 1 };
             }
             braceLevel++;
         } else if (css[i] === '}') {
@@ -140,37 +136,28 @@ function splitProperties(propertiesString) {
 
     for (let i = 0; i < propertiesString.length; i++) {
         const char = propertiesString[i];
-        const prevChar = i > 0 ? propertiesString[i - 1] : null;
 
+        if (char === ';' && !inString && parenLevel === 0) {
+            properties.push(currentProp.trim());
+            currentProp = '';
+            continue;
+        }
+        currentProp += char;
         if (inString) {
-            currentProp += char;
-            if (char === inString && prevChar !== '\\') {
+            if (char === inString && propertiesString[i - 1] !== '\\') {
                 inString = null;
             }
         } else if (char === "'" || char === '"') {
-            currentProp += char;
             inString = char;
         } else if (char === '(') {
             parenLevel++;
-            currentProp += char;
         } else if (char === ')') {
             parenLevel--;
-            currentProp += char;
-        } else if (char === ';' && parenLevel === 0) {
-            if (currentProp.trim()) {
-                properties.push(currentProp.trim());
-            }
-            currentProp = '';
-        } else {
-            currentProp += char;
         }
     }
+    properties.push(currentProp.trim());
 
-    if (currentProp.trim()) {
-        properties.push(currentProp.trim());
-    }
-
-    return properties;
+    return properties.filter(Boolean);
 }
 
 /**

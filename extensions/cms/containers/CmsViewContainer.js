@@ -188,24 +188,16 @@ class CmsViewContainer extends React.Component {
     }
 
     setUpSubscriptionsInternal(props) {
-        if (!props.cmsPage) return
-
-        const {cmsPage: {subscriptions}} = props
-
-        let subscriptionArray = parseOrElse(subscriptions, false)
-
-        if (!subscriptionArray) {
-            return
+        const subscriptionArray = props.cmsPage && parseOrElse(props.cmsPage.subscriptions, false)
+        if (subscriptionArray) {
+            this.setUpSubscriptions(subscriptionArray)
         }
-        this.setUpSubscriptions(subscriptionArray)
     }
 
     setUpSubscriptions(subscriptionArray) {
 
         // remove subscriptions
         this.removeSubscriptions()
-
-        const _this = this
 
         // register new supscriptions
         subscriptionArray.forEach(subscription => {
@@ -262,10 +254,10 @@ class CmsViewContainer extends React.Component {
                     query: qqlSubscribe,
                     variables: subscription.variables
                 }).subscribe({
-                    next(supscriptionData) {
-                        if (subscription.callback!==false && _this._subscriptionCallback) {
+                    next: (supscriptionData) => {
+                        if (subscription.callback!==false && this._subscriptionCallback) {
                             // callback to JsonDom Script
-                            _this._subscriptionCallback(supscriptionData)
+                            this._subscriptionCallback(supscriptionData)
                         }
                         if (subscription.autoUpdate) {
 
@@ -276,7 +268,7 @@ class CmsViewContainer extends React.Component {
                             const {action, _meta, filter, data, removedIds} = supscriptionData.data[subscriptionName]
 
                             if ((data || removedIds) && (!filter || !subscription.filter[action] || filter === subscription.filter[action])) {
-                                const storedData = _this.props.readCmsPage()
+                                const storedData = this.props.readCmsPage()
 
 
                                 // upadate data in resolvedData string
@@ -292,7 +284,7 @@ class CmsViewContainer extends React.Component {
                                                 setPropertyByPath(map.parse?JSON.parse(fromValue):fromValue,toKey, resolvedDataJson)
                                             })
                                         })
-                                        _this.updateStoredData({subscription, storedData, resolvedDataJson})
+                                        this.updateStoredData({subscription, storedData, resolvedDataJson})
                                     }else if (resolvedDataJson[subscription.autoUpdate] && resolvedDataJson[subscription.autoUpdate].results) {
 
                                         const refResults = resolvedDataJson[subscription.autoUpdate].results
@@ -315,14 +307,8 @@ class CmsViewContainer extends React.Component {
                                                 const partialUpdate = parseOrElse(_meta,{}).partialUpdate
                                                 allData.sort((a, b) => b.keyIndex - a.keyIndex).forEach(data=>{
                                                     if (action === 'update') {
-                                                        if(partialUpdate){
-                                                            // TODO partialUpdate
-                                                            console.log( noNullData)
-                                                            data.parent[data.keyIndex] = deepMerge({}, data.data, noNullData)
-                                                        }else {
-                                                            // update data
-                                                            data.parent[data.keyIndex] = Object.assign({}, data.data, noNullData)
-                                                        }
+                                                        // TODO partialUpdate
+                                                        data.parent[data.keyIndex] = (partialUpdate ? deepMerge : Object.assign)({}, data.data, noNullData)
                                                     } else {
                                                         // delete data
                                                         if(Array.isArray(data.parent)) {
@@ -341,7 +327,7 @@ class CmsViewContainer extends React.Component {
                                                 refResults.unshift(noNullData)
                                             }
                                         })
-                                        _this.updateStoredData({subscription, storedData, resolvedDataJson})
+                                        this.updateStoredData({subscription, storedData, resolvedDataJson})
                                     }
                                 }
                             }
@@ -360,29 +346,17 @@ class CmsViewContainer extends React.Component {
     updateStoredData({subscription, storedData, resolvedDataJson}) {
         Hook.call('CmsViewContainerSubscription', {subscription, storedData, resolvedDataJson})
         // back to string data
-        const newStoreData = Object.assign({}, storedData)
-        newStoreData.cmsPage = Object.assign({}, storedData.cmsPage)
-        newStoreData.cmsPage.resolvedData = JSON.stringify(resolvedDataJson)
-        // save new data
-        this.props.writeCmsPage(newStoreData)
+        this.props.writeCmsPage({...storedData, cmsPage: {...storedData.cmsPage, resolvedData: JSON.stringify(resolvedDataJson)}})
     }
 
     clientQuery(query, options = {}) {
         if (!isString(query)) return
 
         const {success, error, ...rest} = options
-        if (query.startsWith('mutation')) {
-            client.mutate({
-                mutation: query,
-                ...rest
-            }).then(success).catch(error)
-        } else {
-            client.query({
-                fetchPolicy: 'network-only',
-                query: query,
-                ...rest
-            }).then(success).catch(error)
-        }
+        const request = query.startsWith('mutation') ?
+            client.mutate({mutation: query, ...rest}) :
+            client.query({fetchPolicy: 'network-only', query, ...rest})
+        request.then(success).catch(error)
     }
 
 

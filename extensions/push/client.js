@@ -12,17 +12,10 @@ const load = () => loading || (loading = import(/* webpackChunkName: "push" */ '
     loading = null
     throw e
 }))
-const lazyMethod = name => (...args) => load().then(p => p[name](...args))
-
-const push = {
-    isSupported,
-    isSubscribed,
-    getStatus: lazyMethod('getStatus'),
-    subscribe: lazyMethod('subscribe'),
-    setSettings: lazyMethod('setSettings'),
-    unsubscribe: lazyMethod('unsubscribe'),
-    test: lazyMethod('test')
-}
+const push = {isSupported, isSubscribed}
+;['getStatus', 'subscribe', 'setSettings', 'unsubscribe', 'test'].forEach(name => {
+    push[name] = (...args) => load().then(p => p[name](...args))
+})
 
 /* a click on a notification: the service worker asks the open window to navigate (no page reload) */
 const initPushClient = () => {

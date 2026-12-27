@@ -129,6 +129,8 @@ export const getTypeQueries = (typeName, queryFields, opts) => {
             const queryType = reference ?
                 (multi && !localized? '[' : '') + (localized?'LocalizedRefInput':'ID') + (multi && !localized? ']' : '') :
                 (localized ? 'LocalizedStringInput' : (type && type !== 'Object' ? type : 'String'))
+            const param = '$' + name + ': ' + (multi && !reference ? '[' + queryType + ']' : queryType),
+                requiredParam = param + (required ? '!' : '')
 
             if (!excludeSelect && (!queryFields || queryFields.indexOf(name) >= 0)) {
                 if (reference) {
@@ -145,11 +147,11 @@ export const getTypeQueries = (typeName, queryFields, opts) => {
             }
 
             if (!readOnly) {
-                insertParams += '$' + name + ': ' + (multi && !reference ? '[' + queryType + ']' : queryType) + (required ? '!' : '')
-                updateParams += '$' + name + ': ' + (multi && !reference ? '[' + queryType + ']' : queryType)
+                insertParams += requiredParam
+                updateParams += param
                 insertUpdateQuery += name + ': ' + '$' + name
                 if (clone!==undefined) {
-                    cloneParams += ', $' + name + ': ' + (multi && !reference ? '[' + queryType + ']' : queryType) + (required ? '!' : '')
+                    cloneParams += ', ' + requiredParam
                     cloneQuery += ',' + name + ': ' + '$' + name
                 }
             }
@@ -162,27 +164,31 @@ export const getTypeQueries = (typeName, queryFields, opts) => {
             selectParamsString += `,${item.name}:${item.defaultValue}`
         })
     }
-    result.query = `query ${nameStartLower}s($sort:String,$limit:Int,$page:Int,$filter:String${collectionClonable ? ',$_version:String' : ''}${addMetaDataInQuery ? ',$meta:String' : ''}){${nameStartLower}s(sort:$sort,limit:$limit,page:$page,filter:$filter${selectParamsString}${collectionClonable ? ',_version:$_version' : ''}${addMetaDataInQuery ? ',meta:$meta' : ''}){limit offset total meta results{${query}}}}`
+    // the version is only a parameter of clonable collections
+    const versionDef = collectionClonable ? ',$_version:String' : '', versionArg = collectionClonable ? ',_version:$_version' : ''
+    const mutation = (action, plural, def, arg, resultQuery) => `mutation ${action}${name}${plural}(${def}){${action}${name}${plural}(${arg}){${resultQuery}}}`
 
-
-    result.create = `mutation create${name}(${collectionClonable ? '$_version:String,' : ''}${insertParams}){create${name}(${collectionClonable ? '_version:$_version,' : ''}${insertUpdateQuery}){${queryMutation}}}`
-    result.update = `mutation update${name}($_id:ID!${noUserRelation ? '' : ',$createdBy:ID'}${collectionClonable ? ',$_version:String' : ''}${addMetaDataInQuery ? ',$_meta:String' : ''},${updateParams}){update${name}(_id:$_id${noUserRelation ? '' : ',createdBy:$createdBy'}${addMetaDataInQuery ? ',_meta:$_meta' : ''}${collectionClonable ? ',_version:$_version' : ''},${insertUpdateQuery}){${queryMutation}}}`
-    result.delete = `mutation delete${name}($_id:ID!${collectionClonable ? ',$_version:String' : ''}){delete${name}(_id: $_id${collectionClonable ? ',_version:$_version' : ''}){${queryMutation}}}`
-    result.deleteMany = `mutation delete${name}s($_id: [ID]${collectionClonable ? ',$_version:String' : ''}){delete${name}s(_id: $_id${collectionClonable ? ',_version:$_version' : ''}){${queryMutation}}}`
-    result.clone = `mutation clone${name}($_id: ID!${collectionClonable ? ',$_version:String' : ''}${cloneParams}){clone${name}(_id: $_id${collectionClonable ? ',_version:$_version' : ''}${cloneQuery}){${query}}}`
+    result.query = `query ${nameStartLower}s($sort:String,$limit:Int,$page:Int,$filter:String${versionDef}${addMetaDataInQuery ? ',$meta:String' : ''}){${nameStartLower}s(sort:$sort,limit:$limit,page:$page,filter:$filter${selectParamsString}${versionArg}${addMetaDataInQuery ? ',meta:$meta' : ''}){limit offset total meta results{${query}}}}`
+    result.create = mutation('create', '', (collectionClonable ? '$_version:String,' : '') + insertParams, (collectionClonable ? '_version:$_version,' : '') + insertUpdateQuery, queryMutation)
+    result.update = mutation('update', '',
+        `$_id:ID!${noUserRelation ? '' : ',$createdBy:ID'}${versionDef}${addMetaDataInQuery ? ',$_meta:String' : ''},${updateParams}`,
+        `_id:$_id${noUserRelation ? '' : ',createdBy:$createdBy'}${addMetaDataInQuery ? ',_meta:$_meta' : ''}${versionArg},${insertUpdateQuery}`, queryMutation)
+    result.delete = mutation('delete', '', '$_id:ID!' + versionDef, '_id: $_id' + versionArg, queryMutation)
+    result.deleteMany = mutation('delete', 's', '$_id: [ID]' + versionDef, '_id: $_id' + versionArg, queryMutation)
+    result.clone = mutation('clone', '', '$_id: ID!' + versionDef + cloneParams, '_id: $_id' + versionArg + cloneQuery, query)
     typeQueries[cacheKey] = result
     return result
 }
 
-export const queryStatemantForType = (field, opts = {}, level = 0) => {
+export const queryStatemantForType = (field, opts = {}) => {
     let subQuery = ''
     const typeDate = getType(field.type)
     if (typeDate && typeDate.fields) {
         for (let i = 0; i < typeDate.fields.length; i++) {
             const subField = typeDate.fields[i]
 
-            if( subField.reference /* && (!field.referenceLevel || field.referenceLevel<=level)*/){
-                //subQuery += ' ' + subField.name + '{_id}'
+            // references of references are not supported yet
+            if (subField.reference) {
                 continue
             }
 
@@ -196,15 +202,8 @@ export const queryStatemantForType = (field, opts = {}, level = 0) => {
 
             subQuery += ' ' + subField.name
 
-            if (subField.reference) {
-                // not supported yet
-                subQuery += queryStatemantForType(subField,opts, level+1)
-            }else if (subField.localized) {
-                subQuery += '{'+TYPENAME+' '
-                LANGUAGES.forEach(lang => {
-                    subQuery += ' ' + lang
-                })
-                subQuery += '}'
+            if (subField.localized) {
+                subQuery += '{'+TYPENAME+'  ' + LANGUAGES.join(' ') + '}'
             }
         }
     } else if(field.fields) {
@@ -215,15 +214,8 @@ export const queryStatemantForType = (field, opts = {}, level = 0) => {
     }
     if(subQuery){
         subQuery = `{_id ${TYPENAME}${subQuery}}`
-        if(field.localized){
-            let langQuery = '{'
-            LANGUAGES.forEach(lang => {
-                langQuery += lang + subQuery
-            })
-            langQuery += '} '
-            return langQuery
-        }else{
-            return subQuery
+        if (field.localized) {
+            return '{' + LANGUAGES.map(lang => lang + subQuery).join('') + '} '
         }
     }
     return subQuery

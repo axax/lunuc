@@ -1,4 +1,5 @@
 import React from 'react'
+import {observeElement} from '../util/elementWatchUtil.mjs'
 
 /*
  Video of SmartImage (background / slider videos: muted, looped, no controls).
@@ -10,24 +11,9 @@ import React from 'react'
    alone does not stop it, the source has to be removed and load() called
  - without IntersectionObserver (very old browsers): plays immediately
 
- One IntersectionObserver for all videos. The ref is a callback with cleanup (React 19 / Preact 11),
+ One IntersectionObserver for all videos (pool of elementWatchUtil.mjs). The ref is a callback with cleanup (React 19 / Preact 11),
  defined on module level so it stays the same function and runs once per video element.
 */
-
-const handlers = new WeakMap()
-let observer
-
-const getObserver = () => {
-    if (!observer && typeof window.IntersectionObserver === 'function') {
-        observer = new IntersectionObserver(entries => {
-            for (let i = 0; i < entries.length; i++) {
-                const handler = handlers.get(entries[i].target)
-                if (handler) handler(entries[i].isIntersecting)
-            }
-        }, {threshold: 0.01})
-    }
-    return observer
-}
 
 const videoRef = (video) => {
     if (!video) return
@@ -44,23 +30,16 @@ const videoRef = (video) => {
         // e.g. autoplay not allowed (power saving mode) -> the poster stays
         if (promise && promise.catch) promise.catch(() => {})
     }
-    const obs = getObserver()
-    if (obs) {
-        handlers.set(video, visible => {
-            if (visible) {
-                play()
-            } else if (active) {
-                video.pause()
-            }
-        })
-        obs.observe(video)
-    } else {
-        play()
-    }
+    const stop = window.IntersectionObserver ? observeElement(video, entry => {
+        if (entry.isIntersecting) {
+            play()
+        } else if (active) {
+            video.pause()
+        }
+    }, undefined, 0.01) : play()
     return () => {
-        if (obs) {
-            obs.unobserve(video)
-            handlers.delete(video)
+        if (stop) {
+            stop()
         }
         if (active) {
             try {

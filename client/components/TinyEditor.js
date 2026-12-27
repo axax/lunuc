@@ -288,7 +288,7 @@ class TinyEditor extends React.Component {
             baseFilter = 'mimeType=video'
         }
 
-        const newwindow = openWindow({url: `${_app_.lang !== DEFAULT_LANGUAGE ? '/' + _app_.lang : ''}/admin/typesblank/?opener=true&fixType=Media&baseFilter=${encodeURIComponent(baseFilter || '')}`})
+        const newwindow = openWindow({url: `${Util.languagePath(_app_.lang)}/admin/typesblank/?opener=true&fixType=Media&baseFilter=${encodeURIComponent(baseFilter || '')}`})
 
         setTimeout(() => {
             newwindow.addEventListener('beforeunload', () => {

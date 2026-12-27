@@ -43,7 +43,6 @@ import {
 } from '../util/jsonDomUtil'
 import {ALLOW_DROP, JsonDomDraggable, onJsonDomDrag, onJsonDomDragEnd} from '../util/jsonDomDragUtil'
 import {acquireEditorStyle, releaseEditorStyle} from '../util/editorStyle'
-import config from 'gen/config-client'
 import {getJsonDomElements, MEDIA_PROJECTION, replaceUidPlaceholder, tabRank} from '../util/elements'
 import {EXTENDED_TAB} from '../util/elements/optionHelpers.mjs'
 import {deepMergeOptional, deepMerge} from '../../../util/deepMerge.mjs'
@@ -94,7 +93,6 @@ import CmsViewContainer from '../containers/CmsViewContainer'
 import {installColumnResize} from './jsondomhelper/columnResize'
 import {SimpleSwitch} from '../../../client/components/ui/impl/material'
 
-const {DEFAULT_LANGUAGE} = config
 // Set by the richtext toolbar (core/wysiwyg) while e.g. a native color picker is open.
 // The editable element loses focus/hover then, but the toolbar must stay open.
 const isRichTextBarHold = () => typeof window !== 'undefined' && !!window.__lunucRichTextBarHold
@@ -1630,7 +1628,7 @@ class JsonDomHelper extends React.Component {
         const picker = options.picker
         const {_onTemplateChange, _key, _json} = this.props
 
-        const newwindow = openWindow({url:`${_app_.lang !== DEFAULT_LANGUAGE ? '/' + _app_.lang : ''}/admin/typesblank/?opener=true&fixType=${picker.type}${picker.type==='Media'?'&includeFields=info':''}&baseFilter=${encodeURIComponent(picker.baseFilter || '')}`})
+        const newwindow = openWindow({url:`${Util.languagePath(_app_.lang)}/admin/typesblank/?opener=true&fixType=${picker.type}${picker.type==='Media'?'&includeFields=info':''}&baseFilter=${encodeURIComponent(picker.baseFilter || '')}`})
 
 
         setTimeout(() => {

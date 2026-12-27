@@ -102,6 +102,7 @@ history.replace(Util.baseUrl('', { filter: value }))
 | Helper | Returns |
 | --- | --- |
 | `Util.baseUrl(path?, query?)` | the app's base URL, with an optional pretty-url path and query string appended |
+| `Util.translateUrl(lang)` | the current url in another language, for a language switch (`<a>`, never a fixed `/` or `/en`) |
 | `Util.removeTrailingSlash(url)` | `url` without a single trailing `/`; `/` itself stays untouched |
 | `Util.paramsToQuery(obj)` | `key=value&…`, skipping keys whose value is `undefined` or `''` |
 

@@ -30,11 +30,9 @@ const Hook = {
         names.forEach(nameWithKey => {
             const parts = nameWithKey.split('.'),
                 name = parts[0],
-                key = parts.length > 1 ? parts[1] : undefined
+                key = parts[1]
 
-            if ('undefined' == typeof (Hook.hooks[name])) {
-                Hook.hooks[name] = []
-            }
+            const hooks = Hook.hooks[name] || (Hook.hooks[name] = [])
 
             if (key) {
                 Hook.remove(name, key)
@@ -44,15 +42,11 @@ const Hook = {
                 order = 1
             }
 
-
-            for (let i = 0; i < Hook.hooks[name].length; i++) {
-                const hook = Hook.hooks[name][i]
-                if (hook.order > order) {
-                    Hook.hooks[name].splice(i, 0, {callback, order, key})
-                    return
-                }
+            let i = 0
+            while (i < hooks.length && !(hooks[i].order > order)) {
+                i++
             }
-            Hook.hooks[name].push({callback, order, key})
+            hooks.splice(i, 0, {callback, order, key})
         })
 
     },

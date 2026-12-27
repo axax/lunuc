@@ -50,6 +50,8 @@ export const isTrue = value => value === 'true' || value === true
 
 export const isString = (variable) => typeof variable === 'string'
 
+const isEmptyValue = prop => prop == null || prop === '' || (Array.isArray(prop) && prop.length === 0)
+
 // comparison of a value, or of an array: true if one of its elements matches (like ' in ' does)
 function someNumber(prop, op, e) {
     if (Array.isArray(prop)) {
@@ -189,13 +191,13 @@ export function matchExpr(expr, scope) {
         case OP_EQ:
             // 'field==' means "is empty": '', null, undefined or empty array
             if (raw === '') {
-                return !(prop == null || prop === '' || (Array.isArray(prop) && prop.length === 0))
+                return !isEmptyValue(prop)
             }
             return raw !== (typeof prop === 'string' ? prop : String(prop))
         case OP_NE:
             // 'field!=' means "is not empty": matches undefined, null, '' and empty array
             if (raw === '') {
-                return prop == null || prop === '' || (Array.isArray(prop) && prop.length === 0)
+                return isEmptyValue(prop)
             }
             return raw === (typeof prop === 'string' ? prop : String(prop))
         case OP_GT:

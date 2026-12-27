@@ -151,6 +151,14 @@ export default function (WrappedComponent) {
             return this.isLocal() ? this._localCmsPage : this.props.cmsPage
         }
 
+        // where the page is stored in the query cache
+        getCacheLocation() {
+            return {
+                query: this.props.cmsPagePartialQuery || getCmsPageQuery(this.props),
+                variables: this.props.cmsPageVariables
+            }
+        }
+
         /**
          * reads the current cmsPage. Used by the components that live outside of this wrapper
          * @returns {Object|null} the store data containing the cmsPage
@@ -160,10 +168,7 @@ export default function (WrappedComponent) {
                 return {cmsPage: this._localCmsPage}
             }
             try {
-                return client.readQuery({
-                    query: this.props.cmsPagePartialQuery || getCmsPageQuery(this.props),
-                    variables: this.props.cmsPageVariables
-                })
+                return client.readQuery(this.getCacheLocation())
             } catch (e) {
                 console.warn('cmsPage not in store', e)
                 return null
@@ -185,11 +190,7 @@ export default function (WrappedComponent) {
                 }
                 return
             }
-            client.writeQuery({
-                query: this.props.cmsPagePartialQuery || getCmsPageQuery(this.props),
-                variables: this.props.cmsPageVariables,
-                data: storeData
-            })
+            client.writeQuery({...this.getCacheLocation(), data: storeData})
         }
 
         render() {
@@ -205,6 +206,11 @@ export default function (WrappedComponent) {
                 setKeyValue: this.setKeyValue.bind(this),
                 getKeyValue: this.getKeyValue.bind(this)
             }
+
+            const renderEditor = (page) => <CmsViewEditorContainer WrappedComponent={WrappedComponent}
+                                                                   {...props}
+                                                                   {...cmsProps}
+                                                                   cmsPage={page}/>
 
             if (!cmsPage) {
                 if (!loading) {
@@ -222,10 +228,7 @@ export default function (WrappedComponent) {
                             return <ErrorPage code="504" hideBackButton={true} background="#f4a742"/>
                         }
                         if (isEditMode(this.props)) {
-                            return <CmsViewEditorContainer WrappedComponent={WrappedComponent}
-                                                           {...props}
-                                                           {...cmsProps}
-                                                           cmsPage={{name: {}}}/>
+                            return renderEditor({name: {}})
                         } else {
 
                             // the own error page of the site (hostrule.page404) is missing: no redirect
@@ -243,10 +246,7 @@ export default function (WrappedComponent) {
                 }
             }
             if (isEditMode(this.props) && window.self === window.top) {
-                return <CmsViewEditorContainer WrappedComponent={WrappedComponent}
-                                               {...props}
-                                               {...cmsProps}
-                                               cmsPage={cmsPage}/>
+                return renderEditor(cmsPage)
             } else {
                 return <WrappedComponent {...props}
                                          {...cmsProps}
@@ -313,14 +313,18 @@ export default function (WrappedComponent) {
                 }
             }
 
-            // local mode: nothing is persisted, the value only lives in the returned json
-            if (this.isLocal()) {
+            const done = (result) => {
                 if (resolvedDataJson) {
                     this.updateResolvedData({json: resolvedDataJson})
                 }
                 if (callback) {
-                    callback({key, value})
+                    callback({key, value, ...result})
                 }
+            }
+
+            // local mode: nothing is persisted, the value only lives in the returned json
+            if (this.isLocal()) {
+                done()
                 return
             }
 
@@ -334,19 +338,9 @@ export default function (WrappedComponent) {
                     mutation: global ? QUERY_SET_KEY_VALUE_GLOBAL : QUERY_SET_KEY_VALUE,
                     variables,
                     update: (store, {data}) => {
-
-                        if (!data) {
-                            return
+                        if (data) {
+                            done({setKeyValue: data.setKeyValue})
                         }
-
-                        if (resolvedDataJson) {
-                            this.updateResolvedData({json: resolvedDataJson})
-                        }
-
-                        if (callback) {
-                            callback({key, value, setKeyValue: data.setKeyValue})
-                        }
-
                     },
                 })
                 // clear local key values as there is a user session now
@@ -356,13 +350,7 @@ export default function (WrappedComponent) {
                 }
             } else {
                 setKeyValueToLS({key, value, server})
-
-                if (resolvedDataJson) {
-                    this.updateResolvedData({json: resolvedDataJson})
-                }
-                if (callback) {
-                    callback({key, value})
-                }
+                done()
             }
         }
 
@@ -373,38 +361,24 @@ export default function (WrappedComponent) {
 
             // upadate data in resolvedData string
             if (storeData && storeData.cmsPage && storeData.cmsPage.resolvedData) {
-                const newData = Object.assign({}, storeData.cmsPage)
                 if (path && value !== undefined) {
-                    const resolvedDataJson = JSON.parse(cmsPage.resolvedData)
-                    setPropertyByPath(value, path, resolvedDataJson)
-                    newData.resolvedData = JSON.stringify(resolvedDataJson)
-
-                } else {
-                    newData.resolvedData = JSON.stringify(json)
+                    json = JSON.parse(cmsPage.resolvedData)
+                    setPropertyByPath(value, path, json)
                 }
-
-                this.writeCmsPage({...storeData, cmsPage: newData})
+                this.writeCmsPage({...storeData, cmsPage: {...storeData.cmsPage, resolvedData: JSON.stringify(json)}})
             }
         }
     }
 
     const withGql = compose(
         graphql(getCmsPageQuery, {
-            skip: (props, prevData, prevLang) => {
-                if (props.cmsData) {
-                    // local mode, there is nothing to load
-                    return true
-                }
-                if (prevData &&
-                    _app_.lang===prevLang &&
-                    prevData.cmsPage &&
-                    prevData.cmsPage.slug === props.slug &&
-                    ['full',true].indexOf(prevData.cmsPage.urlSensitiv)<0 &&
-                    !props.isRefetch) {
-                    return true
-                }
-                return false
-            },
+            // cmsData: local mode, there is nothing to load
+            skip: (props, prevData, prevLang) => !!(props.cmsData || (prevData &&
+                _app_.lang === prevLang &&
+                prevData.cmsPage &&
+                prevData.cmsPage.slug === props.slug &&
+                ['full', true].indexOf(prevData.cmsPage.urlSensitiv) < 0 &&
+                !props.isRefetch)),
             // keep the current page visible while the same page reloads with new url params
             // (e.g. ?s=... on every keystroke), even if a previous request got canceled
             keepPrevData: (props, prevData) => !!(prevData && prevData.cmsPage && prevData.cmsPage.slug === props.slug),
@@ -428,7 +402,7 @@ export default function (WrappedComponent) {
                     hiddenVariables,
                     fetchPolicy: ownProps.fetchPolicy ||
                         (isEditMode(ownProps) ? 'network-only' :
-                            (_app_.defaultFetchPolicy && _app_.defaultFetchPolicy[ownProps.slug]?_app_.defaultFetchPolicy[ownProps.slug]:
+                            ((_app_.defaultFetchPolicy && _app_.defaultFetchPolicy[ownProps.slug]) ||
                                 (['full','client',true,undefined].indexOf(urlSensitivMap[ownProps.slug])>=0?'cache-and-network':'cache-first'))) // cache-first
                 }
             },

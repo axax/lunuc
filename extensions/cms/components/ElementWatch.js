@@ -5,10 +5,11 @@ import {isEagerImage, observeElement, preloadPriority} from '../util/elementWatc
 // an image that has not loaded after this time is shown anyway (gifs can be shown before they are complete)
 const IMAGE_LOAD_TIMEOUT_MS = 20000
 
-class ElementWatch extends React.Component {
-    static hasLoaded = {}
-    static loadedSvgData = {}
+// shared by all instances: src / id of the elements that are already loaded
+const hasLoaded = {}
+const loadedSvgData = {}
 
+class ElementWatch extends React.Component {
     _isMounted = false
     _observed = []
     _timeouts = new Set()
@@ -49,10 +50,10 @@ class ElementWatch extends React.Component {
         const hasMadeVisibleClass = $observe.initialClass && $observe.visibleClass && href !== state.href
 
         if (hasMadeVisibleClass) {
-            ElementWatch.hasLoaded[tagSrc] = false
+            hasLoaded[tagSrc] = false
         }
 
-        const isAlreadyMadeVisible = state.madeVisible && tagName !== 'SmartImage' ? true : ElementWatch.hasLoaded[tagSrc]
+        const isAlreadyMadeVisible = state.madeVisible && tagName !== 'SmartImage' ? true : hasLoaded[tagSrc]
         const eager = isEagerImage(tagName, eleProps, $observe)
 
 
@@ -116,7 +117,7 @@ class ElementWatch extends React.Component {
     initObserver() {
         const {tagSrc, eager} = this.state
         // an eager image is already rendered with its final src - nothing to observe
-        if (!eager && (!tagSrc || !ElementWatch.hasLoaded[tagSrc])) {
+        if (!eager && (!tagSrc || !hasLoaded[tagSrc])) {
             this.setTimeoutSafe(() => {
                 this.addIntersectionObserver()
             }, 0)
@@ -129,14 +130,14 @@ class ElementWatch extends React.Component {
         const {$observe, eleProps, eleType, jsonDom, c, $c, scope, tagName, _key} = this.props
         const observeBgImage = $observe.backgroundImage
 
-        if (!initialVisible && !madeVisible && !observeBgImage && (!tagSrc || !ElementWatch.hasLoaded[tagSrc])) {
+        if (!initialVisible && !madeVisible && !observeBgImage && (!tagSrc || !hasLoaded[tagSrc])) {
 
             let allClassNames = eleProps.className || ''
             if ($observe.initialClass) {
                 allClassNames += ' ' + $observe.initialClass
             }
 
-            if (tagName === 'SmartImage' && eleProps) {
+            if (tagName === 'SmartImage') {
 
                 let tmpSrc
 
@@ -144,20 +145,10 @@ class ElementWatch extends React.Component {
                     o = eleProps.options
                 const hasValidLazyImage = lazyImage && (lazyImage.width || lazyImage.height)
 
-                let w, h
-                if (o && o.resize && o.resize.width && o.resize.height) {
-                    w = o.resize.width
-                    h = o.resize.height
-                } else if (eleProps.width && eleProps.height) {
-                    w = eleProps.width
-                    h = eleProps.height
-                } else if (!hasValidLazyImage) {
-                    const data = Util.getImageObject(eleProps.src)
-                    if (data.width && data.height) {
-                        w = data.width
-                        h = data.height
-                    }
-                }
+                const hasSize = obj => obj && obj.width && obj.height
+                const size = hasSize(o && o.resize) ? o.resize : hasSize(eleProps) ? eleProps :
+                    hasValidLazyImage ? {} : Util.getImageObject(eleProps.src)
+                const w = hasSize(size) ? size.width : undefined, h = w && size.height
                 if (hasValidLazyImage) {
                     tmpSrc = Util.getImageObject(eleProps.src, {
                         quality: lazyImage.quality || 25,
@@ -216,8 +207,8 @@ class ElementWatch extends React.Component {
                 'data-element-watch': true
             })
 
-            if (newEleProps.inlineSvg && ElementWatch.loadedSvgData[tagSrc]) {
-                newEleProps.svgData = ElementWatch.loadedSvgData[tagSrc].data
+            if (newEleProps.inlineSvg && loadedSvgData[tagSrc]) {
+                newEleProps.svgData = loadedSvgData[tagSrc].data
             }
             if ($observe.initialClass || $observe.visibleClass) {
                 newEleProps['data-element-watch-key'] = key
@@ -253,21 +244,21 @@ class ElementWatch extends React.Component {
         if (!tagSrc) {
             return
         }
-        let loadedSvgData = ElementWatch.loadedSvgData[tagSrc]
-        if (!loadedSvgData) {
-            loadedSvgData = ElementWatch.loadedSvgData[tagSrc] = {data: false}
-            loadedSvgData.promise = fetch(tagSrc).then(response => response.text()).then(data => {
-                loadedSvgData.data = data
-                ElementWatch.hasLoaded[tagSrc] = true
+        let svg = loadedSvgData[tagSrc]
+        if (!svg) {
+            svg = loadedSvgData[tagSrc] = {data: false}
+            svg.promise = fetch(tagSrc).then(response => response.text()).then(data => {
+                svg.data = data
+                hasLoaded[tagSrc] = true
             }).catch(error => {
                 // removed, so a later mount can retry - the waiting instances stay hidden
-                delete ElementWatch.loadedSvgData[tagSrc]
+                delete loadedSvgData[tagSrc]
                 console.warn('ElementWatch: unable to load inline svg', tagSrc, error)
                 throw error
             })
         }
         const done = () => ele && ele.setAttribute('data-loading', false)
-        loadedSvgData.promise.then(() => {
+        svg.promise.then(() => {
             done()
             this.setStateSafe({madeVisible: true})
         }, done)
@@ -291,7 +282,7 @@ class ElementWatch extends React.Component {
         // prevents flickering in the cms editor)
         const markLoaded = () => {
             if (tagSrc && (!$observe.waitVisible || jsonDom.props.inEditor)) {
-                ElementWatch.hasLoaded[tagSrc] = true
+                hasLoaded[tagSrc] = true
             }
         }
         const loadingDone = () => ele.setAttribute('data-loading', false)

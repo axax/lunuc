@@ -1,8 +1,10 @@
 export const unregisterAllServiceworker = (callback) => {
+    const done = () => {
+        if (callback) callback()
+    }
     // no service worker support (e.g. IE11)
     if (!navigator.serviceWorker) {
-        if (callback) callback()
-        return
+        return done()
     }
     // plain promises instead of async/await: avoids the regenerator runtime in the main bundle (IE11 build)
     navigator.serviceWorker.getRegistrations().then((registrations) =>
@@ -13,7 +15,5 @@ export const unregisterAllServiceworker = (callback) => {
         if (self.caches) {
             return caches.keys().then(keys => Promise.all(keys.map(k => caches.delete(k))))
         }
-    }).then(() => {
-        if (callback) callback()
-    }).catch(() => { if (callback) callback() })  // never block the reload on errors
+    }).then(done).catch(done)  // never block the reload on errors
 }

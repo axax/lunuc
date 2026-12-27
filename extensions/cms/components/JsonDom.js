@@ -55,7 +55,7 @@ const withSourceURL = (code, loc) => {
 // ${} placeholders (not the rendered values) - data is passed in via `this` at call time,
 // so identical code can safely reuse the same compiled function.
 // Bounded, because some code (e.g. nested loops) can contain values and never repeat.
-const FN_CACHE_MAX = 1000
+const FN_CACHE_MAX = 1000 // for each of the caches
 const fnCache = new Map()
 
 // Bounded caches evict the least recently used entry. (The function cache used to be
@@ -70,8 +70,8 @@ const lruGet = (cache, key) => {
     }
     return value
 }
-const lruSet = (cache, key, value, max) => {
-    if (cache.size >= max) {
+const lruSet = (cache, key, value) => {
+    if (cache.size >= FN_CACHE_MAX) {
         cache.delete(cache.keys().next().value)
     }
     cache.set(key, value)
@@ -80,13 +80,13 @@ const lruSet = (cache, key, value, max) => {
 // throws on syntax errors
 const createFn = (code, loc, es5) => new Function(withSourceURL(es5 ? DomUtil.toES5(code) : code, loc))
 
-const compile = (code, loc, es5 = true, cache = fnCache, max = FN_CACHE_MAX) => {
+const compile = (code, loc, es5 = true, cache = fnCache) => {
     const cacheKey = loc + '\n' + code
     let fn = lruGet(cache, cacheKey)
     if (!fn) {
         // throws on syntax errors -> nothing gets cached
         fn = createFn(code, loc, es5)
-        lruSet(cache, cacheKey, fn, max)
+        lruSet(cache, cacheKey, fn)
     }
     return fn
 }
@@ -97,7 +97,7 @@ const parsePlaceholders = (resolvedData, scope, loc) => {
     const lists = []
     const text = JSON.stringify(JSON.parse(resolvedData), (key, value) =>
         key === 'results' && Array.isArray(value) ? '#list' + (lists.push(value) - 1) : value)
-    const result = new Function(withSourceURL(DomUtil.toES5(`const Util=this.Util;const {${Object.keys(scope).join(',')}}=this.scope;return \`${text.replace(/\\/g, '\\\\')}\``), loc)).call({scope, Util})
+    const result = createFn(`const Util=this.Util;const {${Object.keys(scope).join(',')}}=this.scope;return \`${text.replace(/\\/g, '\\\\')}\``, loc, true).call({scope, Util})
     return JSON.parse(result, (key, value) => key === 'results' && /^#list\d+$/.test(value) ? lists[value.substring(5)] : value)
 }
 
@@ -105,9 +105,8 @@ const parsePlaceholders = (resolvedData, scope, loc) => {
 // values of the outer loop, so there is a new function for every row of the outer loop.
 // In the shared cache these one-off functions would evict the hot ones (page template,
 // script, style), which then had to be compiled again on the next render.
-const LOOP_FN_CACHE_MAX = 1000
 const loopFnCache = new Map()
-const compileLoop = (code, loc) => compile(code, loc, true, loopFnCache, LOOP_FN_CACHE_MAX)
+const compileLoop = (code, loc) => compile(code, loc, true, loopFnCache)
 
 // "\nconst a=this.scope.a\nconst b=this.scope.b..." - makes all scope keys accessible by name
 const scopeConsts = (scope) => Object.keys(scope).reduce((str, key) => str + '\nconst ' + key + '=this.scope.' + key, '')
@@ -117,14 +116,13 @@ const scopeConsts = (scope) => Object.keys(scope).reduce((str, key) => str + '\n
 // key) is not rebuilt for every evaluation. On a miss the function is created from the
 // identical code as before. (Not additionally stored in the shared function cache - $if
 // conditions inside loops can contain values and would evict the hot functions there.)
-const IF_FN_CACHE_MAX = 1000
 const ifFnCache = new Map()
 const compileIf = ($if, loc, scope) => {
     const cacheKey = loc + '\n' + $if + '\n' + JSON.stringify(Object.keys(scope))
     let fn = lruGet(ifFnCache, cacheKey)
     if (!fn) {
         fn = createFn(`${scopeConsts(scope)};return  ${$if}`, loc, false)
-        lruSet(ifFnCache, cacheKey, fn, IF_FN_CACHE_MAX)
+        lruSet(ifFnCache, cacheKey, fn)
     }
     return fn
 }
@@ -164,19 +162,13 @@ const POST_TEMPLATE_REPLACEMENTS = {
     '$.__ignore__{': '${'
 }
 
-// Build a single combined regex using alternation for all keys
-const PRE_TEMPLATE_REPLACE_REGEX = new RegExp(
-    Object.keys(PRE_TEMPLATE_REPLACEMENTS)
-        .map(Util.escapeRegex)
-        .join('|'),
-    'g'
-)
-const POST_TEMPLATE_REPLACE_REGEX = new RegExp(
-    Object.keys(POST_TEMPLATE_REPLACEMENTS)
-        .map(Util.escapeRegex)
-        .join('|'),
-    'g'
-)
+// function that replaces all keys of the object with their values (a single combined regex for all keys)
+const createReplacer = (replacements) => {
+    const regex = new RegExp(Object.keys(replacements).map(Util.escapeRegex).join('|'), 'g')
+    return str => str.replace(regex, m => replacements[m])
+}
+const replaceBeforeRender = createReplacer(PRE_TEMPLATE_REPLACEMENTS)
+const replaceAfterRender = createReplacer(POST_TEMPLATE_REPLACEMENTS)
 
 
 /**
@@ -195,7 +187,7 @@ const buildTemplateCode = (template, keyList) => {
     } else if (str.indexOf('{') == 0 || str.indexOf('[') == 0) {
         //It is json
         // replace control character
-        str = toTypedValues(str).replace(PRE_TEMPLATE_REPLACE_REGEX, m => PRE_TEMPLATE_REPLACEMENTS[m])
+        str = replaceBeforeRender(toTypedValues(str))
     } else {
         //Is other
         str = JSON.stringify({
@@ -308,6 +300,15 @@ const editModeReactKey = (item, counts) => {
     return sig + ':' + n
 }
 
+const gridComponent = (name) => ({className, ...rest}) =>
+    <div className={name + (className ? ' ' + className : '')} {...rest} />
+
+const needsParsing = style => isString(style) && style.indexOf('${') >= 0
+
+// an array root has no element of its own, which leaves the editor without a drop target for the
+// top level - wrap it in a container that is only rendered in edit mode
+const wrapArrayRoot = (json) => json && json.constructor === Array ? {t: '#div', c: json} : json
+
 class JsonDom extends React.Component {
 
     /*
@@ -316,12 +317,8 @@ class JsonDom extends React.Component {
      * */
     static components = {
         /* Default UI Implementation Components */
-        Col: ({className, ...rest}) => {
-            return <div className={'col' + (className ? ' ' + className : '')} {...rest} />
-        },
-        Row: ({className, ...rest}) => {
-            return <div className={'row' + (className ? ' ' + className : '')} {...rest} />
-        },
+        Col: gridComponent('col'),
+        Row: gridComponent('row'),
 
         /* Other components */
         // inline editing of a CmsEditor field of a GenericData entry (only used in edit mode, admin chunk)
@@ -408,7 +405,7 @@ class JsonDom extends React.Component {
             const newTarget = target && target !== 'undefined' ? target : '_self',
                 rel = target === '_blank' ? 'noopener' : ''
 
-            let isAbs = url.startsWith('https://') || url.startsWith('http://')
+            let isAbs = /^https?:\/\//.test(url)
 
             if (_app_.ssr && !isAbs) {
                 isAbs = true
@@ -422,14 +419,8 @@ class JsonDom extends React.Component {
                 url = location.origin + '/lunucapi/tracking?url=' + encodeURIComponent(url) + tracking
             }
 
-            if (isAbs || native || url.startsWith('tel:') || url.startsWith('mailto:') || url.startsWith('/uploads/')) {
-                return <a href={url} target={newTarget} rel={rel} onClick={(e) => {
-
-                    if (onClick) {
-                        onClick(e)
-                    }
-                }
-                } {...rest}/>
+            if (isAbs || native || /^(tel:|mailto:|\/uploads\/)/.test(url)) {
+                return <a href={url} target={newTarget} rel={rel} onClick={typeof onClick === 'function' ? onClick : undefined} {...rest}/>
             } else {
                 url = Util.removeSlugContext(url)
 
@@ -652,11 +643,7 @@ class JsonDom extends React.Component {
         while (pr) {
             pr.runJsEvent('childmount', false, {id: this.props.id})
             this.checkMetaTags(pr.props)
-            if (pr.props._parentRef) {
-                pr = pr.props._parentRef
-            } else {
-                break
-            }
+            pr = pr.props._parentRef
         }
 
         this.checkResources()
@@ -906,20 +893,18 @@ class JsonDom extends React.Component {
     }
 
     getMainStyleId({uniqueStyle, slug, style}){
-        let id = 'jsondomstyle', isUniqueStyle = false, needParsing = isString(style) && style.indexOf('${')>=0
+        const isUniqueStyle = uniqueStyle || !needsParsing(style)
+        return {id: 'jsondomstyle' + (isUniqueStyle ? slug : this.instanceId), isUniqueStyle}
+    }
 
-        if(uniqueStyle || !needParsing){
-            isUniqueStyle = true
-            id+=slug
-        }else{
-            id+=this.instanceId
-        }
-        return {id, isUniqueStyle, needParsing}
+    // is the element used by this instance as well (data-json-dom-id: list of instance ids)
+    hasInstanceId(el) {
+        return (el.dataset.jsonDomId || '').split(' ').indexOf(this.instanceId + '') >= 0
     }
 
     parseStyle(props) {
         const {style} = props
-        if (!isString(style) || style.indexOf('${') < 0) {
+        if (!needsParsing(style)) {
             return style
         }
         try {
@@ -943,53 +928,37 @@ class JsonDom extends React.Component {
     }
 
     addStyle(props, styleEdited) {
-        let {id, isUniqueStyle, needParsing} = this.getMainStyleId(props)
-        if(isUniqueStyle && !styleEdited){
-            let styleDom = document.getElementById(id)
-            if(styleDom) {
-
-                // add instanceId to data attribute
-                const dset = styleDom.dataset
-                const ids = dset.jsonDomId.split(' ')
-                if (ids.indexOf(this.instanceId+'') < 0) {
-                    dset.jsonDomId += ` ${this.instanceId}`
-                }
-                // style already added
-                return
+        const {id, isUniqueStyle} = this.getMainStyleId(props),
+            el = document.getElementById(id)
+        if (el && isUniqueStyle && !styleEdited) {
+            // style already added -> only add instanceId to data attribute
+            if (!this.hasInstanceId(el)) {
+                el.dataset.jsonDomId += ` ${this.instanceId}`
             }
-        }
-        const {style} = props
-        if (style) {
+        } else if (props.style) {
             this.setStyle(this.parseStyle(props), this.props.editMode || !this.props.ssrStyle, id)
-        } else {
-            const el = document.getElementById(id)
-            if (el) {
-                el.parentNode.removeChild(el)
-            }
+        } else if (el) {
+            el.parentNode.removeChild(el)
         }
     }
 
     checkResources() {
         // check if all scripts are loaded
-        let allloaded = true, counter = 0
-        const resources = document.head.querySelectorAll(`script[data-cms-view="true"]`)
-        if (resources) {
-            const check = () => {
-                counter--
-                if (counter === 0) {
-                    this.runJsEvent('resourcesready')
-                }
-            }
-            for (let i = 0; i < resources.length; ++i) {
-                const resource = resources[i]
-                if (!resource.getAttribute('loaded')) {
-                    allloaded = false
-                    counter++
-                    resource.addEventListener('load', check)
-                }
+        let counter = 0
+        const check = () => {
+            counter--
+            if (counter === 0) {
+                this.runJsEvent('resourcesready')
             }
         }
-        if (allloaded) {
+        // not NodeList.forEach: missing in IE11
+        ;[].forEach.call(document.head.querySelectorAll('script[data-cms-view="true"]'), resource => {
+            if (!resource.getAttribute('loaded')) {
+                counter++
+                resource.addEventListener('load', check)
+            }
+        })
+        if (counter === 0) {
             this.runJsEvent('resourcesready', true)
         }
     }
@@ -1003,18 +972,13 @@ class JsonDom extends React.Component {
 
     removeParentRef(props) {
         const {id, _parentRef} = props
-        if (_parentRef && _parentRef.componentRefs && id && _parentRef.componentRefs[id]) {
-            if (_parentRef.componentRefs[id].id === this.instanceId) {
-                delete _parentRef.componentRefs[id]
-            }
+        const refs = _parentRef && _parentRef.componentRefs
+        if (refs && id && refs[id] && refs[id].id === this.instanceId) {
+            delete refs[id]
         }
     }
 
     removeAddedDomElements(isLoading, removeMarked) {
-       /* let butIds
-        if (notMainStyle) {
-            butIds = [this.getMainStyleId(this.props).id]
-        }*/
         if(removeMarked && isLoading){
             return
         }
@@ -1027,8 +991,6 @@ class JsonDom extends React.Component {
             }
             this._hasMarkedElements = false
         }
-        //DomUtil.removeElements(`[data-json-dom-id="${this.instanceId}"]`)
-
         // remove instanceId from data attribute
         const els = document.querySelectorAll(`[data-json-dom-id${removeMarked?'-delete':'~'}="${this.instanceId}"]`)
         console.log(`remove ${els.length} dom elements for ${this.props.slug} ${this.instanceId}`, removeMarked, isLoading)
@@ -1038,11 +1000,7 @@ class JsonDom extends React.Component {
                 this._hasMarkedElements = true
                 el.dataset.jsonDomIdDelete=this.instanceId
             }else {
-                const ids = el.dataset.jsonDomId.split(' ')
-                const index = ids.indexOf(this.instanceId + '')
-                if (index !== -1) {
-                    ids.splice(index, 1)
-                }
+                const ids = el.dataset.jsonDomId.split(' ').filter(id => id !== this.instanceId + '')
                 el.dataset.jsonDomId = ids.join(' ')
                 if (ids.length === 0) {
                     el.parentNode.removeChild(el)
@@ -1056,7 +1014,7 @@ class JsonDom extends React.Component {
         const target = event.target
         this.bindings[target.name] = (target.type === 'checkbox' ? target.checked : value || target.value)
         if (cb) {
-            cb.bind(this)(event)
+            cb.call(this, event)
         }
 
         if (target.type === 'radio') {
@@ -1103,15 +1061,14 @@ class JsonDom extends React.Component {
         // enrich error meta with element context so the log extension can attribute
         // errors thrown inside eval'd (new Function) code to a page/element
         const elementKey = this.props._key || this.props._keyPrefix || this.props['data-element-key']
-        const meta = {...data.meta, ...(elementKey ? {elementKey} : {}), ...(data.codeSnippet ? {codeSnippet: data.codeSnippet} : {}), ...(data.styleSnippet ? {styleSnippet: data.styleSnippet} : {})}
+        const meta = Object.assign({}, data.meta, elementKey && {elementKey},
+            data.codeSnippet && {codeSnippet: data.codeSnippet}, data.styleSnippet && {styleSnippet: data.styleSnippet})
         Hook.call('JsonDomError', {error: {type: data.loc, meta, e}, slug, editMode: this.props.editMode})
 
         const {onError} = this.props
-
-        if (!onError)
-            return
-
-        onError(e, {slug: this.props.slug, ...data})
+        if (onError) {
+            onError(e, {slug, ...data})
+        }
     }
 
     // entry point to render the json or a part of it (later, e.g. when it gets visible): loops in it are templates as well
@@ -1122,17 +1079,13 @@ class JsonDom extends React.Component {
     parseRec(a, rootKey, scope) {
         if (!a) return null
         if (isString(a)) return a
-        if (a.constructor === Object){
-            if(a._localized){
-                return this.parseRec(_t(a), rootKey, scope)
-            }else{
-                return this.parseRec([a], rootKey, scope)
-            }
+        if (a.constructor === Object) {
+            return this.parseRec(a._localized ? _t(a) : [a], rootKey, scope)
         }
         if (a.constructor !== Array) return ''
-        let h = []
+        const h = [], jsonDomProps = this.props, {editMode, inlineEditor, inlineEditorPreview, slug} = jsonDomProps
         // edit mode: signatures of the siblings for stable react keys (not inside loops: their content is data)
-        const reactKeyCounts = this.props.editMode && String(rootKey).indexOf('$loop') < 0 ? {} : null
+        const reactKeyCounts = editMode && String(rootKey).indexOf('$loop') < 0 ? {} : null
         a.forEach((item, aIdx) => {
 
                 if (!item) return
@@ -1163,7 +1116,7 @@ class JsonDom extends React.Component {
                 if ($if) {
                     // check condition --> slower than to check with $ifexist or $is
                     try {
-                        const tpl = compileIf($if, 'if-' + (this.props.slug || ''), scope)
+                        const tpl = compileIf($if, 'if-' + (slug || ''), scope)
                         if (!tpl.call({scope})) {
                             return
                         }
@@ -1178,7 +1131,7 @@ class JsonDom extends React.Component {
                     // (needed as a drop target for the top level) but is skipped in production.
                     // Also rendered in the preview of an editor that is not started yet (inlineEditorPreview,
                     // e.g. GenericDataContent before the first hover): otherwise the elements move when it starts
-                    if (t.length === 1 || !(this.props.editMode || (this.props.inlineEditorPreview && !this.props.inlineEditor))) {
+                    if (t.length === 1 || !(editMode || (inlineEditorPreview && !inlineEditor))) {
                         if (c || $c) {
                             h.push(this.parseRec(c ? c : [{$c}], rootKey + '.' + aIdx, scope))
                         }
@@ -1243,7 +1196,7 @@ class JsonDom extends React.Component {
                     } else {
                         if (isString(d)) {
                             try {
-                                data = compile(`${scopeConsts(scope)};const Util = this.Util;return ${d}`, 'loopdata-' + (this.props.slug || ''), false, loopFnCache, LOOP_FN_CACHE_MAX).call({
+                                data = compile(`${scopeConsts(scope)};const Util = this.Util;return ${d}`, 'loopdata-' + (slug || ''), false, loopFnCache).call({
                                     scope,
                                     Util,
                                     serverMethod: (name, args) => {
@@ -1254,15 +1207,13 @@ class JsonDom extends React.Component {
                                         if (this.serverMethodMap[cacheKey]) {
                                             return this.serverMethodMap[cacheKey]
                                         }
-                                        this.props.serverMethod(name, args).then((response) => {
-                                            this.serverMethodMap[cacheKey] = JSON.parse(response.data.cmsServerMethod.result)
-                                            this.serverMethodMap[d] = this.serverMethodMap[cacheKey]
+                                        const done = (result) => {
+                                            this.serverMethodMap[cacheKey] = this.serverMethodMap[d] = result
                                             this.forceUpdate()
-                                        }).catch((e) => {
-                                            this.serverMethodMap[cacheKey] = e.message
-                                            this.serverMethodMap[d] = this.serverMethodMap[cacheKey]
-                                            this.forceUpdate()
-                                        })
+                                        }
+                                        this.props.serverMethod(name, args)
+                                            .then(response => done(JSON.parse(response.data.cmsServerMethod.result)))
+                                            .catch(e => done(e.message))
                                         return this.serverMethodMap[d]
                                     }
                                 })
@@ -1280,15 +1231,14 @@ class JsonDom extends React.Component {
                     if (c === undefined || c === null) {
                         // a loop without template (e.g. a broken gallery element with only its images in d):
                         // nothing to render, instead of an error for the whole page
-                        if (this.props.editMode) {
-                            console.warn('JsonDom: loop without template (c) ignored', {slug: this.props.slug, key: rootKey})
+                        if (editMode) {
+                            console.warn('JsonDom: loop without template (c) ignored', {slug, key: rootKey})
                         }
                         return
                     }
                     if (data.constructor === Object) {
-                        data = Object.keys(data).map((k) => {
-                            return {key: k, value: data[k]}
-                        })
+                        const obj = data
+                        data = Object.keys(obj).map(key => ({key, value: obj[key]}))
                     }
 
                     if (data.constructor !== Array) return
@@ -1312,7 +1262,7 @@ class JsonDom extends React.Component {
                                 .replace('"$.' + s + '"', '${JSON.stringify(this.' + s + ')}')
                                 .replace(re2, ''))
 
-                        const loopLoc = 'loop-' + (this.props.slug || '')
+                        const loopLoc = 'loop-' + (slug || '')
                         let tpl
                         if ($for) {
                             tpl = compileLoop(`const ${s}=this.${s}${SCRIPT_UTIL_PART}this.scope.data);${loopOrFor.eval ? loopOrFor.eval : ''};return \`${cStr}\``, loopLoc)
@@ -1356,8 +1306,8 @@ class JsonDom extends React.Component {
                     } catch (ex) {
                         this.emitJsonError(ex, {loc: 'Loop',
                             code: jsonString || cStr,
-                            meta:{slug: this.props.slug, text:`Source: ${$d || d} / Key: ${rootKey}`}})
-                        console.log('------------- ERROR in ' + this.props.slug)
+                            meta:{slug, text:`Source: ${$d || d} / Key: ${rootKey}`}})
+                        console.log('------------- ERROR in ' + slug)
                         console.log(ex, c, cStr)
                         return
                     }
@@ -1365,7 +1315,7 @@ class JsonDom extends React.Component {
 
                 } else {
 
-                    const {editMode, location, history, children} = this.props
+                    const {location, history, children} = jsonDomProps
                     const key = !editMode && k ? k : rootKey + '.' + aIdx, eleProps = {}
                     // path (key) = address for the editor, reactKey = identity for react (see editModeReactKey)
                     const reactKey = reactKeyCounts ? editModeReactKey(item, reactKeyCounts) : key
@@ -1386,7 +1336,7 @@ class JsonDom extends React.Component {
                     } else if (t.slice(-1) === '$') {
                         // editable
                         tagName = t.slice(0, -1) // remove last char
-                        if (editMode && this.props.inlineEditor) {
+                        if (editMode && inlineEditor) {
                             eleProps.tag = tagName
                             eleProps.onContentEditableChange = this.onContentEditableChange.bind(this)
                             tagName = 'ContentEditable'
@@ -1399,8 +1349,7 @@ class JsonDom extends React.Component {
                     } else if (tagName.indexOf('.') >= 0) {
                         const arr = tagName.split('.')
                         tagName = arr[0]
-                        arr.shift()
-                        className = arr.join(' ')
+                        className = arr.slice(1).join(' ')
                     }
 
 
@@ -1428,34 +1377,22 @@ class JsonDom extends React.Component {
                                         this.runJsEvent(eLower, false, payload, ...args, {key})
                                     }
                                 } else {
-
-                                    const pos = elKey.indexOf('@')
-                                    let curKey
-                                    if (pos >= 0) {
-                                        //elKey
-                                        curKey = elKey.substring(0, pos)
-                                    } else {
-                                        curKey = elKey
-                                    }
-
-                                    let cur = eleProps[curKey]
+                                    // "className@2": added to the value of className
+                                    const pos = elKey.indexOf('@'),
+                                        curKey = pos < 0 ? elKey : elKey.substring(0, pos),
+                                        cur = eleProps[curKey]
                                     if (cur) {
-                                        if(curKey==='style'){
-                                            // new object: cur can be the style object of the template itself
-                                            // (parseStyles returns objects unchanged) - don't modify this.json
-                                            eleProps[curKey] = Object.assign({}, parseStyles(cur), parseStyles(pValue))
-                                        }else if (isString(cur)) {
-                                            eleProps[curKey] = cur + ' ' + pValue
+                                        // always a new object: cur can be the very object of the template
+                                        // (parseStyles returns objects unchanged) - don't modify this.json
+                                        if (curKey === 'style') {
+                                            pValue = Object.assign({}, parseStyles(cur), parseStyles(pValue))
+                                        } else if (isString(cur)) {
+                                            pValue = cur + ' ' + pValue
                                         } else if (cur.constructor === Object) {
-                                            // cur may still be the very object from the template (assigned by
-                                            // reference in an earlier iteration) - merge into a new one
-                                            eleProps[curKey] = Object.assign({}, cur, pValue)
-                                        } else {
-                                            eleProps[curKey] = pValue
+                                            pValue = Object.assign({}, cur, pValue)
                                         }
-                                    } else {
-                                        eleProps[curKey] = pValue
                                     }
+                                    eleProps[curKey] = pValue
                                 }
                             }
                         })
@@ -1475,11 +1412,6 @@ class JsonDom extends React.Component {
                                 }
                             }
                             if (eleProps.type === 'radio') {
-
-                                if (eleProps.value === undefined) {
-                                    eleProps.value = eleProps.defaultValue || ''
-                                }
-
                                 if (eleProps.defaultChecked || eleProps.checked) {
                                     if (this.bindings[eleProps.name] === undefined) {
                                         this.bindings[eleProps.name] = eleProps.value
@@ -1495,12 +1427,8 @@ class JsonDom extends React.Component {
                                 eleProps.value = this.bindings[eleProps.name]
                             }
                             eleProps.time = new Date()
-                            if(tagName==='input' || tagName==='textarea'){
-                                eleProps.onInput = this.handleBindingChange.bind(this, eleProps.onInput)
-
-                            }else {
-                                eleProps.onChange = this.handleBindingChange.bind(this, eleProps.onChange)
-                            }
+                            const event = tagName === 'input' || tagName === 'textarea' ? 'onInput' : 'onChange'
+                            eleProps[event] = this.handleBindingChange.bind(this, eleProps[event])
                         }
 
                         if (tagName === 'input' || tagName === 'textarea' || tagName === 'select') {
@@ -1516,31 +1444,25 @@ class JsonDom extends React.Component {
                         }
                     }
 
-                    /*if(/[¶|{]/.test(tagName)){
-                        this.emitJsonError({message:`Invalid character in tag name ${tagName}`}, {loc: "tagname"})
-                        tagName='div'
-                    }*/
-
                     let eleType = JsonDom.components[tagName] || this.extendedComponents[tagName] || tagName
 
-                    //eleProps.key = this.props.slug+key
                     eleProps.key = reactKey
 
                     if (t === 'Cms') {
                         // if we have a cms component in another cms component the location props gets not refreshed
                         // that's way we pass it directly to the reactElement as a prop
-                        eleProps.user = this.props.user
+                        eleProps.user = jsonDomProps.user
                         eleProps.location = location
                         eleProps.history = history
                         eleProps._this = this
-                        eleProps.inEditor = this.props.inEditor
+                        eleProps.inEditor = jsonDomProps.inEditor
                     }
                     if (key.startsWith('inHtmlComponent')) {
                         eleProps._key = key
                     }
 
                     if (editMode) {
-                        eleProps._rootKey = this.props._key
+                        eleProps._rootKey = jsonDomProps._key
                         eleProps._key = key
                         eleProps._this = this
                         eleProps._editmode = 'true'
@@ -1548,7 +1470,7 @@ class JsonDom extends React.Component {
                     if (className) {
                         eleProps.className = className + (eleProps.className ? ' ' + eleProps.className : '')
                     }
-                    if (this.props.inlineEditorPreview && !this.props.inlineEditor && $inlineEditor !== false) {
+                    if (inlineEditorPreview && !inlineEditor && $inlineEditor !== false) {
                         // preview of an editor that is not started yet (e.g. GenericDataContent before the first
                         // hover): only the attribute the JsonDomHelper sets, so the editor styles look the same
                         // and nothing moves when the editor starts. No helper is mounted
@@ -1558,21 +1480,21 @@ class JsonDom extends React.Component {
                         (($inlineEditor !== false && (!$inlineEditor || !isFalse($inlineEditor.if))) || _app_.JsonDom.inlineEditor === true) &&
                         _app_.JsonDom.inlineEditor !== false) {
 
-                        if (this.props.inlineEditor || ($inlineEditor && $inlineEditor.mode === 'source')) {
-                            eleProps._json = this.getJsonRaw(this.props, true)
+                        if (inlineEditor || ($inlineEditor && $inlineEditor.mode === 'source')) {
+                            eleProps._json = this.getJsonRaw(jsonDomProps, true)
                         }
                         if (eleProps._json) {
-                            eleProps._dynamic = !this.props.publicEdit && this.props.dynamic
+                            eleProps._dynamic = !jsonDomProps.publicEdit && jsonDomProps.dynamic
                             eleProps._tagName = tagName
-                            eleProps._forceInlineEditor = isTrue(this.props.forceInlineEditor)
-                            eleProps._inlineEditor = this.props.inlineEditor
+                            eleProps._forceInlineEditor = isTrue(jsonDomProps.forceInlineEditor)
+                            eleProps._inlineEditor = inlineEditor
                             eleProps._options = $inlineEditor && $inlineEditor.constructor === Object ? $inlineEditor : {}
                             eleProps._WrappedComponent = eleType
                             eleProps._scope = scope
-                            eleProps._cmsActions = this.props.cmsEditorActions
+                            eleProps._cmsActions = jsonDomProps.cmsEditorActions
                             eleProps._onTemplateChange = this.onTemplateChange.bind(this)
-                            eleProps._onDataResolverPropertyChange = this.props.onDataResolverPropertyChange
-                            eleProps._findSegmentInDataResolverByKeyOrPath = this.props.findSegmentInDataResolverByKeyOrPath
+                            eleProps._onDataResolverPropertyChange = jsonDomProps.onDataResolverPropertyChange
+                            eleProps._findSegmentInDataResolverByKeyOrPath = jsonDomProps.findSegmentInDataResolverByKeyOrPath
                             eleType = JsonDomHelper
                         }
 
@@ -1584,14 +1506,8 @@ class JsonDom extends React.Component {
 
                     // display only: a placeholder element (e.g. data-jb-slot="themenfelder") shows generated content,
                     // the template keeps the placeholder (prop slots = {attribute, values: {name: json}})
-                    let slotContent = null
-                    const slots = this.props.slots
-                    if (slots && slots.values) {
-                        const slotName = eleProps[slots.attribute || 'data-slot']
-                        if (slotName !== undefined && slots.values[slotName]) {
-                            slotContent = slots.values[slotName]
-                        }
-                    }
+                    const {slots} = jsonDomProps
+                    const slotContent = slots && slots.values && slots.values[eleProps[slots.attribute || 'data-slot']]
 
                     // $c without markup and entities (e.g. the cells of a big table): a plain text child instead of
                     // innerHTML - the same result, but the browser does not parse every cell as html fragment.
@@ -1599,7 +1515,7 @@ class JsonDom extends React.Component {
                     // never for style / script: their content is raw text, an escaped text child would change it
                     const plainTextContent = !slotContent && isPlainTextContent($c) && typeof eleType === 'string' &&
                         eleType !== 'style' && eleType !== 'script' &&
-                        !$contentEditable && !$observe && !eleProps.inlineSvg && !this.props.editMode
+                        !$contentEditable && !$observe && !eleProps.inlineSvg && !editMode
                     if (($c || $toHtml) && !slotContent && !plainTextContent) {
                         eleProps.dangerouslySetInnerHTML = {__html: $c || (isString(c)?c.replace(/(?:\r\n|\r|\n)/g, '<br>'):'')}
                     }
@@ -1666,23 +1582,15 @@ class JsonDom extends React.Component {
             scope.dynamic = props.dynamic
 
             if (props.meta) {
-                if (isString(props.meta)) {
-                    const metaJson = JSON.parse(props.meta)
-                    scope.PageOptions = metaJson.PageOptions
-                    scope.PageExtensions = metaJson.PageExtensions
-                } else {
-                    scope.PageOptions = props.meta.PageOptions
-                    scope.PageExtensions = props.meta.PageExtensions
-                }
+                const meta = isString(props.meta) ? JSON.parse(props.meta) : props.meta
+                scope.PageOptions = meta.PageOptions
+                scope.PageExtensions = meta.PageExtensions
             }
             if (!scope.PageOptions) {
                 scope.PageOptions = {}
             }
 
             scope.fetchingMore = false
-
-            // add a refrence to the global app object
-            //this.scope._app_ = _app_
 
             // add a reference of the bindings object
             scope.bindings = this.bindings
@@ -1714,24 +1622,16 @@ class JsonDom extends React.Component {
                 /*
                  This is the modified version of the json (placeholder are replaced)
                  */
-                this.json = JSON.parse(renderedTemplate)
-
-                // an array root has no element of its own, which leaves the editor
-                // without a drop target for the top level - wrap it in a container
-                // that is only rendered in edit mode
-                if (this.json && this.json.constructor === Array) {
-                    this.json = {t: '#div', c: this.json}
-                }
+                this.json = wrapArrayRoot(JSON.parse(renderedTemplate))
             } catch (e) {
                 console.warn('getJson', template, e)
                 this.error = {type: 'template parse', e, code: renderedTemplate}
             }
             if (_app_.ssr && props.style && this.json) {
                 // add style
-                if (this.json.constructor !== Array) this.json = [this.json]
                 // $c (innerHTML), not c: preact-render-to-string (isolated mail rendering) escapes text children,
                 // inside <style> that breaks the css (&amp; in urls, &quot; in attribute selectors)
-                this.json.unshift({t: 'style', $c: preprocessCss(this.parseStyle(props))})
+                this.json = [{t: 'style', $c: preprocessCss(this.parseStyle(props))}, this.json]
             }
         }
         return this.json
@@ -1750,15 +1650,10 @@ class JsonDom extends React.Component {
             }
             try {
                 /*
-                 jsonRaw is the unmodified json for editing
+                 jsonRaw is the unmodified json for editing. Same shape as getJson, otherwise the keys used
+                 for rendering no longer match the json the editor works on
                  */
-                this.jsonRaw = JSON.parse(template)
-
-                // keep the same shape as getJson, otherwise the keys used for
-                // rendering no longer match the json the editor works on
-                if (this.jsonRaw && this.jsonRaw.constructor === Array) {
-                    this.jsonRaw = {t: '#div', c: this.jsonRaw}
-                }
+                this.jsonRaw = wrapArrayRoot(JSON.parse(template))
             } catch (e) {
                 console.log(e, template)
                 if (!ignoreError) {
@@ -1803,7 +1698,7 @@ class JsonDom extends React.Component {
                 memo.fn = compile(code, loc)
             }
             // Scope properties get destructed so they can be accessed directly by property name
-            return withTemplateValues(scope, () => memo.fn.call({
+            return replaceAfterRender(withTemplateValues(scope, () => memo.fn.call({
                 scope,
                 parent: this.props._parentRef,
                 Util,
@@ -1812,7 +1707,7 @@ class JsonDom extends React.Component {
                 addToPostRender: this.addToPostRender,
                 serverMethod: this.serverMethodTemplate,
                 props: this.props
-            })).replace(POST_TEMPLATE_REPLACE_REGEX, m => POST_TEMPLATE_REPLACEMENTS[m])
+            })))
 
         } catch (e) {
             // es5 version as before, so line numbers in the error view still match
@@ -1824,12 +1719,7 @@ class JsonDom extends React.Component {
     }
 
     runJsEvent(name, async, ...args) {
-        let finalArgs
-        if (args.length) {
-            finalArgs = args[0]
-        } else {
-            finalArgs = {}
-        }
+        const finalArgs = args.length ? args[0] : {}
         let t = this.jsOnStack[name]
         if (!t && finalArgs._forceUpdate) {
             // create dummy event
@@ -1879,15 +1769,14 @@ class JsonDom extends React.Component {
             if (finalArgs._passEvent == 'all') {
                 // to all components
                 const comps = this.getAllComponents()
-                const keys = Object.keys(comps)
                 const newArgs = args.slice(0)
                 newArgs[0] = Object.assign({}, newArgs[0], {_passEvent: false})
-                for (let i = 0; i < keys.length; i++) {
-                    const o = comps[keys[i]]
-                    if (o.comp !== this) {
-                        passEvent(o.comp, newArgs)
+                Object.keys(comps).forEach(key => {
+                    const {comp} = comps[key]
+                    if (comp !== this) {
+                        passEvent(comp, newArgs)
                     }
-                }
+                })
             } else if (parentRef) {
                 // to parents only
                 passEvent(parentRef, args)
@@ -1914,13 +1803,7 @@ class JsonDom extends React.Component {
         }
         this.forceUpdate()
 
-        let query = ''
-        const keys = Object.keys(scope.params)
-        for (let i = 0; i < keys.length; i++) {
-            const key = keys[i]
-            if (query) query += '&'
-            query += `${key}=${scope.params[key]}`
-        }
+        const query = Object.keys(scope.params).map(key => key + '=' + scope.params[key]).join('&')
 
         const meta = options.meta && options.meta!=='fetchMore'?options.meta:'{"isFetchMore":true}'
 
@@ -1990,24 +1873,17 @@ class JsonDom extends React.Component {
     }
 
     on = (keys, cb) => {
-        if (keys.constructor !== Array) {
-            keys = [keys]
-        }
-        for (let i = 0; i < keys.length; i++) {
-            const key = keys[i]
+        [].concat(keys).forEach(key => {
             const keyLower = key.toLowerCase()
             if (!this.jsOnStack[keyLower]) this.jsOnStack[keyLower] = []
             this.jsOnStack[keyLower].push(cb)
-        }
+        })
     }
 
     getLocal = (key, def) => {
         if (_app_.noStorage) return def
         const value = localStorage.getItem(key)
-        if (value) {
-            return  parseOrElse(value)
-        }
-        return def
+        return value ? parseOrElse(value) : def
     }
     setLocal = (key, value) => {
         if (!_app_.noStorage) {
@@ -2015,39 +1891,28 @@ class JsonDom extends React.Component {
         }
     }
     getRootComponent = () => {
-        let p = this, root
-        while (p) {
-            root = p
-            p = p.props._parentRef
+        let root = this
+        while (root.props._parentRef) {
+            root = root.props._parentRef
         }
         return root
     }
     getAllComponents = () => {
-        const jsGetComponentRec = (comp, data) => {
-            if (comp && comp.componentRefs) {
-                Object.assign(data, comp.componentRefs)
-                const keys = Object.keys(comp.componentRefs)
-                for (let i = 0; i < keys.length; i++) {
-                    jsGetComponentRec(comp.componentRefs[keys[i]].comp, data)
-                }
-
-            }
-            return data
-        }
         const root = this.getRootComponent()
         const data = {root:{comp:root,id:root.instanceId}}
-        jsGetComponentRec(root, data)
+        const addRefs = (comp) => {
+            const refs = comp && comp.componentRefs
+            if (refs) {
+                Object.assign(data, refs)
+                Object.keys(refs).forEach(key => addRefs(refs[key].comp))
+            }
+        }
+        addRefs(root)
         return data
     }
     getComponent = (id) => {
-        if (id) {
-            const comps = this.getAllComponents()
-
-            if (comps[id]) {
-                return comps[id].comp
-            }
-        }
-        return null
+        const ref = id && this.getAllComponents()[id]
+        return ref ? ref.comp : null
     }
 
     setStyle = (style, preprocess, id) => {
@@ -2059,8 +1924,7 @@ class JsonDom extends React.Component {
             id = 'jsondom-style-' + this.instanceId + '-' + (this._setStyleCount = (this._setStyleCount || 0) + 1)
         }
         const existing = id && !_app_.ssr && document.getElementById(id)
-        if (existing && existing._lunucStyleSrc === style && existing._lunucStylePreprocess === !!preprocess &&
-            existing.dataset.jsonDomId && existing.dataset.jsonDomId.split(' ').indexOf(this.instanceId + '') >= 0) {
+        if (existing && existing._lunucStyleSrc === style && existing._lunucStylePreprocess === !!preprocess && this.hasInstanceId(existing)) {
             // same style as already in the tag: no preprocessing and no change of the stylesheet (style recalculation)
             delete existing.dataset.jsonDomIdDelete
             return
@@ -2078,13 +1942,7 @@ class JsonDom extends React.Component {
     }
 
     addMetaTag = (name, content) => {
-
-        let attr
-        if (name.constructor !== Object) {
-            attr = {name, content}
-        } else {
-            attr = name
-        }
+        const attr = name.constructor !== Object ? {name, content} : name
         attr.data = {jsonDomId: this.instanceId}
         if(!attr.id) {
             attr.id = `metaTag${name}`
@@ -2098,13 +1956,8 @@ class JsonDom extends React.Component {
             id = null
         }
 
-        let nodeToRefresh
-        if (id) {
-            nodeToRefresh = this.getComponent(id)
-        } else {
-            // if no id is defined select the current dom
-            nodeToRefresh = this
-        }
+        // if no id is defined select the current dom
+        const nodeToRefresh = id ? this.getComponent(id) : this
 
         if (nodeToRefresh) {
             nodeToRefresh.json = null

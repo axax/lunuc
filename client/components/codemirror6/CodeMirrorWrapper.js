@@ -8,6 +8,7 @@ import {scrollToLine} from './utils'
 import {createLanguageCompartment, applyLanguageWhenLoaded} from './languages'
 import './style.css'
 import {MergeView, unifiedMergeView} from '@codemirror/merge'
+import {lineDiffConfig} from './lineDiff'
 import {linter, lintGutter} from '@codemirror/lint'
 
 
@@ -201,6 +202,7 @@ const CodeMirrorWrapper = (props) => {
                     doc: mergeValue,
                     extensions: [...extensions,
                         unifiedMergeView({
+                            diffConfig: lineDiffConfig,
                             original: value,
                             highlightChanges: true,
                             mergeControls: readOnly ? false : (type, action) => {
@@ -227,6 +229,7 @@ const CodeMirrorWrapper = (props) => {
             // two columns: original (value, read only) left, editable document (mergeValue) right,
             // an arrow per changed chunk copies the original back into the document (revert)
             view = new MergeView({
+                diffConfig: lineDiffConfig,
                 a: {doc: value, extensions: [...extensions, EditorView.editable.of(false), EditorState.readOnly.of(true)]},
                 b: {doc: mergeValue, extensions: readOnly ? [...extensions, EditorView.editable.of(false), EditorState.readOnly.of(true)] : extensions},
                 parent: editor.current,
@@ -243,6 +246,7 @@ const CodeMirrorWrapper = (props) => {
             })
         }else if(mergeView){
             view = new MergeView({
+                diffConfig: lineDiffConfig,
                 a: {doc: value,extensions},
                 b: {doc: mergeValue, extensions: [...extensions,EditorView.editable.of(false),EditorState.readOnly.of(true)]},
                 parent: editor.current,

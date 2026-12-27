@@ -15,7 +15,7 @@ const hasStorageSupport = () => {
         localStorage.removeItem('_')
         return true
     } catch (e) {
-        console.log('Your web browser does not support storing settings locally. In Safari, the most common cause of this is using "Private Browsing Mode". Some settings may not save or some features may not work properly for you.')
+        console.log('No localStorage (e.g. private browsing mode): settings are not saved')
         return false
     }
 }
@@ -42,14 +42,18 @@ const loadThemeMode = (done) => {
     }).then(done)
 }
 
-function addCanonicalTag(href) {
-    DomUtil.createAndAddTag('link', 'head', {
-        id: 'canonicalTag',
-        rel: 'canonical',
-        href
-    },{ignoreIfExist:true})
-}
+const addLink = (attrs, opts) => DomUtil.createAndAddTag('link', 'head', attrs, opts)
 
+// false on a syntax error: the browser does not know the syntax
+const canCompile = (code) => {
+    try {
+        new Function(code)
+        return true
+    } catch (err) {
+        console.log(err)
+        return false
+    }
+}
 
 function mainInit() {
     _app_.contextPath = ''
@@ -92,30 +96,22 @@ function mainInit() {
     contextLanguage = Util.setUrlContext(pathname)
     const basePathname = Util.removeTrailingSlash(contextLanguage ? pathname.substring(contextLanguage.length + 1) : pathname)
     basePath = basePathname + loc.search + loc.hash
+    if (basePath === '/') {
+        basePath = ''
+    }
 
     // if multi languages
     if (hasMultiLanguages) {
         // if lang is not set already
         if (!_app_.lang || LANGUAGES.indexOf(_app_.lang) < 0) {
-            let lang
-
-            if (contextLanguage) {
-                lang = contextLanguage
-            } else {
-                if (_app_.detectLang && sessionStorage.getItem('detectedLang')==null) {
-                    lang = (navigator.language || navigator.userLanguage).substr(0, 2)
-                    sessionStorage.setItem('detectedLang', lang)
-                }
-                if (!lang || LANGUAGES.indexOf(lang) < 0) {
-                    lang = _app_.defaultLang || DEFAULT_LANGUAGE
-                }
-            }
-            _app_.lang = lang
+            // the language of the browser (hostrule detectLang) is detected by the server: server/util/visitorLanguage.mjs
+            _app_.lang = contextLanguage || _app_.defaultLang || DEFAULT_LANGUAGE
         }
 
-        if (!contextLanguage && DEFAULT_LANGUAGE !== _app_.lang && basePathname !== _app_.redirect404 && loc.protocol !== 'file:') {
+        const languagePath = Util.languagePath(_app_.lang)
+        if (!contextLanguage && languagePath && basePathname !== _app_.redirect404 && loc.protocol !== 'file:') {
             // add language to url and redirect
-            window.location = loc.origin + '/' + _app_.lang + (basePath === '/' ? '' : basePath)
+            window.location = loc.origin + languagePath + basePath
             return
         }
     } else {
@@ -154,41 +150,20 @@ function mainInit() {
     document.documentElement.setAttribute('lang', _app_.lang)
 
     // set canonical link
-    addCanonicalTag(loc.origin + (_app_.lang && _app_.lang !== DEFAULT_LANGUAGE?'/'+_app_.lang:'') + (basePath === '/' ? '' : basePath))
+    addLink({
+        id: 'canonicalTag',
+        rel: 'canonical',
+        href: loc.origin + Util.languagePath(_app_.lang) + basePath
+    }, {ignoreIfExist: true})
 
     if (hasMultiLanguages) {
 
         // set alternative language
-        DomUtil.createAndAddTag('link', 'head', {
-            rel: 'alternate',
-            hreflang: 'x-default',
-            href: loc.origin + (basePath === '/' ? '' : basePath)
-        })
-        for (let i = 0; i < LANGUAGES.length; i++) {
-            const curLang = LANGUAGES[i]
-            if(curLang !== DEFAULT_LANGUAGE) {
-                DomUtil.createAndAddTag('link', 'head', {
-                    rel: 'alternate',
-                    hreflang: curLang,
-                    href: loc.origin + '/' + curLang + (basePath === '/' ? '' : basePath)
-                })
-            }
-        }
+        const addAlternate = (hreflang, langPath) => addLink({rel: 'alternate', hreflang, href: loc.origin + langPath + basePath})
+        addAlternate('x-default', '')
+        LANGUAGES.forEach(lang => addAlternate(lang, Util.languagePath(lang)))
     }
 
-
-    /* Notification.requestPermission(result => {
-         console.log(result)
-         if (result === 'granted') {
-             navigator.serviceWorker.ready.then(registration => {
-                 console.log(registration)
-                 registration.showNotification('Vibration Sample', {
-                     body: 'Buzz! Buzz!',
-                     tag: 'vibration-sample'
-                 });
-             });
-         }
-     });*/
 
     /* Register serviceworker only on production. only works with https */
     if (_app_.installServiceWorker !== false && 'serviceWorker' in navigator) {
@@ -234,29 +209,8 @@ if (window.__lunucIsolatedRender) {
 } else if (!window.LUNUC_PREPARSED) {
     const morePolyfill = !window.fetch || !window.AbortController || !window.Event || typeof String.prototype.replaceAll !== 'function'
 
-    _app_.lacksBasicEs6 = morePolyfill && (() => {
-        try {
-            new Function('(a={x:1})=>{const {x}=a;let b={...a};}')
-            return false
-        } catch (err) {
-            console.log(err)
-            return true
-        }
-    })()
-
-    _app_.lacksOptionalChaining = _app_.lacksBasicEs6 || (() => {
-            try {
-                new Function('window?.b')
-                return false
-            } catch (err) {
-                console.log(err)
-                return true
-            }
-        })()
-
-   // _app_.lacksOptionalChaining = _app_.lacksBasicEs6 = true
-
-
+    _app_.lacksBasicEs6 = morePolyfill && !canCompile('(a={x:1})=>{const {x}=a;let b={...a};}')
+    _app_.lacksOptionalChaining = _app_.lacksBasicEs6 || !canCompile('window?.b')
 
     // ?lunucVersion=staging / =live: work in a version of the data (cookie) - before the first request.
     // util/dataVersion.mjs is not part of the main bundle: loaded only with the parameter, and only after the

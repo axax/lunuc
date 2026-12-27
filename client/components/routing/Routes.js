@@ -54,9 +54,8 @@ const HomeContainer = lazy(() => import(/* webpackChunkName: "admin" */ '../../c
 const LogoutContainer = lazy(() => import(/* webpackChunkName: "admin" */ '../../containers/LogoutContainer'))
 const ErrorPage = lazy(() => import(/* webpackChunkName: "errorPage" */ '../../components/layout/ErrorPage'))
 
-const UnauthorizedPage = () => (
-    <ErrorPage code="401" title="Unauthorized" background="#f4a742"/>
-)
+// parts of the admin that every logged in user can open, also without access_admin_page
+const FREE_ADMIN_PATHS = ['/login', '/profile', '/types', '/logout']
 
 class Routes extends React.Component {
 
@@ -117,10 +116,7 @@ class Routes extends React.Component {
 
             if (!user.isAuthenticated ||
                 !path.startsWith(ADMIN_BASE_URL) ||
-                path.startsWith(ADMIN_BASE_URL + '/login') ||
-                path.startsWith(ADMIN_BASE_URL + '/profile') ||
-                path.startsWith(ADMIN_BASE_URL + '/types') ||
-                path.startsWith(ADMIN_BASE_URL + '/logout') ||
+                FREE_ADMIN_PATHS.some(freePath => path.startsWith(ADMIN_BASE_URL + freePath)) ||
                 capabilities.indexOf(CAPABILITY_ACCESS_ADMIN_PAGE) >= 0) {
 
                 const colonPos = path.indexOf(':')
@@ -193,7 +189,8 @@ class Routes extends React.Component {
             }
         }
         if(hasUnauthorized) {
-            return <UnauthorizedPage/>
+            // own key: otherwise react reuses the instance (and the state) of the 404 page below
+            return <ErrorPage key="401" code="401" title="Unauthorized" background="#f4a742"/>
         }
         return <ErrorPage />
     }

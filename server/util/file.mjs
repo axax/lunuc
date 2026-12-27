@@ -39,6 +39,7 @@ import {
     mayContainPreloadLinks
 } from './preloadLinks.mjs'
 import {addHeadTags, applyNonce, getPageMeta, prepareHead} from './headMeta.mjs'
+import {getDefaultLanguage, getLanguageRedirect} from './visitorLanguage.mjs'
 
 // JSON.stringify for embedding inside an inline <script>: the value stays
 // identical for the JS parser, but '</script>' / '<!--' in the data can no
@@ -1263,6 +1264,15 @@ export const parseAndSendFile = async (req, res, {filename, headers, statusCode,
         Cache.set('IndexFile' + filename, data)
     }
 
+    // only the default index html, an own one has its own _app_
+    const languageUrl = data.hasAppData && getLanguageRedirect(req, {parsedUrl, hostrule, host, isBot})
+    if (languageUrl) {
+        // depends on the visitor -> temporary and never cached
+        res.writeHead(302, {...headers, 'Location': languageUrl, 'Cache-Control': 'no-store', 'Vary': 'Accept-Language'})
+        res.end()
+        return
+    }
+
     /*
 
         Add meta data to the html head with the placeholder HEAD_DATA_PLACEHOLDER:
@@ -1297,7 +1307,7 @@ export const parseAndSendFile = async (req, res, {filename, headers, statusCode,
         // hostrule.page404: slug of a cms page that is shown instead of the built-in error page
         // (e.g. "404" -> with slugContext "lixs" the page lixs/404). Only slug characters are allowed
         const page404 = typeof hostrule?.page404 === 'string' ? hostrule.page404.replace(/[^\w\-\/]/g, '') : ''
-        const appData = `_app_ = {redirect404:'/404',page404:'${page404}',start:new Date(),detectLang:${!!hostrule?.detectLang},defaultLang:'${hostrule?.defaultLanguage || config.DEFAULT_LANGUAGE}',languages:['${(hostrule?.languages || ['de']).join("','")}'],slugContext:'${hostrule?.slugContext || ''}',login:{hideDomain:${(hostrule?.hideDomain === true)}, hideLogo:${(hostrule?.hideLogo === true)}, defaultDomain:'${(hostrule?.defaultDomain || '')}'}}`
+        const appData = `_app_ = {redirect404:'/404',page404:'${page404}',start:new Date(),defaultLang:'${getDefaultLanguage(hostrule)}',languages:['${(hostrule?.languages || ['de']).join("','")}'],slugContext:'${hostrule?.slugContext || ''}',login:{hideDomain:${(hostrule?.hideDomain === true)}, hideLogo:${(hostrule?.hideLogo === true)}, defaultDomain:'${(hostrule?.defaultDomain || '')}'}}`
         finalContent = finalContent.replace(APP_DATA_PLACEHOLDER, appData)
     }
     const preloadPlaceHolderIndex = finalContent.indexOf(PRELOAD_DATA_PLACEHOLDER)

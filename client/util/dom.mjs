@@ -60,24 +60,16 @@ const DomUtil = {
             }
             return
         }
-        const keys = Object.keys(attrs)
-        for (let i = 0; i < keys.length; i++) {
-            const key = keys[i]
+        Object.keys(attrs).forEach(key => {
             if (key === 'data') {
-                const dataKeys = Object.keys(attrs[key])
-                for (let j = 0; j < dataKeys.length; j++) {
-                    const dataKey = dataKeys[j]
+                Object.keys(attrs[key]).forEach(dataKey => {
                     const value = attrs[key][dataKey]
-                    //if (tag.dataset) {
-                    if(value===undefined){
+                    if (value === undefined) {
                         delete tag.dataset[dataKey]
-                    }else {
+                    } else {
                         tag.dataset[dataKey] = value
                     }
-                    /*} else {
-                        tag.setAttribute('data-' + dataKey.replace(/([A-Z])/g, "-$1").toLowerCase(), attrs[key][dataKey])
-                    }*/
-                }
+                })
             } else if (key === 'async') {
                 // as property: setAttribute can't turn it off, and a script created with
                 // createElement is async by default. async=false -> executed in insertion order
@@ -85,13 +77,13 @@ const DomUtil = {
             } else if (key === 'style' && attrs[key].constructor === Object) {
                 tag[key] = DomUtil.styleObjectToString(attrs[key])
             } else if (attrs[key]) {
-                if (key === 'innerHTML' || key === 'innerText' || key === 'onload' || key === 'onerror' || key === 'textContent') {
+                if (/^(innerHTML|innerText|textContent|onload|onerror)$/.test(key)) {
                     tag[key] = attrs[key]
                 } else {
                     tag.setAttribute(key, attrs[key])
                 }
             }
-        }
+        })
         doc[target].appendChild(tag)
         return tag
     },
@@ -111,26 +103,30 @@ const DomUtil = {
         return new Promise((resolve, reject) => {
 
             try {
-                const isAll = options && options.all
-                const doc = options && options.document ? options.document : document
-                const fn = isAll ? doc.querySelectorAll.bind(doc) : doc.querySelector.bind(doc)
-                const el = fn(selector)
-                if (el && (!isAll || el.length>0)) {
+                const {all, timeout, resolveOnTimeout, callback} = options || {}
+                const doc = (options && options.document) || document
+                // null as long as there is no element
+                const find = () => {
+                    const el = all ? doc.querySelectorAll(selector) : doc.querySelector(selector)
+                    return all && !el.length ? null : el
+                }
+                const el = find()
+                if (el) {
                     return resolve(el)
                 }
-                const timer = options && options.timeout && setTimeout(() => {
+                const timer = timeout && setTimeout(() => {
                     observer.disconnect()
                     console.log('waitForElement timeout')
-                    if(options.resolveOnTimeout) {
+                    if (resolveOnTimeout) {
                         resolve()
                     }else{
                         reject(new Error('waitForElement timeout'))
                     }
-                }, options.timeout)
+                }, timeout)
 
-                const observer = new MutationObserver(mutations => {
-                    const el = fn(selector)
-                    if (el && (!isAll || el.length>0)) {
+                const observer = new MutationObserver(() => {
+                    const el = find()
+                    if (el) {
                         clearTimeout(timer)
 
                         resolve(el)
@@ -138,8 +134,8 @@ const DomUtil = {
                     }
                 })
 
-                if(options && options.callback){
-                    observer.callback = options.callback({observer})
+                if (callback) {
+                    observer.callback = callback({observer})
                 }
 
                 observer.observe(doc, {
