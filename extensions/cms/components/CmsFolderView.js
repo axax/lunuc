@@ -14,6 +14,7 @@ import {_t} from 'util/i18n.mjs'
 import Util from '../../../client/util/index.mjs'
 import {client} from '../../../client/middleware/graphql'
 import {CAPABILITY_MANAGE_OTHER_USERS} from '../../../util/capabilities.mjs'
+import {CmsPageStagingChip} from './CmsPageStaging'
 
 /*
  * Folders of the CmsPage list: the slugs are paths (a/b/c).
@@ -32,7 +33,7 @@ export const CMS_VIEWS = () => [
     {value: 'list', icon: 'view', title: _t('CmsPageList.view.list')}
 ]
 
-export const getCmsView = (pageParams) => pageParams.view || 'folder'
+export const getCmsView = (pageParams) => pageParams.view || 'list'
 
 const hasPrettyFilter = (prettyFilter) => {
     try {
@@ -164,6 +165,8 @@ export function TileGrid({folders = [], pages, onOpenFolder, getPageUrl, renderP
                             <WebIcon sx={{fontSize: 36}}/>
                             <Typography variant="caption">{_t('CmsPageList.notPublic')}</Typography>
                         </Box>}
+                    <CmsPageStagingChip id={page._id} modifiedAt={page.modifiedAt}
+                                        sx={{position: 'absolute', top: 8, left: 8, ml: 0}}/>
                 </Box>
                 <TileCaption title={page.title || page.label || '/'}
                              subtitle={(page.label || '/') + (page.modifiedAt ? ' · ' + Util.formattedDatetime(page.modifiedAt, DATE_ONLY) : '')}/>

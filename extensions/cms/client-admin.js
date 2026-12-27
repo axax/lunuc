@@ -46,14 +46,16 @@ import {
     TileGrid
 } from './components/CmsFolderView'
 import CmsPageTree from './components/CmsPageTree'
+import {CmsPageStagingChip, CmsPageStagingPreview} from './components/CmsPageStaging'
 import {PREVIEW_WIDTH, PREVIEW_HEIGHT, getImageFromCmsPageItem} from './util/cmsPagePreview'
 
 // url of a page in the editor
 const getPageUrl = (pageParams) => slug => cmsPageEditorUrl(toRelativeSlug(slug), pageParams._version)
 
-const renderPagePreview = page => <PreviewImage key={page._id} loading="lazy" alt=""
-                                                previewWidth={PREVIEW_WIDTH} previewHeight={PREVIEW_HEIGHT}
-                                                src={getImageFromCmsPageItem(page)}/>
+const renderPagePreview = page => <CmsPageStagingPreview key={page._id} id={page._id} sx={{width: '100%', height: '100%'}}>
+    <PreviewImage loading="lazy" alt="" previewWidth={PREVIEW_WIDTH} previewHeight={PREVIEW_HEIGHT}
+                  src={getImageFromCmsPageItem(page)}/>
+</CmsPageStagingPreview>
 
 // folder of a new page (set by the dialog option slugPrefix, e.g. "new page in this folder" of the tree)
 let newPageSlugPrefix = ''
@@ -182,6 +184,7 @@ export default () => {
                         const slugWithoutSlugContext = toRelativeSlug(item.slug)
 
                         d.preview =  <Link style={{display:'block', lineHeight: '0'}} to={cmsPageEditorUrl(slugWithoutSlugContext, container.pageParams._version)}>
+                            <CmsPageStagingPreview id={item._id} sx={{width: 120, height: 80, maxWidth: '20vw', borderRadius: '0.5rem'}}>
                             <PreviewImage style={{borderRadius:'0.5rem',maxWidth:'20vw',height:'auto'}}
                                  width={120} height={80}
                                  id={'img-'+item._id}
@@ -190,9 +193,10 @@ export default () => {
                                  previewWidth={item.public ? PREVIEW_WIDTH : 0}
                                  previewHeight={item.public ? PREVIEW_HEIGHT : 0}
                                  src={getImageFromCmsPageItem(item)}/>
+                            </CmsPageStagingPreview>
                         </Link>
 
-                        d.slug = <Link
+                        d.slug = <><Link
                             to={cmsPageEditorUrl(slugWithoutSlugContext, container.pageParams._version)}>
                         <span
                             style={{
@@ -201,6 +205,7 @@ export default () => {
                                 color: 'inherit',
                                 textDecoration: 'underline'
                             }}>{slugWithoutSlugContext || <WebIcon/>}</span></Link>
+                            <CmsPageStagingChip id={item._id} modifiedAt={item.modifiedAt}/></>
                     }
                 }
             })

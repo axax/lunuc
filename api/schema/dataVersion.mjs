@@ -80,7 +80,8 @@ export const dataVersionSchemaRaw = `
 
     type Query {
         dataVersions: [DataVersion]
-        compareDataVersion(version: String!): [DataVersionEntry]
+        # collection: only the entries of this type (default: all)
+        compareDataVersion(version: String!, collection: String): [DataVersionEntry]
         # the differing fields of one entry ("Collection:_id"), loaded on demand
         dataVersionEntryDiff(version: String!, entry: String!): DataVersionEntryDiff
     }

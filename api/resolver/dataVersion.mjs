@@ -7,7 +7,7 @@ import {
 export const dataVersionResolver = (db) => ({
     Query: {
         dataVersions: (args, {context}) => listDataVersions({db, context}),
-        compareDataVersion: ({version}, {context}) => compareDataVersion({db, context, version}),
+        compareDataVersion: ({version, collection}, {context}) => compareDataVersion({db, context, version, collection}),
         dataVersionEntryDiff: ({version, entry}, {context}) => dataVersionEntryDiff({db, context, version, entry})
     },
     Mutation: {

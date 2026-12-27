@@ -103,12 +103,14 @@ export const listDataVersions = async ({db, context}) => {
  * the entries of a version against live:
  * [{entry, collection, _id, state, action, reason, label, fields, modifiedAt, url, previewUrl}]
  * fields: the changed fields of a changed entry
+ * @param collection only the entries of this type (default: all)
  */
-export const compareDataVersion = async ({db, context, version}) => {
+export const compareDataVersion = async ({db, context, version, collection: only}) => {
     await Util.checkIfUserHasCapability(db, context, CAPABILITY_ACCESS_ADMIN_PAGE)
     checkVersion(version)
     const result = []
     for (const collection of getVersionedCollections()) {
+        if (only && collection !== only) continue
         const readable = await readableEntryIds(db, context, collection, version)
         if (readable !== 'all' && !readable.size) continue
         const runtimeFields = runtimeFieldsOf(collection)

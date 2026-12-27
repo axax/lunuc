@@ -29,7 +29,8 @@ import {getBaseLayoutVariables} from '../../util/keyvalueBase'
 import {
     CAPABILITY_MANAGE_TYPES,
     CAPABILITY_MANAGE_BACKUPS,
-    CAPABILITY_RUN_COMMAND, CAPABILITY_EXTRA_OPTIONS, CAPABILITY_EXPORT_IMPORT_DATA, CAPABILITY_PUBLISH_STAGING
+    CAPABILITY_RUN_COMMAND, CAPABILITY_EXTRA_OPTIONS, CAPABILITY_EXPORT_IMPORT_DATA, CAPABILITY_PUBLISH_STAGING,
+    CAPABILITY_VIEW_STAGING
 } from '../../../util/capabilities.mjs'
 
 const {ADMIN_BASE_URL, APP_NAME} = config
@@ -43,6 +44,8 @@ import GlobalSearch from './GlobalSearch'
 import CommandPalette, {openCommandPalette} from './CommandPalette'
 import UserMenu from './UserMenu'
 import NotificationBell from './NotificationBell'
+import StagingBanner from './StagingBanner'
+import {getDataVersionState, subscribeDataVersion} from '../../util/dataVersion.mjs'
 import Util from "../../util/index.mjs";
 import GenericSettings from '../GenericSettings'
 import Drawer from '@mui/material/Drawer'
@@ -130,12 +133,19 @@ const UserThemeSync = () => {
     return null
 }
 
+// the site works with staging for this user: in a version, or live is read only (boolean: no re-render for more)
+const usesStaging = () => {
+    const {version, protectedFor} = getDataVersionState()
+    return !!(version || protectedFor)
+}
+
 const BaseLayout = props => {
     const {children} = props
     // re-render the user menu when the theme changes (check mark)
     const themeName = useThemeName()
 
     const user = _app_.user
+    const staging = React.useSyncExternalStore(subscribeDataVersion, usesStaging, usesStaging)
 
     const {keys, ...useKeySettings} = getBaseLayoutVariables(user)
 
@@ -215,8 +225,8 @@ const BaseLayout = props => {
         menuItems.push({name: 'Files', to: ADMIN_BASE_URL + '/files', auth: true, icon: <InsertDriveFileIcon/>})
     }
 
-    if (capabilities.indexOf(CAPABILITY_PUBLISH_STAGING) >= 0) {
-        // changes of staging to review and apply (everybody else gets there from the staging badge)
+    if (capabilities.indexOf(CAPABILITY_PUBLISH_STAGING) >= 0 || (staging && capabilities.indexOf(CAPABILITY_VIEW_STAGING) >= 0)) {
+        // changes of staging to review and apply. Without the right to apply (e.g. author) only where staging is used
         const StagingIcon = getIconByKey('approval')
         menuItems.push({name: 'Staging', to: ADMIN_BASE_URL + '/staging', auth: true, icon: <StagingIcon/>})
     }
@@ -280,7 +290,7 @@ const BaseLayout = props => {
     }
 
         return menuItems
-    }, [settings, user])
+    }, [settings, user, staging])
 
     const headerRight = React.useMemo(() => {
     const username = user.username || ''
@@ -407,6 +417,7 @@ const BaseLayout = props => {
             {<ErrorHandler/>}
             {!userKeys.loading && <NotificationHandler/>}
             {!userKeys.loading && <NetworkStatusHandler/>}
+            <StagingBanner/>
             {children}
         </ResponsiveDrawerLayout>
         {user.isAuthenticated && <CommandPalette menuItems={menuItems}/>}

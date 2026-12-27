@@ -189,7 +189,7 @@ const StagingContainer = () => {
 
     return <>
         <Typography variant="h4" component="h1" gutterBottom>{tr('title')}</Typography>
-        <Typography variant="body1" color="text.secondary" sx={{mb: 3, maxWidth: '50rem'}}>{tr('intro')}</Typography>
+        <Typography variant="body1" color="text.secondary" sx={{mb: 3, maxWidth: '50rem'}}>{tr(canPublish ? 'intro' : 'introNoPublish')}</Typography>
 
         {versions && versions.length > 1 &&
         <Tabs value={versions.some(v => v.name === version) ? version : false} onChange={(e, v) => setVersion(v)} sx={{mb: 2}}

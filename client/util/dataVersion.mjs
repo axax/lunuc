@@ -23,7 +23,7 @@ export const VERSION_COOKIE = 'lunucVersion'
 const STRIPE_ID = 'lunuc-data-version-stripe'
 const BADGE_ID = 'lunuc-data-version-badge'
 const SMALL_KEY = 'lunucDataVersionSmall'
-const TITLE_PREFIX = '[STAGING] '
+const TITLE_PREFIX = '[STAGING]'
 const STRIPES = 'repeating-linear-gradient(-45deg,#fbbf24 0 10px,#f59e0b 10px 20px)'
 
 let state = {version: null, protectedFor: null, hostVersion: null}
@@ -122,7 +122,8 @@ const loginIfVersionNotShown = version => {
 // ─── display ───────────────────────────────────────────────────────────────────────────────
 const keepTitlePrefix = () => {
     const prefix = () => {
-        if (!document.title.startsWith(TITLE_PREFIX)) document.title = TITLE_PREFIX + document.title
+        // compared without a trailing space: the browser trims document.title, an empty title got the prefix twice
+        if (!document.title.startsWith(TITLE_PREFIX)) document.title = TITLE_PREFIX + ' ' + document.title
     }
     prefix()
     const title = document.querySelector('title')
@@ -202,7 +203,7 @@ const render = () => {
     const title = element('span', null, 'cursor:pointer;font-weight:700', () => setSmall(!collapsed))
     title.title = collapsed ? 'Mehr anzeigen' : 'Verkleinern'
     if (version) {
-        title.textContent = collapsed ? `STAGING · ${version}` : `STAGING · Version «${version}»`
+        title.textContent = collapsed ? `STAGING${version === 'staging' ? '' : ` «${version}»`} · nicht live` : `STAGING · Version «${version}»`
         badge.appendChild(title)
         if (collapsed) return
         badge.appendChild(element('span', 'Änderungen sind noch nicht live'))

@@ -18,6 +18,7 @@ import LaunchIcon from '@mui/icons-material/Launch'
 import AddIcon from '@mui/icons-material/Add'
 import SimpleMenu from '../../../client/components/ui/impl/material/SimpleMenu'
 import {fetchFolderEntries, getRootFolder, getCmsAddActions, toRelativeSlug, getEntryTitle, openPageUrl, DATE_ONLY} from './CmsFolderView'
+import {CmsPageStagingChip} from './CmsPageStaging'
 
 /*
  * Folder view of the CmsPage list as a tree (like the list view of the finder): folders open in place,
@@ -191,6 +192,7 @@ export default class CmsPageTree extends React.Component {
                     <Typography noWrap component="span" sx={{fontSize: '0.875rem', fontWeight: isFolder ? 600 : 400}} title={slug}>
                         {entry.name || '/'}
                     </Typography>
+                    {entry.hasPage && <CmsPageStagingChip id={entry.pageId} modifiedAt={entry.modifiedAt}/>}
                     {isFolder && <Box component="span" title={_t('CmsPageList.folder.count', {count: entry.childrenCount})} sx={{
                         ml: 1, px: 0.75, minWidth: 20, height: 18, borderRadius: 9, flexShrink: 0,
                         display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
