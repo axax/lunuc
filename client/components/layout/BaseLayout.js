@@ -30,7 +30,7 @@ import {
     CAPABILITY_MANAGE_TYPES,
     CAPABILITY_MANAGE_BACKUPS,
     CAPABILITY_RUN_COMMAND, CAPABILITY_EXTRA_OPTIONS, CAPABILITY_EXPORT_IMPORT_DATA, CAPABILITY_PUBLISH_STAGING,
-    CAPABILITY_VIEW_STAGING
+    CAPABILITY_VIEW_STAGING, CAPABILITY_ACCESS_ADMIN_PAGE
 } from '../../../util/capabilities.mjs'
 
 const {ADMIN_BASE_URL, APP_NAME} = config
@@ -158,12 +158,13 @@ const BaseLayout = props => {
 
     const user = _app_.user
     const staging = React.useSyncExternalStore(subscribeStaging, usesStaging, usesStaging)
-    const canViewStaging = Util.hasCapability(user, CAPABILITY_VIEW_STAGING)
+    const canAccessAdmin = Util.hasCapability(user, CAPABILITY_ACCESS_ADMIN_PAGE)
     // on every navigation in the admin, limited by loadOpenChanges
     const pathname = window.location.pathname
     React.useEffect(() => {
-        if (canViewStaging) loadOpenChanges()
-    }, [canViewStaging, pathname])
+        // the server only needs access_admin_page for it
+        if (canAccessAdmin) loadOpenChanges()
+    }, [canAccessAdmin, pathname])
 
     const {keys, ...useKeySettings} = getBaseLayoutVariables(user)
 
@@ -243,8 +244,9 @@ const BaseLayout = props => {
         menuItems.push({name: 'Files', to: ADMIN_BASE_URL + '/files', auth: true, icon: <InsertDriveFileIcon/>})
     }
 
-    if (capabilities.indexOf(CAPABILITY_PUBLISH_STAGING) >= 0 || (staging && capabilities.indexOf(CAPABILITY_VIEW_STAGING) >= 0)) {
-        // changes of staging to review and apply. Without the right to apply (e.g. author) only where staging is used
+    if (staging || capabilities.indexOf(CAPABILITY_PUBLISH_STAGING) >= 0 || capabilities.indexOf(CAPABILITY_VIEW_STAGING) >= 0) {
+        // changes of staging to review and apply (also without the right to apply, e.g. author). Own roles may
+        // not have view_staging: they get it where staging is used, the overview itself only needs admin access
         menuItems.push({name: 'Staging', to: ADMIN_BASE_URL + '/staging', auth: true, icon: <StagingMenuIcon/>})
     }
 

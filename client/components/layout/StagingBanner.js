@@ -6,7 +6,7 @@ import {_t} from 'util/i18n.mjs'
 import Util from '../../util/index.mjs'
 import {getDataVersionState, subscribeDataVersion, switchDataVersion} from '../../util/dataVersion.mjs'
 import {getOpenChanges, getOpenChangesCount, subscribeOpenChanges} from '../../util/openChanges.mjs'
-import {CAPABILITY_PUBLISH_STAGING} from '../../../util/capabilities.mjs'
+import {CAPABILITY_PUBLISH_STAGING, CAPABILITY_VIEW_STAGING} from '../../../util/capabilities.mjs'
 
 const STAGING_URL = config.ADMIN_BASE_URL + '/staging'
 
@@ -54,7 +54,8 @@ const StagingBanner = () => {
         {(version || count > 0) &&
             <Button variant={version ? 'contained' : 'outlined'} onClick={() => _app_.history.push(STAGING_URL)}>
                 {tr(count ? 'reviewCount' : 'review')}</Button>}
-        {!version && <Button variant="contained" onClick={() => switchDataVersion(workIn)}>{tr('workOnStaging')}</Button>}
+        {/* without view_staging the server would keep showing live */}
+        {(mode === 'protected' || (mode === 'live' && Util.hasCapability(_app_.user, CAPABILITY_VIEW_STAGING))) && <Button variant="contained" onClick={() => switchDataVersion(workIn)}>{tr('workOnStaging')}</Button>}
     </Box>
 }
 
