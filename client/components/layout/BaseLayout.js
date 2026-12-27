@@ -38,13 +38,15 @@ const {ADMIN_BASE_URL, APP_NAME} = config
 import {_t, registerTrs} from 'util/i18n.mjs'
 import {translations} from '../../translations/admin'
 import {propertyByPath} from '../../util/json.mjs'
+import {resolveSortedMenu} from '../../util/adminMenu.mjs'
 import Async from 'client/components/Async'
 import {deepMergeOptional} from '../../../util/deepMerge.mjs'
 import GlobalSearch from './GlobalSearch'
 import CommandPalette, {openCommandPalette} from './CommandPalette'
 import UserMenu from './UserMenu'
 import NotificationBell from './NotificationBell'
-import StagingBanner from './StagingBanner'
+import StagingBanner, {StagingMenuIcon} from './StagingBanner'
+import {getOpenChanges, loadOpenChanges, subscribeOpenChanges} from '../../util/openChanges.mjs'
 import {getDataVersionState, subscribeDataVersion} from '../../util/dataVersion.mjs'
 import Util from "../../util/index.mjs";
 import GenericSettings from '../GenericSettings'
@@ -115,7 +117,12 @@ function getSettingsFromKeys(userKeys) {
                 inheritedSettings = deepMergeOptional({concatArrays: true}, inheritedSettings, userKeys.data[k])
             }
         })
-        return deepMergeOptional({concatArrays: false}, inheritedSettings, userSettings)
+        const settings = deepMergeOptional({concatArrays: false}, inheritedSettings, userSettings)
+        if (userSettings.menu && userSettings.menu.items && !userSettings.menu.sorted && settings.menu.sorted) {
+            // the flag belongs to the items, it must not be inherited to the own (older) items
+            settings.menu.sorted = false
+        }
+        return settings
     }
     return {}
 }
@@ -133,10 +140,15 @@ const UserThemeSync = () => {
     return null
 }
 
-// the site works with staging for this user: in a version, or live is read only (boolean: no re-render for more)
+// the site works with staging: in a version, live is read only, or there are changes that are not live yet
+// (boolean: no re-render for more)
 const usesStaging = () => {
     const {version, protectedFor} = getDataVersionState()
-    return !!(version || protectedFor)
+    return !!(version || protectedFor || getOpenChanges().length)
+}
+const subscribeStaging = fn => {
+    const unsubscribe = [subscribeDataVersion(fn), subscribeOpenChanges(fn)]
+    return () => unsubscribe.forEach(f => f())
 }
 
 const BaseLayout = props => {
@@ -145,7 +157,13 @@ const BaseLayout = props => {
     const themeName = useThemeName()
 
     const user = _app_.user
-    const staging = React.useSyncExternalStore(subscribeDataVersion, usesStaging, usesStaging)
+    const staging = React.useSyncExternalStore(subscribeStaging, usesStaging, usesStaging)
+    const canViewStaging = Util.hasCapability(user, CAPABILITY_VIEW_STAGING)
+    // on every navigation in the admin, limited by loadOpenChanges
+    const pathname = window.location.pathname
+    React.useEffect(() => {
+        if (canViewStaging) loadOpenChanges()
+    }, [canViewStaging, pathname])
 
     const {keys, ...useKeySettings} = getBaseLayoutVariables(user)
 
@@ -195,7 +213,7 @@ const BaseLayout = props => {
     // menu and header only change with the key values, the user or the theme, so they are memoized
     const settings = React.useMemo(() => getSettingsFromKeys(userKeys), [userKeys.loading, userKeys.data])
 
-    const menuItems = React.useMemo(() => {
+    const {menuItems, defaultMenuItems} = React.useMemo(() => {
     const menuItems = [
         {
             name: 'Home',
@@ -227,12 +245,28 @@ const BaseLayout = props => {
 
     if (capabilities.indexOf(CAPABILITY_PUBLISH_STAGING) >= 0 || (staging && capabilities.indexOf(CAPABILITY_VIEW_STAGING) >= 0)) {
         // changes of staging to review and apply. Without the right to apply (e.g. author) only where staging is used
-        const StagingIcon = getIconByKey('approval')
-        menuItems.push({name: 'Staging', to: ADMIN_BASE_URL + '/staging', auth: true, icon: <StagingIcon/>})
+        menuItems.push({name: 'Staging', to: ADMIN_BASE_URL + '/staging', auth: true, icon: <StagingMenuIcon/>})
     }
 
     Hook.call('MenuMenu', {menuItems})
 
+    // the built-in entries, also shown in the menu editor
+    const defaultMenuItems = menuItems.slice()
+
+    if (settings.menu && settings.menu.sorted) {
+        return {
+            defaultMenuItems,
+            menuItems: resolveSortedMenu(settings.menu, defaultMenuItems, {
+                createEntry: item => genMenuEntry(item, undefined, {setGenericSettings}),
+                createIcon: key => {
+                    const Icon = getIconByKey(key, SettingsIcon)
+                    return <Icon/>
+                }
+            })
+        }
+    }
+
+    // older settings: built-in entries first, then the own ones
     if (settings.menu) {
 
         if (settings.menu.items) {
@@ -289,7 +323,7 @@ const BaseLayout = props => {
         }
     }
 
-        return menuItems
+        return {menuItems, defaultMenuItems}
     }, [settings, user, staging])
 
     const headerRight = React.useMemo(() => {
@@ -356,8 +390,8 @@ const BaseLayout = props => {
     }, [settings, user, themeName])
 
     const onMenuChange = React.useCallback((item, open) => {
-        if (item.path) {
-            const oriItem = propertyByPath(item.path, settings.menu)
+        if (item.settingsItem || item.path) {
+            const oriItem = item.settingsItem || propertyByPath(item.path, settings.menu)
             if (oriItem) {
                 oriItem.open = open
                 // update only the cached query of this layout - clearCache would make
@@ -458,7 +492,7 @@ const BaseLayout = props => {
                 }]}
         >
 
-            {openMenuEditor && <MenuEditor settings={settings} saveError={menuSaveError} asyncRef={menuEditorRef}/>}
+            {openMenuEditor && <MenuEditor settings={settings} defaultItems={defaultMenuItems} saveError={menuSaveError} asyncRef={menuEditorRef}/>}
         </SimpleDialog>}
     </UIProvider>
 

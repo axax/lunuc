@@ -290,6 +290,21 @@ export const buildTheme = (colors, mode = 'light') => createTheme({
             },
         },
 
+        // the margin of MuiButton belongs around the group, not between its buttons
+        MuiButtonGroup: {
+            styleOverrides: {
+                root: { margin: '8px' },
+                grouped: {
+                    margin: 0,
+                    // no shadow / lift of a single button, it would overlap its neighbour
+                    '&, &:hover': {
+                        boxShadow: 'none',
+                        transform: 'none',
+                    },
+                },
+            },
+        },
+
         MuiIconButton: {
             styleOverrides: {
                 root: {
@@ -333,6 +348,12 @@ export const buildTheme = (colors, mode = 'light') => createTheme({
                     fontWeight: 500,
                     color: colors.textSecondary,
                     '&.Mui-focused': { color: colors.primary },
+                },
+                sizeSmall: {
+                    // the input padding of this theme is the same for all sizes, so small needs the offset of medium
+                    '&.MuiInputLabel-outlined:not(.MuiInputLabel-shrink)': {
+                        transform: 'translate(14px, 16px) scale(1)',
+                    },
                 },
             },
         },

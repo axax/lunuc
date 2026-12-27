@@ -9,6 +9,7 @@ import ToggleButtonGroup from '@mui/material/ToggleButtonGroup'
 import {client} from '../middleware/graphql'
 import Util from '../util/index.mjs'
 import {getDataVersionState, subscribeDataVersion, switchDataVersion, versionLink, copyText} from '../util/dataVersion.mjs'
+import {setOpenChanges} from '../util/openChanges.mjs'
 import {CAPABILITY_PUBLISH_STAGING} from '../../util/capabilities.mjs'
 import {diffLines, diffHunks, textParts, joinParts} from '../util/lineDiff.mjs'
 import {_t} from 'util/i18n.mjs'
@@ -86,6 +87,8 @@ const StagingContainer = () => {
         client.query({query: VERSIONS_QUERY, fetchPolicy: 'network-only'}).then(res => {
             const list = (res.data && res.data.dataVersions) || []
             setVersions(list)
+            // number in the menu
+            setOpenChanges(list.map(({name, total}) => ({name, total})))
             // the version shown: the chosen one, the one worked in, otherwise the first with changes
             setVersion(v => v || (list[0] && list[0].name) || null)
         }).catch(showError), [])

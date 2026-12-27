@@ -1,5 +1,6 @@
 import {client} from '../../../client/middleware/graphql'
 import {getDataVersionState, subscribeDataVersion} from '../../../client/util/dataVersion.mjs'
+import {loadOpenChanges} from '../../../client/util/openChanges.mjs'
 
 /*
  * State of the pages in the version of the data the user works in (new, changed, conflict), for the CmsPage
@@ -66,6 +67,8 @@ export const getPageStagingState = id => !getDataVersionState().version ? null :
 export const notePageModified = modifiedAt => {
     const time = +modifiedAt || Date.parse(modifiedAt) || 0
     if (time > newest) {
+        // not for the first rows shown: also count the changes in the menu again
+        if (states) loadOpenChanges(true)
         newest = time
         schedule()
     }

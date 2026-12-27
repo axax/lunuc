@@ -33,10 +33,15 @@ import HorizontalRuleIcon from '@mui/icons-material/HorizontalRule'
 import TitleIcon from '@mui/icons-material/Title'
 import SettingsIcon from '@mui/icons-material/Settings'
 import BlockIcon from '@mui/icons-material/Block'
+import VisibilityIcon from '@mui/icons-material/Visibility'
+import VisibilityOffIcon from '@mui/icons-material/VisibilityOff'
 import {getIconByKey, getIconKeys} from '../ui/impl/material/icon'
 import {getTypes} from 'util/types.mjs'
+import {getSortedMenu, getDefaultKey, getReferenceKey} from '../../util/adminMenu.mjs'
 import {_t} from 'util/i18n.mjs'
 import Async from 'client/components/Async'
+import {client} from '../../middleware/graphql'
+import SimpleAutosuggest from '../ui/impl/material/SimpleAutosuggest'
 
 const CodeEditor = (props) => <Async {...props} load={() => import(/* webpackChunkName: "codeeditor" */ '../CodeEditor')}/>
 
@@ -45,6 +50,8 @@ const CodeEditor = (props) => <Async {...props} load={() => import(/* webpackChu
  * Same ref interface as the CodeEditor (getValue returns a json string, getStateError),
  * so BaseLayout can save it the same way. Unknown attributes of the settings and of
  * every menu item are kept as they are.
+ * The built-in entries (defaultItems) are shown too, as references {key}. The menu is only stored in
+ * the new format (menu.sorted, see util/adminMenu.mjs) if an entry was changed.
  */
 
 // SimpleDialog has zIndex 9999 - popovers, menus and tooltips must be rendered above it
@@ -56,8 +63,8 @@ const Tip = ({children, ...rest}) => <Tooltip slotProps={{popper: {sx: {zIndex: 
 const ROOT_ITEMS = 'root_items', ROOT_GENERIC = 'root_generic'
 const isRoot = id => id === ROOT_ITEMS || id === ROOT_GENERIC
 
-const settingsToTree = settings => {
-    const menu = settings.menu || {}
+const settingsToTree = (settings, defaultItems) => {
+    const menu = getSortedMenu(settings.menu, defaultItems)
     return [
         {id: ROOT_ITEMS, item: {}, children: itemsToNodes(menu.items)},
         {id: ROOT_GENERIC, item: {}, children: itemsToNodes(menu.genericTypes)}
@@ -67,7 +74,11 @@ const settingsToTree = settings => {
 // attributes that define the kind - kept as empty string while typing, otherwise the kind would change
 const KEEP_EMPTY = ['type', 'name', 'to', 'key']
 
-const KINDS = ['type', 'generic', 'link', 'group', 'existing', 'form', 'subheader', 'divider']
+// a link to a cms page that is shown inside the admin (see the route in extensions/cms/client.js)
+const PAGE_PREFIX = '/[admin]/'
+const isPageLink = to => !!to && to.constructor === String && to.indexOf(PAGE_PREFIX) === 0
+
+const KINDS = ['type', 'generic', 'page', 'link', 'group', 'existing', 'form', 'subheader', 'divider']
 // attributes that decide the kind of an entry - removed when the kind changes
 const KIND_ATTRIBUTES = ['type', 'name', 'to', 'key', 'remove', 'divider', 'subheader', 'keyDefinition', 'keyValues', 'sort', 'baseFilter']
 
@@ -76,7 +87,7 @@ const getKind = item => {
     if (item.subheader) return 'subheader'
     if (item.key !== undefined) return 'existing'
     if (item.type === 'form') return 'form'
-    if (item.to !== undefined) return 'link'
+    if (item.to !== undefined) return isPageLink(item.to) ? 'page' : 'link'
     if (item.name !== undefined) return 'generic'
     if (item.type !== undefined) return 'type'
     return 'group'
@@ -99,6 +110,8 @@ const nodesToItems = nodes => nodes.map(({item, children}) => {
     }
     return result
 })
+
+const treeToMenu = tree => ({items: nodesToItems(tree[0].children), genericTypes: nodesToItems(tree[1].children)})
 
 const cloneNodes = nodes => nodes.map(n => ({id: newId(), item: JSON.parse(JSON.stringify(n.item)), children: cloneNodes(n.children)}))
 
@@ -188,7 +201,8 @@ const rowSx = (theme, drop, kind) => {
     }
 }
 
-const KindIcon = ({kind, icon}) => {
+const KindIcon = ({kind, icon, defaultItem}) => {
+    if (!icon && defaultItem && defaultItem.icon) return defaultItem.icon
     if (kind === 'divider') return <HorizontalRuleIcon/>
     if (kind === 'subheader') return <TitleIcon/>
     const Icon = getIconByKey(icon, SettingsIcon)
@@ -220,15 +234,52 @@ const IconPicker = ({anchorEl, onClose, onSelect, value}) => {
 
 const kindLabel = kind => _t('MenuEditor.kind.' + kind)
 
-const summary = (item, kind) => {
+const summary = (item, kind, defaultItem) => {
+    if (defaultItem) return (defaultItem.to || '') + (item.remove ? ' · ' + _t('MenuEditor.hidden') : '')
     if (kind === 'type') return item.type
     if (kind === 'generic') return item.name
     if (kind === 'link') return item.to
+    if (kind === 'page') return item.to.substring(PAGE_PREFIX.length)
     if (kind === 'existing') return item.key + (item.remove ? ' · ' + _t('MenuEditor.hidden') : '')
     return ''
 }
 
-const DetailFields = memo(({node, actions, typeNames, otherSection}) => {
+// only slug and name are searched (a filter without a field would also search all scripts and templates)
+const loadPages = text => {
+    // regex filter of the api: special characters escaped, spaces match anything
+    const term = text.replace(/[^\p{L}\p{N}\s/_-]/gu, '.').replace(/\s+/g, '.*')
+    const lang = _app_.lang
+    return client.query({
+        fetchPolicy: 'network-only',
+        query: `query cmsPages($filter:String,$limit:Int,$sort:String){cmsPages(filter:$filter,limit:$limit,sort:$sort){results{_id slug name{${lang}}}}}`,
+        variables: {filter: `slug=~${term} || name.${lang}=~${term}`, limit: 20, sort: 'slug asc'}
+    }).then(({data}) => ((data && data.cmsPages && data.cmsPages.results) || []).filter(page => page.slug).map(page => {
+        const title = (page.name && page.name[lang]) || ''
+        return {key: page._id, name: page.slug, secondary: title, title}
+    }))
+}
+
+const allOptions = options => options
+
+const PagePicker = ({item, onChange}) => <SimpleAutosuggest
+    freeSolo
+    fullWidth
+    labelShrink
+    label={_t('MenuEditor.kind.page')}
+    placeholder={_t('MenuEditor.searchPage')}
+    value={item.to.substring(PAGE_PREFIX.length)}
+    loadOptions={loadPages}
+    filterOptions={allOptions}
+    // typed or chosen (then it is the slug). Without an event it is only the initial value
+    onInputChange={(e, slug) => e && onChange({to: PAGE_PREFIX + slug.trim().replace(/^\/+/, '')})}
+    onChange={(e, page) => {
+        // take over the name of the page as long as there is no own label
+        if (page.title && (!item.label || item.label === _t('MenuEditor.newEntry'))) {
+            onChange({label: page.title})
+        }
+    }}/>
+
+const DetailFields = memo(({node, defaultItem, actions, typeNames, otherSection}) => {
     const {item} = node
     const kind = getKind(item)
     const onChange = changes => actions.changeItem(node.id, changes)
@@ -237,30 +288,31 @@ const DetailFields = memo(({node, actions, typeNames, otherSection}) => {
                                                        onChange={e => onChange({[key]: e.target.value || (KEEP_EMPTY.indexOf(key) >= 0 ? '' : undefined)})}
                                                        {...props}/>
     return <Box sx={{display: 'grid', gridTemplateColumns: {xs: '1fr', sm: '1fr 1fr'}, gap: 1.5, p: 1.5, pt: 1}}>
-        <TextField select size="small" label={_t('MenuEditor.kind')} value={kind}
-                   SelectProps={{MenuProps: {sx: popupSx}}}
+        <TextField select size="small" label={_t('MenuEditor.kind')} value={kind} disabled={!!defaultItem}
+                   slotProps={{select: {MenuProps: {sx: popupSx}}}}
                    onChange={e => actions.changeKind(node.id, e.target.value)}>
             {KINDS.map(k => <MenuItem key={k} value={k}>{kindLabel(k)}</MenuItem>)}
         </TextField>
         {kind === 'subheader' && field('name', _t('MenuEditor.text'))}
-        {kind !== 'divider' && kind !== 'subheader' && field('label', _t('MenuEditor.label'))}
+        {kind !== 'divider' && kind !== 'subheader' && field('label', _t('MenuEditor.label'), defaultItem ? {placeholder: defaultItem.name, slotProps: {inputLabel: {shrink: true}}} : undefined)}
         {kind !== 'divider' && kind !== 'subheader' &&
         <Box sx={{display: 'flex', alignItems: 'center', gap: 1}}>
-            <Button variant="outlined" onClick={e => actions.pickIcon(e.currentTarget, node.id, item.icon)} startIcon={<KindIcon kind={kind} icon={item.icon}/>}
+            <Button variant="outlined" onClick={e => actions.pickIcon(e.currentTarget, node.id, item.icon)} startIcon={<KindIcon kind={kind} icon={item.icon} defaultItem={defaultItem}/>}
                     sx={{textTransform: 'none'}}>
-                {item.icon || _t('MenuEditor.noIcon')}
+                {item.icon || _t(defaultItem ? 'MenuEditor.default' : 'MenuEditor.noIcon')}
             </Button>
             <Typography variant="caption" color="textSecondary">{_t('MenuEditor.chooseIcon')}</Typography>
         </Box>}
         {kind === 'type' && field('type', _t('MenuEditor.type'), {
-            inputProps: {list: 'menu-editor-types'},
+            slotProps: {htmlInput: {list: 'menu-editor-types'}},
             helperText: typeNames.indexOf(item.type) < 0 && item.type ? _t('MenuEditor.unknownType') : undefined
         })}
         {kind === 'generic' && field('name', _t('MenuEditor.genericName'))}
         {(kind === 'type' || kind === 'generic') && field('sort', _t('MenuEditor.sort'), {placeholder: 'date desc'})}
         {(kind === 'type' || kind === 'generic') && field('baseFilter', _t('MenuEditor.baseFilter'))}
+        {kind === 'page' && <PagePicker item={item} onChange={onChange}/>}
         {kind === 'link' && field('to', _t('MenuEditor.to'), {placeholder: '/admin/...'})}
-        {kind === 'existing' && field('key', _t('MenuEditor.key'), {placeholder: 'home', helperText: _t('MenuEditor.keyHelp')})}
+        {kind === 'existing' && !defaultItem && field('key', _t('MenuEditor.key'), {placeholder: 'home', helperText: _t('MenuEditor.keyHelp')})}
         {kind === 'existing' && <FormControlLabel label={_t('MenuEditor.remove')}
                                                   control={<Switch checked={!!item.remove} onChange={e => onChange({remove: e.target.checked || undefined})}/>}/>}
         {kind === 'form' && <Alert severity="info" sx={{gridColumn: '1 / -1'}}>{_t('MenuEditor.formHint')}</Alert>}
@@ -282,11 +334,11 @@ const DetailFields = memo(({node, actions, typeNames, otherSection}) => {
 
 // one row of the tree. Memoized: it gets only scalar props and the stable actions object, so
 // typing in an entry or dragging over the list renders just the rows whose state changed
-const MenuRow = memo(({node, isExpanded, childrenOpen, dropPosition, armed, actions}) => {
+const MenuRow = memo(({node, defaultItem, isExpanded, childrenOpen, dropPosition, armed, actions}) => {
     const {item} = node
     const kind = getKind(item)
-    const label = kind === 'subheader' ? item.name : kind === 'existing' ? (item.label || item.key) : (item.label || item.type || item.name)
-    const sub = summary(item, kind)
+    const label = kind === 'subheader' ? item.name : kind === 'existing' ? (item.label || (defaultItem && defaultItem.name) || item.key) : (item.label || item.type || item.name)
+    const sub = summary(item, kind, defaultItem)
     const toggle = () => actions.toggle(node.id)
 
     return <Box draggable={armed}
@@ -312,7 +364,7 @@ const MenuRow = memo(({node, isExpanded, childrenOpen, dropPosition, armed, acti
                 <IconButton size="small" disabled={kind === 'subheader'} title={kind === 'subheader' ? undefined : _t('MenuEditor.chooseIcon')}
                             onClick={e => actions.pickIcon(e.currentTarget, node.id, item.icon)}
                             sx={{color: 'primary.main', border: '1px solid', borderColor: 'divider', borderRadius: 1.5, p: 0.5}}>
-                    <KindIcon kind={kind} icon={item.icon}/>
+                    <KindIcon kind={kind} icon={item.icon} defaultItem={defaultItem}/>
                 </IconButton>
                 <Box sx={{flex: 1, minWidth: 0, cursor: 'pointer', display: 'flex', alignItems: 'baseline', gap: 1}} onClick={toggle}>
                     <Typography variant={kind === 'subheader' ? 'overline' : 'body2'} noWrap
@@ -322,7 +374,7 @@ const MenuRow = memo(({node, isExpanded, childrenOpen, dropPosition, armed, acti
                     {sub && <Typography variant="caption" color="textSecondary" noWrap>{sub}</Typography>}
                 </Box>
             </>}
-        <Typography variant="caption" color="textSecondary" sx={{display: {xs: 'none', sm: 'block'}, whiteSpace: 'nowrap'}}>{kindLabel(kind)}</Typography>
+        <Typography variant="caption" color="textSecondary" sx={{display: {xs: 'none', sm: 'block'}, whiteSpace: 'nowrap'}}>{defaultItem ? _t('MenuEditor.default') : kindLabel(kind)}</Typography>
         {node.children.length > 0 &&
         <Chip size="small" label={node.children.length} color="primary"
               title={childrenOpen ? _t('MenuEditor.collapse') : _t('MenuEditor.expand')}
@@ -331,10 +383,16 @@ const MenuRow = memo(({node, isExpanded, childrenOpen, dropPosition, armed, acti
             {canHaveChildren(kind) &&
             <IconButton size="small" title={_t('MenuEditor.addChild')} onClick={() => actions.addItem('type', node.id)}>
                 <SubdirectoryArrowRightIcon fontSize="small"/></IconButton>}
-            <IconButton size="small" title={_t('MenuEditor.duplicate')} onClick={() => actions.duplicateItem(node.id)}>
-                <ContentCopyIcon fontSize="small"/></IconButton>
-            <IconButton size="small" title={_t('MenuEditor.delete')} onClick={() => actions.removeItem(node.id)}>
-                <DeleteIcon fontSize="small"/></IconButton>
+            {defaultItem ?
+                // built-in entries can't be deleted, only hidden
+                <IconButton size="small" title={_t(item.remove ? 'MenuEditor.show' : 'MenuEditor.hide')}
+                            onClick={() => actions.changeItem(node.id, {remove: item.remove ? undefined : true})}>
+                    {item.remove ? <VisibilityOffIcon fontSize="small"/> : <VisibilityIcon fontSize="small"/>}</IconButton> : <>
+                    <IconButton size="small" title={_t('MenuEditor.duplicate')} onClick={() => actions.duplicateItem(node.id)}>
+                        <ContentCopyIcon fontSize="small"/></IconButton>
+                    <IconButton size="small" title={_t('MenuEditor.delete')} onClick={() => actions.removeItem(node.id)}>
+                        <DeleteIcon fontSize="small"/></IconButton>
+                </>}
         </Box>
         <IconButton size="small" onClick={toggle}>
             {isExpanded ? <ExpandLessIcon/> : <ExpandMoreIcon/>}
@@ -342,28 +400,35 @@ const MenuRow = memo(({node, isExpanded, childrenOpen, dropPosition, armed, acti
     </Box>
 })
 
-const NodeList = ({nodes, expanded, drop, armed, actions, typeNames, otherSection}) => nodes.map(node => {
+const NodeList = ({nodes, defaultsByKey, expanded, drop, armed, actions, typeNames, otherSection}) => nodes.map(node => {
     const isExpanded = !!expanded[node.id]
     const childrenOpen = expanded[node.id + '_children'] !== false
+    const defaultItem = defaultsByKey.get(getReferenceKey(node.item))
     return <Box key={node.id}>
-        <MenuRow node={node} isExpanded={isExpanded} childrenOpen={childrenOpen}
+        <MenuRow node={node} defaultItem={defaultItem} isExpanded={isExpanded} childrenOpen={childrenOpen}
                  dropPosition={drop && drop.id === node.id ? drop.position : null}
                  armed={armed === node.id} actions={actions}/>
         {isExpanded &&
         <Box sx={{mt: -0.25, mb: 1, ml: 4, border: '1px solid', borderColor: 'divider', borderTop: 0, borderRadius: '0 0 8px 8px', bgcolor: 'action.hover'}}>
-            <DetailFields node={node} actions={actions} typeNames={typeNames} otherSection={otherSection}/>
+            <DetailFields node={node} defaultItem={defaultItem} actions={actions} typeNames={typeNames} otherSection={otherSection}/>
         </Box>}
         {node.children.length > 0 && childrenOpen &&
         <Box sx={{ml: 2.5, pl: 1.5, borderLeft: '2px dashed', borderColor: 'divider'}}>
-            <NodeList nodes={node.children} expanded={expanded} drop={drop} armed={armed}
+            <NodeList nodes={node.children} defaultsByKey={defaultsByKey} expanded={expanded} drop={drop} armed={armed}
                       actions={actions} typeNames={typeNames} otherSection={otherSection}/>
         </Box>}
     </Box>
 })
 
-const MenuEditor = forwardRef(({settings, saveError}, ref) => {
+const MenuEditor = forwardRef(({settings, defaultItems = [], saveError}, ref) => {
     const baseSettings = useMemo(() => JSON.parse(JSON.stringify(settings || {})), [])
-    const [tree, setTree] = useState(() => settingsToTree(baseSettings))
+    const [tree, setTree] = useState(() => settingsToTree(baseSettings, defaultItems))
+    const defaultsByKey = useMemo(() => new Map(defaultItems.filter(getDefaultKey).reverse().map(item => [getDefaultKey(item), item])), [defaultItems])
+    // to see if the menu was changed
+    const loadedMenuRef = useRef(null)
+    if (loadedMenuRef.current === null) {
+        loadedMenuRef.current = JSON.stringify(treeToMenu(tree))
+    }
     const [title, setTitle] = useState(baseSettings.title || '')
     const [history, setHistory] = useState(baseSettings.history === true)
     const [mode, setMode] = useState('visual')
@@ -389,16 +454,18 @@ const MenuEditor = forwardRef(({settings, saveError}, ref) => {
             delete result.title
         }
         result.history = history
-        result.menu = Object.assign({}, result.menu, {items: nodesToItems(tree[0].children)})
-        const genericTypes = nodesToItems(tree[1].children)
-        if (genericTypes.length > 0 || result.menu.genericTypes) {
-            result.menu.genericTypes = genericTypes
+        const menu = treeToMenu(tree)
+        // an unchanged menu stays exactly as it was stored
+        if (JSON.stringify(menu) !== loadedMenuRef.current) {
+            result.menu = Object.assign({}, result.menu, menu, {sorted: true})
         }
         return result
     }
 
     const applySettings = value => {
-        setTree(settingsToTree(value))
+        const newTree = settingsToTree(value, defaultItems)
+        loadedMenuRef.current = JSON.stringify(treeToMenu(newTree))
+        setTree(newTree)
         setTitle(value.title || '')
         setHistory(value.history === true)
         // keep the other attributes that were added in the json editor
@@ -458,6 +525,7 @@ const MenuEditor = forwardRef(({settings, saveError}, ref) => {
                 }
                 if (kind === 'type') item.type = typeNames[0] || ''
                 else if (kind === 'generic') item.name = ''
+                else if (kind === 'page') item.to = PAGE_PREFIX
                 else if (kind === 'link') item.to = '/'
                 else if (kind === 'existing') item.key = 'home'
                 else if (kind === 'form') item.type = 'form'
@@ -502,6 +570,10 @@ const MenuEditor = forwardRef(({settings, saveError}, ref) => {
                     item = {label: _t('MenuEditor.newEntry'), icon: 'settings'}
                     if (kind === 'type') item.type = typeNames[0] || ''
                     else if (kind === 'generic') item.name = ''
+                    else if (kind === 'page') {
+                        item.to = PAGE_PREFIX
+                        item.icon = 'web'
+                    }
                     else if (kind === 'link') item.to = '/'
                     else if (kind === 'existing') item = {key: 'home'}
                 }
@@ -611,7 +683,7 @@ const MenuEditor = forwardRef(({settings, saveError}, ref) => {
                     {_t('MenuEditor.empty')}
                 </Box>}
 
-                <NodeList nodes={root.children} expanded={expanded} drop={drop} armed={armed}
+                <NodeList nodes={root.children} defaultsByKey={defaultsByKey} expanded={expanded} drop={drop} armed={armed}
                           actions={actions} typeNames={typeNames} otherSection={otherSection}/>
 
                 <Box onDragOver={e => {
@@ -636,13 +708,13 @@ const MenuEditor = forwardRef(({settings, saveError}, ref) => {
                 </Box>
 
                 <Menu anchorEl={addMenu && addMenu.anchorEl} open={!!addMenu} onClose={() => setAddMenu(null)} sx={popupSx}>
-                    {(addMenu && addMenu.root === ROOT_GENERIC ? ['generic', 'type', 'link', 'group', 'subheader', 'divider'] : KINDS.filter(k => k !== 'form')).map(k =>
+                    {(addMenu && addMenu.root === ROOT_GENERIC ? ['generic', 'type', 'page', 'link', 'group', 'subheader', 'divider'] : KINDS.filter(k => k !== 'form' && k !== 'existing')).map(k =>
                         <MenuItem key={k} onClick={() => {
                             const r = addMenu.root
                             setAddMenu(null)
                             actions.addItem(k, r)
                         }}>
-                            <ListItemIcon><KindIcon kind={k} icon={{type: 'build', generic: 'storage', link: 'link', group: 'folder', existing: 'edit'}[k]}/></ListItemIcon>
+                            <ListItemIcon><KindIcon kind={k} icon={{type: 'build', generic: 'storage', page: 'web', link: 'link', group: 'folder'}[k]}/></ListItemIcon>
                             <ListItemText primary={kindLabel(k)} secondary={_t('MenuEditor.kindHelp.' + k)}/>
                         </MenuItem>)}
                 </Menu>
