@@ -85,19 +85,6 @@ const createScopeForDataResolver = (query, _props) => {
 }
 
 
-// values to write: always a plain object, so GenericResolver merges them into the existing extensions
-// (a save of the app keeps the seo values and the other way round)
-const checkPageExtensions = (values) => {
-    if (values.pageExtensions === undefined || values.pageExtensions === null) {
-        delete values.pageExtensions
-        return
-    }
-    values.pageExtensions = parsePageExtensions(values.pageExtensions)
-    if (!values.pageExtensions) {
-        throw new Error('pageExtensions must be a JSON object')
-    }
-}
-
 // settings for the script of the page (scope.PageOptions, scope.PageExtensions), only with loadPageOptions
 const setPageOptions = async (db, context, result, pageExtensions)=>{
     const pageName = result.realSlug.split('/')[0]
@@ -808,8 +795,6 @@ export default db => ({
                 resources: resources
             }
 
-            checkPageExtensions(data)
-
             const metaJson = parseOrElse(meta,{})
             if(metaJson.selectedTemplate === 'defaultLayout'){
                 data.template = DEFAULT_TEMPLATE
@@ -827,8 +812,6 @@ export default db => ({
             const {context, headers} = req
 
             await Util.checkIfUserHasCapability(db, context, CAPABILITY_MANAGE_CMS_CONTENT)
-
-            checkPageExtensions(rest)
 
             // concurrent editing: the editor sends the version of each field its change is based on.
             // if someone else saved one of these fields meanwhile, nothing is saved and the editor asks what to do

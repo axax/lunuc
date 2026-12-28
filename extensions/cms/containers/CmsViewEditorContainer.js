@@ -1725,6 +1725,11 @@ class CmsViewEditorContainer extends React.Component {
                             this.setState({showPageSettings: false})
                         }}> {showPageSettings && <GenericSettings keyValues={'PageOptions-' + pageName}
                                                                   keyDefinition={'PageOptionsDefinition-' + pageName}
+                                                                  extraDefinitions={[{
+                                                                      // same order as in the resolver (cmsPage)
+                                                                      keys: [...new Set([cmsPage.realSlug, pageName, 'default'])].map(name => 'PageExtensionsDefinition-' + name),
+                                                                      hint: _t('CmsViewEditorContainer.pageExtensionsDefinitionHint')
+                                                                  }]}
                                                                   onSaveValues={()=>{
                                                                       location.href = location.href.split('#')[0]
                                                                   }}/>}

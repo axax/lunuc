@@ -289,7 +289,9 @@
         {
           "name": "pageExtensions",
           "type": "Object",
-          "hidden": true
+          "hidden": true,
+          "searchable": true,
+          "vagueSearchable": false
         },
         {
           "name": "ownerGroup",

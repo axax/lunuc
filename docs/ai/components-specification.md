@@ -1035,6 +1035,8 @@ A `SmartImage` whose media is a video renders a muted, looped `<video>` with a p
 
 **On the scope from the start:** `scope.data` (result of the dataResolver), `scope.props`, `scope.page` (`slug`, `lang`, `title`), `scope.user` (the login: `_id`, `username`, …; no `_id` = not logged in), `scope.params` (url parameters), `scope.hashParams`, `scope.pathname`, `scope.bindings` (form fields), `scope.parent`, `scope.root`. Only if the page has the setting "Load page options": `scope.PageOptions` (settings of the whole website, e.g. logo, colors) and `scope.PageExtensions` (field `pageExtensions` of this page: `seo`, `pwa`; `undefined` if there are none).
 
+**`pageExtensions` of a `CmsPage`** (JSON object, read / write it like other fields of the page): `pwa` = the page as installable app and entry of the app store: `{"name", "short_name", "color", "icon": {"_id", "name", "mimeType"} of a Media, "capability", "openStandalone"}`, only `name` is required. `seo` = additional SEO values, the fields are in `KeyValueGlobal` `PageExtensionsDefinition-<slug>`, else `-<first part of the slug>`, else `-default`. A write merges the first level only: send the complete `pwa` or `seo`, the other one stays. `{"pwa": null}` removes the app. Can be large on some pages: don't request it in lists without a filter.
+
 **Names that already exist** — declaring one of them at the top level of the script is a `SyntaxError` (use e.g. `rootEl` instead of `root`):
 `scope`, `root`, `parent`, `history`, `on`, `refresh`, `forceUpdate`, `serverMethod`, `clientQuery`, `getComponent`, `setKeyValue`, `getKeyValue`, `setLocal`, `getLocal`, `setStyle`, `addMetaTag`, `fetchMore`, `updateResolvedData`, `Util`, `DomUtil`, `_t`, `__this`.
 

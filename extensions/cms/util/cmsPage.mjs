@@ -301,6 +301,12 @@ export const getCmsPage = async ({db, context, headers, ...params}) => {
             if (!editmode) {
                 const result = cmsPages.results[0]
 
+                if (!result.loadPageOptions) {
+                    // only used with loadPageOptions or in the editor, can be large (seo texts):
+                    // not kept in the page cache
+                    delete result.pageExtensions
+                }
+
                 if (result.style) {
                     if (result.compress && !inEditor) {
                         // before preprocessCss on purpose: it strips all // lines and with

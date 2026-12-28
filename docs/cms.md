@@ -60,8 +60,9 @@ Field `pageExtensions` of the CmsPage, `{pwa, seo, …}`: `pwa` = the page as ap
 
 - Read: field `pageExtensions` of the query `cmsPage` (JSON string), not part of `meta`. Editors always get it, visitors only with `loadPageOptions` («Load page options») - it can be large. In the script of a page: `scope.PageExtensions` (object).
 - The values are shown read only in the editor: Development → tab `pageExtensions`. They are changed in the section SEO (`seo`) and with ⋮ → «Als App installieren» (`pwa`).
-- A write through `updateCmsPage` / `GenericResolver` merges the first level: `{seo}` keeps `pwa`. A key can't be deleted that way, an app is removed with `{pwa: {}}`.
-- The fields of the SEO form are still in `KeyValueGlobal` `PageExtensionsDefinition-<slug | first part of the slug | default>`.
+- Every write (editor, `GenericResolver`, MCP, import) merges the first level: `{seo}` keeps `pwa`. An extension is removed with `null` (`{pwa: null}`, stored as `{}`), leaving out the key changes nothing. Checked in the hooks `typeBeforeCreate` / `typeBeforeUpdate` (`normalizePageExtensions`).
+- MCP / AI: visible in `describeCollection`, read and written like other fields (`queryData` with `"fields": ["slug", "pageExtensions"]`, `updateEntity`).
+- The fields of the SEO form are still in `KeyValueGlobal` `PageExtensionsDefinition-<slug | first part of the slug | default>` (the first one that exists). Edit them in «Allgemeine Seiteneigenschaften» with the gear, below the definition of the PageOptions.
 - Not to be confused with `PageOptions-<first part of the slug>` (`KeyValueGlobal`): logo, colors … of a whole website.
 - Helpers for client and api: `util/pageExtensions.mjs`.
 - Until December 2026 the values were in `KeyValueGlobal` `PageExtensions-<slug>`. `util/migratePageExtensions.mjs` moves them when the api starts and keeps the old entry as `Migrated-PageExtensions-<slug>`.
