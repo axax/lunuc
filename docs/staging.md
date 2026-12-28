@@ -66,6 +66,7 @@ Hooks:
 
 ## What behaves differently in a version
 
+- CmsPages and Apis that come from lunuc.com (e.g. `core/dropdown`) can't be changed permanently in a version: the CronJob `LUNUC: Copy important db entries` discards their copies (`import-export.md`).
 - Hooks changed, created or deleted in a version run for requests of that version instead of the live hook. Effects outside the data (e.g. mails) still happen.
 - Frontend hooks and CronJob schedules are only registered after apply. «Run now» uses the data of the version.
 - The search shows live.

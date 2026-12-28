@@ -797,7 +797,11 @@ const sendFileFromTemplateDir = (req, res, urlPathname, headers, parsedUrl, host
 
         const sendContent = (data) => {
             const ext = path.extname(urlPathname).split('.')[1]
-            const mimeType = MimeType.detectByExtension(ext)
+            let mimeType = MimeType.detectByExtension(ext)
+            // templates are read as utf8 and sent as utf8: without charset browsers show broken umlauts (llms.txt)
+            if (mimeType.startsWith('text/') && !mimeType.includes('charset=')) {
+                mimeType += '; charset=utf-8'
+            }
 
             const content = replacePlaceholders(data, {
                 headers: req.headers,

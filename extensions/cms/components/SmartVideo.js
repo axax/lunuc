@@ -10,10 +10,28 @@ import {observeElement} from '../util/elementWatchUtil.mjs'
  - on unmount (navigation to another page) the download is aborted: removing the element
    alone does not stop it, the source has to be removed and load() called
  - without IntersectionObserver (very old browsers): plays immediately
+ - data-video-play="desktop" on an element around the video (option of the slider element): only the poster on small
+   screens (css variable --breakpoint-mobile of the page, see cmsDefaults.mjs, otherwise 600px), with data saver or a slow connection (navigator.connection, Safari and Firefox don't have it) and if the
+   visitor prefers reduced motion. The video is not loaded then. Not set (default): the video always plays
 
  One IntersectionObserver for all videos (pool of elementWatchUtil.mjs). The ref is a callback with cleanup (React 19 / Preact 11),
  defined on module level so it stays the same function and runs once per video element.
 */
+
+const DEFAULT_BREAKPOINT = '600px'
+
+const getMobileBreakpoint = (video) => {
+    const value = (window.getComputedStyle(video).getPropertyValue('--breakpoint-mobile') || '').trim()
+    // only a plain length works in a media query (no calc() or var())
+    return /^[\d.]+(px|r?em)$/.test(value) ? value : DEFAULT_BREAKPOINT
+}
+
+const showPosterOnly = (video) => {
+    if (!video.closest || !video.closest('[data-video-play="desktop"]')) return false
+    const connection = navigator.connection
+    return window.matchMedia(`(max-width: ${getMobileBreakpoint(video)}), (prefers-reduced-motion: reduce)`).matches ||
+        (!!connection && (!!connection.saveData || /2g|3g/.test(connection.effectiveType)))
+}
 
 const videoRef = (video) => {
     if (!video) return
@@ -22,6 +40,7 @@ const videoRef = (video) => {
     let active = false
     const play = () => {
         if (!active) {
+            if (showPosterOnly(video)) return
             active = true
             video.src = video.dataset.src
             video.preload = 'auto'

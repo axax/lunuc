@@ -71,6 +71,16 @@ Without the cli, in a browser with an admin session on the target host:
 
 Files from `dbscripts/` have no `_export-state.json`, so there is **no conflict check**: admin changes since the last export are overwritten. Run the export CronJob on the host afterwards, otherwise a later import reports conflicts.
 
+## Entries every installation gets from lunuc.com
+
+The CronJob `LUNUC: Copy important db entries` (`*/10 * * * *`) copies the shared entries from the database of lunuc.com into the one of the installation: static files (`robots.txt`, `llms.txt`, cli scripts), Apis (e.g. `sitemap.xml`), CronJobs (also itself), key values and CmsPages (`core/…`, `system/…`). The list is the constant `COLLECTIONS` at the top of its script.
+
+- **Change these entries only on lunuc.com.** A change on another installation is overwritten: at the next change on lunuc.com, at the latest by the full comparison once a day (`FULL_COMPARE_HOUR`). Don't push them from the files of a customer either.
+- One way, only new and changed entries (`modifiedAt`) are written. An entry removed from the list stays on the installations and is no longer updated.
+- Staging: copies of these CmsPages and Apis in a version are discarded (`DISCARD_IN_VERSIONS`), so staging shows the same as live. See `staging.md`.
+- `execfilter` excludes the source server and the development machines.
+- New shared page or Api: add the slug to `COLLECTIONS`. Site-specific entries don't belong there.
+
 ## Impex: declarative data import
 
 JSON files with operations, inspired by SAP Commerce. Impl. `api/util/impex.mjs`, page `system/impex`, CronJob `System: run impex` for `dbscripts/impex/`:

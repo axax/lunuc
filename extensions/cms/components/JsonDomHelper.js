@@ -80,6 +80,7 @@ const styleOptionFromString = (key, comp) => {
     }
 }
 import {_t} from '../../../util/i18n.mjs'
+import {readStoredIn, writeStoredIn} from '../util/elements/groupFieldStore.mjs'
 import {
     StyledInfoBox,
     StyledToolbarMenu,
@@ -3341,6 +3342,8 @@ class JsonDomHelper extends React.Component {
                                     const trKey = groupValue.trKey || (groupFieldOption.trKey + '-' + idx)
                                     groupFieldValue = this.props._scope.data.tr[trKey]
                                 }
+                            } else if (groupFieldOption.storeIn) {
+                                groupFieldValue = readStoredIn(groupValue, groupFieldOption, fieldKey)
                             } else {
                                 groupFieldValue = groupValue[fieldKey]
                             }
@@ -3589,6 +3592,7 @@ class JsonDomHelper extends React.Component {
                 })
 
                 Object.keys(groupKeyMap).forEach(groupKey=>{
+                    groupKeyMap[groupKey].forEach(groupData => writeStoredIn(groupData, currentElement.groupOptions[groupKey]))
                     setPropertyByPath(groupKeyMap[groupKey], groupKey, comp, '_')
                 })
             }

@@ -6,6 +6,8 @@ import {addLoremipsumPlugin} from './tinymce/loremipsum'
 import {addCleanHtmlPlugin} from './tinymce/cleanHtml'
 import {addAiAssistantPlugin} from './tinymce/aiAssistant'
 import {openWindow} from '../util/window'
+import {getThemeName} from './ui/impl/material/themeState'
+import {getThemeCssVars, isDarkTheme} from './ui/impl/material/themes'
 
 const {DEFAULT_LANGUAGE} = config
 
@@ -128,6 +130,19 @@ const alignFormat = (cls, textAlign) => [
     {selector: CELL_ALIGN_SELECTOR, styles: {textAlign}},
     {selector: ALIGN_SELECTOR, classes: cls}
 ]
+
+// class table-fit (see table_class_list): shown in the editor like on the page
+const CONTENT_STYLE = 'table.table-fit,table.table-fit col,table.table-fit td,table.table-fit th{width:auto !important;height:auto !important}'
+
+// writing area in the colors of a dark admin theme. Only in the editor, it is not saved with the content.
+// Text with a fixed black color (e.g. pasted from Word) would not be readable
+const BLACK_TEXT_SELECTOR = ['#000', '#000000', 'black', 'rgb(0, 0, 0)']
+    .map(c => `[style^="color: ${c};"],[style*="; color: ${c};"]`).join(',')
+const getDarkContentStyle = vars =>
+    `html{color-scheme:dark;background:${vars['--lunuc-bg']}}` +
+    `body{background:${vars['--lunuc-bg']};color:${vars['--lunuc-text']}}` +
+    `a{color:#8ab4f8}` +
+    `${BLACK_TEXT_SELECTOR},a.black{color:inherit !important}`
 
 class TinyEditor extends React.Component {
 
@@ -307,6 +322,7 @@ class TinyEditor extends React.Component {
     }
 
     buildConfig() {
+        const themeName = getThemeName(), dark = isDarkTheme(themeName)
         const ai = this.isAiEnabled()
         const toolbar = this.props.toolbar || (DEFAULT_TOOLBAR + (ai ? AI_TOOLBAR : ''))
 
@@ -341,6 +357,7 @@ class TinyEditor extends React.Component {
             branding: false,
             ...getUiLanguage(),
 
+            skin: dark ? 'oxide-dark' : 'oxide',
             height: this.getHeight(),
             min_height: 300,
             resize: true,
@@ -394,8 +411,7 @@ class TinyEditor extends React.Component {
             file_picker_types: 'file image media',
             file_picker_callback: (callback, value, meta) => this.filePicker(callback, value, meta),
             content_css: '/css/tinymce.css',
-            // class table-fit (see table_class_list): shown in the editor like on the page
-            content_style: 'table.table-fit,table.table-fit col,table.table-fit td,table.table-fit th{width:auto !important;height:auto !important}',
+            content_style: CONTENT_STYLE + (dark ? getDarkContentStyle(getThemeCssVars(themeName)) : ''),
 
             init_instance_callback: (editor) => {
 
@@ -405,6 +421,11 @@ class TinyEditor extends React.Component {
                 }
 
                 this.isEditorReady = true
+
+                if (dark && editor.getContainer()) {
+                    // colors of the AI sidebar (see tinymce/aiAssistant.js)
+                    editor.getContainer().classList.add('lai-dark')
+                }
 
                 // Apply whatever arrived while the script was loading or while
                 // we were waiting for the DOM element.

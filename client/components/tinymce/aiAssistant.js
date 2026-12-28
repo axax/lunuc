@@ -273,6 +273,18 @@ const STYLES = `
 .tox .lai-answer a{color:#207ab7;text-decoration:underline}.tox .lai-answer blockquote{border-left:3px solid #ccc;padding-left:8px;color:#555}
 .tox .lai-answer code{font-family:monospace;background:#eee;padding:0 3px;border-radius:3px}
 .tox .lai-think summary{display:list-item}
+.tox.lai-dark .lai{background:#222f3e;color:#e8ecf1}
+.tox.lai-dark .lai-head,.tox.lai-dark .lai-foot{border-color:#3d4d60}
+.tox.lai-dark .lai-model,.tox.lai-dark .lai-chip,.tox.lai-dark .lai-btn:not(.lai-btn--primary),.tox.lai-dark .lai-input-wrap{background:#2b3b4e;border-color:#4a5b70;color:#e8ecf1}
+.tox.lai-dark .lai-icon-btn:hover,.tox.lai-dark .lai-chip:hover,.tox.lai-dark .lai-btn:not(.lai-btn--primary):hover{background:#3a4b60}
+.tox.lai-dark .lai-chip:hover{border-color:#8ab4f8;color:#8ab4f8}
+.tox.lai-dark .lai-answer{background:#1b2633;border-color:#3d4d60}
+.tox.lai-dark .lai-answer pre,.tox.lai-dark .lai-answer code{background:#2b3b4e}
+.tox.lai-dark .lai-answer--error{background:#3a2226;border-color:#7a3b42;color:#ffb4ab}
+.tox.lai-dark .lai-ask{background:#38301c;border-color:#7a6632}
+.tox.lai-dark .lai-intro,.tox.lai-dark .lai-status,.tox.lai-dark .lai-tool,.tox.lai-dark .lai-think,.tox.lai-dark .lai-ctx,.tox.lai-dark .lai-answer blockquote{color:#a9b5c3}
+.tox.lai-dark .lai-answer a{color:#8ab4f8}
+.tox.lai-dark .lai-send:disabled{background:#3d5468}
 `
 
 const ensureStyles = () => {

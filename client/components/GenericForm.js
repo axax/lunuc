@@ -204,6 +204,58 @@ const StyledTabContainer = styled('div')(({ theme }) => ({
 // the form fields bring their own margin, so the panel only needs a little space below the tabs
 const TAB_PANEL_SX = {mt: 2, minHeight: '100%'}
 
+/*
+ * field.showIfMedia: {field: 'image', mimeType: 'video/'} - the field is only shown if the media selected in the other
+ * field has this mime type. In a group (keys !group!prop!index, e.g. the slides of a slider) the field of the same entry
+ */
+const isHiddenByMedia = (field, fieldKey, values) => {
+    if (!field.showIfMedia) return false
+    const {field: other, mimeType} = field.showIfMedia
+    const value = values[fieldKey.charAt(0) === '!' ? fieldKey.replace(/![^!]+(![^!]+)$/, (m, index) => '!' + other + index) : other]
+    const media = Array.isArray(value) ? value[0] : value
+    return !media || !isString(media.mimeType) || media.mimeType.indexOf(mimeType) !== 0
+}
+
+const hasFieldValue = value => {
+    if (value === undefined || value === null || value === '' || value === false) return false
+    if (Array.isArray(value)) return value.some(hasFieldValue)
+    if (value.constructor === Object) return Object.keys(value).some(k => k !== '_localized' && hasFieldValue(value[k]))
+    return true
+}
+
+const StyledExpandableTabs = styled(StyledTabContainer)({
+    backgroundColor: 'transparent',
+    marginBottom: '1rem'
+})
+
+/*
+ * Tabs inside of an expandable entry (field.expandableTab, e.g. the slides of a slider).
+ * A panel is mounted when its tab is opened for the first time, so e.g. a html editor is only loaded if needed.
+ * After that it stays mounted (hidden), an editor must not lose its last input when the tab is changed.
+ * tabs: [{name, fields, hasValue}], a dot marks the other tabs with content
+ */
+const ExpandableTabs = ({tabs}) => {
+    const [active, setActive] = React.useState(tabs[0].name)
+    const [opened, setOpened] = React.useState({[tabs[0].name]: true})
+    // a tab can disappear (field.uistate)
+    const current = tabs.some(tab => tab.name === active) ? active : tabs[0].name
+    return <StyledExpandableTabs>
+        <SimpleTabs value={current}
+                    onChange={(e, name) => {
+                        setActive(name)
+                        setOpened(Object.assign({}, opened, {[name]: true}))
+                    }}>
+            {tabs.map(tab => <SimpleTab key={tab.name}
+                                        value={tab.name}
+                                        label={_t(tab.name) + (tab.hasValue && tab.name !== current ? ' •' : '')}/>)}
+        </SimpleTabs>
+        {tabs.map(tab => (opened[tab.name] || tab.name === current) &&
+            <div key={tab.name}
+                 role="tabpanel"
+                 style={{display: tab.name === current ? 'block' : 'none', paddingTop: '1rem'}}>{tab.fields}</div>)}
+    </StyledExpandableTabs>
+}
+
 const StyledCmsEditorFrame = styled('div')(({theme}) => ({
     position: 'relative',
     display: 'flex',
@@ -1054,7 +1106,7 @@ class GenericForm extends React.Component {
         const {fields, primaryButton, caption, subForm} = this.props
         const fieldKeys = Object.keys(fields), formFields = [], tabs = [], formFieldsNoTabs = [], headerFields = []
 
-        let expandableField, expandableData, datePolyfill = false
+        let expandableField, expandableData, expandableTabs, datePolyfill = false
         const advancedToggles = {}
         for (let fieldIndex = 0; fieldIndex < fieldKeys.length; fieldIndex++) {
             const fieldKey = fieldKeys[fieldIndex],
@@ -1066,7 +1118,8 @@ class GenericForm extends React.Component {
             }
 
             if (!isFieldVisibleForCurrentUser(field) ||
-                (field.uistate && field.uistate.visible && matchExpr(field.uistate.visible, this.state.fields))){
+                (field.uistate && field.uistate.visible && matchExpr(field.uistate.visible, this.state.fields)) ||
+                isHiddenByMedia(field, fieldKey, this.state.fields)){
                 continue
             }
 
@@ -1116,12 +1169,24 @@ class GenericForm extends React.Component {
             } else if (field.expandable) {
                 expandableField = field
                 expandableData = currentFormFields = []
+                expandableTabs = []
             } else if (field.tab) {
                 let tab = this.getOrCreateTab(tabs, field)
                 currentFormFields = tab.fields
 
             } else if(field.noTab) {
                 currentFormFields = formFieldsNoTabs
+            }
+
+            if (expandableField && field.expandableTab) {
+                // fields of an expandable without expandableTab (e.g. the delete button) are shown below the tabs
+                let expandableTab = expandableTabs.find(t => t.name === field.expandableTab)
+                if (!expandableTab) {
+                    expandableTab = {name: field.expandableTab, fields: [], hasValue: false}
+                    expandableTabs.push(expandableTab)
+                }
+                expandableTab.hasValue = expandableTab.hasValue || hasFieldValue(value)
+                currentFormFields = expandableTab.fields
             }
 
             if (field.autoIncrement && !value) {
@@ -1289,7 +1354,8 @@ class GenericForm extends React.Component {
                                     this.setState({expanded: fieldKey})
                                 }}
                                 expanded={this.state.expanded === fieldKey}>
-                        {currentFormFields}
+                        {expandableTabs.length > 0 && <ExpandableTabs key="expandableTabs" tabs={expandableTabs}/>}
+                        {expandableData}
                     </Expandable></div></div>)
 
                 expandableField = null
@@ -2195,7 +2261,7 @@ class GenericForm extends React.Component {
                     }
                 }}
                 error={!!this.state.fieldErrors[fieldKey]}
-                helperText={this.state.fieldErrors[fieldKey]}
+                helperText={this.state.fieldErrors[fieldKey] || field.helperText}
                 onChange={this.handleInputChange}
                 sx={getSxProps(field,theme)}
                 fullWidth={field.fullWidth}

@@ -360,7 +360,7 @@ class JsonDom extends React.Component {
                     media = <SmartVideo key={'video-' + props._key + imageData.src}
                                         src={imageData.src}
                                         width={imageData.width} height={imageData.height}
-                                        poster={location.origin + imageData.posterSrc}/>
+                                        poster={(/^https?:/.test(imageData.posterSrc) ? '' : location.origin) + imageData.posterSrc}/>
                 } else {
                     const Tag = tagName || 'img'
                     // decoding async: the image is decoded off the main thread. Before props, so a

@@ -939,6 +939,8 @@ The embedded component brings its own `template`, `script`, `serverScript`, `sty
 
 Constructs not covered above: a dynamic tag name, `this.serverMethod()` (in a template always with `this.`; it shows `...` until the result arrives as text), and `SmartImage`.
 
+A `SmartImage` whose media is a video renders a muted, looped `<video>` with a poster (first frame, or the image in `poster` of the media value: `{_id, name, mimeType, poster: {_id, name, mimeType}}`, in the slider element chosen per slide). With `data-video-play="desktop"` on an element around it (option of the slider element) only the poster is shown on small screens (up to `--breakpoint-mobile` of the page, otherwise 600px), with data saver / a slow connection and with reduced motion, the video is not loaded. Style `video` like `img`, it is a different tag.
+
 ```json
 [
   {

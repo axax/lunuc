@@ -1054,26 +1054,55 @@ export const buildBaseElements = () => [
                 image: {
                     tab: SLIDES_TAB,
                     expandable: _t('elements.slide'),
+                    // tabs inside of the slide, the html editor is only loaded when its tab is opened
+                    expandableTab: 'elements.slide.mediaTab',
                     fullWidth: true,
                     value: '',
-                    label: _t('elements.image'),
+                    label: _t('elements.slide.media'),
                     uitype: 'type_picker',
                     type: 'Media',
                     filter: 'mimeType=~video|image',
                     projection: MEDIA_PROJECTION
                 },
-                link: {tab: SLIDES_TAB, label: _t('elements.link'), fullWidth: true},
+                // stored inside of the video (see groupFieldStore.mjs), so it also works for existing sliders
+                poster: {
+                    tab: SLIDES_TAB,
+                    expandableTab: 'elements.slide.mediaTab',
+                    storeIn: 'image',
+                    showIfMedia: {field: 'image', mimeType: 'video/'},
+                    fullWidth: true,
+                    label: _t('elements.slide.poster'),
+                    helperText: _t('elements.slide.posterHint'),
+                    uitype: 'type_picker',
+                    type: 'Media',
+                    filter: 'mimeType=image',
+                    projection: MEDIA_PROJECTION
+                },
+                link: {
+                    tab: SLIDES_TAB,
+                    expandableTab: 'elements.slide.mediaTab',
+                    label: _t('elements.link'),
+                    fullWidth: true
+                },
                 title: {
                     tab: SLIDES_TAB,
+                    expandableTab: 'elements.slide.textTab',
                     label: _t('elements.title'),
                     fullWidth: true,
                     replaceBreaks: true,
                     uitype: 'textarea',
                     localized: true
                 },
-                text: {tab: SLIDES_TAB, label: _t('elements.text'), uitype: 'html', localized: true},
+                text: {
+                    tab: SLIDES_TAB,
+                    expandableTab: 'elements.slide.textTab',
+                    label: _t('elements.text'),
+                    uitype: 'html',
+                    localized: true
+                },
                 timeout: {
                     tab: SLIDES_TAB,
+                    expandableTab: 'elements.slide.optionsTab',
                     label: _t('elements.slider.timeout'),
                     fullWidth: true,
                     expandable: false
@@ -1081,13 +1110,23 @@ export const buildBaseElements = () => [
             }
         },
         // main options first in their tab (see arrangeElementOptions in index.mjs)
-        optionOrder: ['p_data-slide-timeout', '$set_0_chunk', '$set_0_chunkOptions_randomize', '$set_0_chunkOptions_fill'],
+        optionOrder: ['p_data-slide-timeout', 'p_data-video-play', '$set_0_chunk', '$set_0_chunkOptions_randomize', '$set_0_chunkOptions_fill'],
         options: {
             ['p_data-slide-timeout']: {
                 tab: DEFAULT_TAB,
                 value: '7000',
                 label: _t('elements.slider.timeout'),
                 fullWidth: false
+            },
+            // read by SmartVideo.js
+            ['p_data-video-play']: {
+                tab: DEFAULT_TAB,
+                label: _t('elements.slider.videoPlay'),
+                fullWidth: true,
+                enum: [
+                    {value: '', name: _t('elements.slider.videoPlayAlways')},
+                    {value: 'desktop', name: _t('elements.slider.videoPlayDesktop')}
+                ]
             },
             'p_style@timeout': {
                 value: '7000',

@@ -406,7 +406,9 @@ const Util = {
                 time: options.posterTime || 0,
                 size: `${data.width}x?`
             }
-            data.posterSrc = `${data.src}?transcode=${encodeURIComponent(JSON.stringify({screenshot}))}&ext=jpg`
+            // poster chosen in the editor (image.poster, e.g. slider), otherwise a frame of the video
+            const poster = image.poster && Util.getImageObject(image.poster, {webp: true, noenlarge: true, resize: {width: data.width}}).src
+            data.posterSrc = poster || `${data.src}?transcode=${encodeURIComponent(JSON.stringify({screenshot}))}&ext=jpg`
             if (options.videoTranscode) {
                 params.push(`transcode=${options.videoTranscode}`, 'ext=mp4')
             }
