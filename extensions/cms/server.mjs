@@ -23,7 +23,6 @@ import {getCmsPage, getCmsPageCacheClearKeys} from './util/cmsPage.mjs'
 import {resolveData} from './util/dataResolver.mjs'
 import {registerTypeFiles} from '../../api/util/typeFiles.mjs'
 import {cmsPageTypeFilesHandler} from './util/cmsPageFilesServer.mjs'
-import {migratePageExtensions} from './util/migratePageExtensions.mjs'
 import {normalizePageExtensions} from './util/pageExtensions.mjs'
 import {registerCmsPageWriteCheck} from './util/serverCodeAccess.mjs'
 import {PAGE_APP_MANIFEST_PATH, PAGE_APPS_PATH, getPageApp, createPageAppManifest} from './util/pageApp.mjs'
@@ -84,11 +83,6 @@ Hook.on(['typeCreated_CmsPage', 'typeCloned_CmsPage', 'typeUpdated_CmsPage'], as
     }
 })
 Hook.on('typeDeleted_CmsPage', ({deletedDocuments}) => clearCachedPages(deletedDocuments.map(page => page.slug)))
-
-// PageExtensions-<slug> (KeyValueGlobal) -> field pageExtensions of the page. Only finds something once
-Hook.on('dbready', ({db}) => {
-    migratePageExtensions(db).catch(e => console.error('migratePageExtensions', e))
-})
 
 // the same for every way of writing (editor, MCP / AI, import)
 Hook.on(['typeBeforeCreate', 'typeBeforeUpdate'], ({type, data}) => {

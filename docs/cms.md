@@ -65,7 +65,6 @@ Field `pageExtensions` of the CmsPage, `{pwa, seo, …}`: `pwa` = the page as ap
 - The fields of the SEO form are still in `KeyValueGlobal` `PageExtensionsDefinition-<slug | first part of the slug | default>` (the first one that exists). Edit them in «Allgemeine Seiteneigenschaften» with the gear, below the definition of the PageOptions.
 - Not to be confused with `PageOptions-<first part of the slug>` (`KeyValueGlobal`): logo, colors … of a whole website.
 - Helpers for client and api: `util/pageExtensions.mjs`.
-- Until December 2026 the values were in `KeyValueGlobal` `PageExtensions-<slug>`. `util/migratePageExtensions.mjs` moves them when the api starts and keeps the old entry as `Migrated-PageExtensions-<slug>`.
 
 ## Main image (LCP) and preloads
 
