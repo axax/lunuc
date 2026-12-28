@@ -14,6 +14,24 @@ export const DEV_PANEL_MOD_LABEL = isMac ? '⌥' : 'Alt+'
 const SEARCH_LABEL = isMac ? '⇧⌘F' : 'Ctrl+Shift+F'
 const MAX_SEARCH_RESULTS = 300
 
+// width of the soft edge that shows that there are more tabs
+const TAB_FADE = 24
+
+// estimated width of the tab bar with all labels (12px monospace, padding and icon of a tab, actions on the right)
+const getFullTabsWidth = (files) => files.reduce((sum, file) => sum + file.label.length * 7.3 + 47, 70)
+
+const isEmptyFile = (file) => {
+    const value = file.getText && file.getText()
+    if (!value) {
+        return true
+    }
+    if (typeof value !== 'string') {
+        return typeof value === 'object' && Object.keys(value).length === 0
+    }
+    // long texts are not checked (this runs on every render)
+    return value.length < 20 && /^(\{\s*}|\[\s*]|null)?$/.test(value.trim())
+}
+
 const StyledRoot = styled('div')(({theme}) => ({
     display: 'flex',
     flexDirection: 'column',
@@ -26,18 +44,32 @@ const StyledTabBar = styled('div')(({theme}) => ({
     display: 'flex',
     alignItems: 'stretch',
     flex: '0 0 auto',
+    containerType: 'inline-size',
     background: theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.03)',
     borderBottom: '1px solid ' + theme.palette.divider
 }))
 
-const StyledTabs = styled('div')({
+// too narrow for all labels: only the selected tab keeps its label, the others show their icon
+// data-fade-start / data-fade-end are set in updateTabFade
+const StyledTabs = styled('div')(({fullWidth}) => ({
     display: 'flex',
     flex: '1 1 auto',
+    minWidth: 0,
     overflowX: 'auto',
-    scrollbarWidth: 'thin'
-})
+    scrollbarWidth: 'thin',
+    '--fade-start': '0px',
+    '--fade-end': '0px',
+    '&[data-fade-start]': {'--fade-start': TAB_FADE + 'px'},
+    '&[data-fade-end]': {'--fade-end': TAB_FADE + 'px'},
+    '&[data-fade-start], &[data-fade-end]': {
+        maskImage: 'linear-gradient(to right, transparent, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent)'
+    },
+    [`@container (max-width: ${Math.ceil(fullWidth)}px)`]: {
+        '[aria-selected="false"] > span': {display: 'none'}
+    }
+}))
 
-const StyledTab = styled('button')(({theme, active}) => ({
+const StyledTab = styled('button')(({theme, active, empty}) => ({
     display: 'flex',
     alignItems: 'center',
     gap: '6px',
@@ -62,7 +94,9 @@ const StyledTab = styled('button')(({theme, active}) => ({
     svg: {
         fontSize: '16px',
         opacity: active ? 1 : 0.7
-    }
+    },
+    // file without content
+    '& > svg, & > span': empty && !active ? {opacity: 0.4} : {}
 }))
 
 const StyledActions = styled('div')(({theme}) => ({
@@ -188,6 +222,7 @@ class CmsDevPanel extends React.Component {
     constructor(props) {
         super(props)
         this.contentRef = React.createRef()
+        this.tabsRef = React.createRef()
         this.searchInputRef = React.createRef()
         this.state = {
             mounted: {[this.getActiveKey(props)]: true},
@@ -215,7 +250,13 @@ class CmsDevPanel extends React.Component {
 
     componentDidMount() {
         if (typeof ResizeObserver !== 'undefined' && this.contentRef.current) {
-            this._resizeObserver = new ResizeObserver(() => this.scheduleFit())
+            this._resizeObserver = new ResizeObserver(entries => {
+                if (entries.some(entry => entry.target === this.tabsRef.current)) {
+                    this.showActiveTab()
+                }
+                this.scheduleFit()
+            })
+            this._resizeObserver.observe(this.tabsRef.current)
             this._resizeObserver.observe(this.contentRef.current)
             Array.prototype.forEach.call(this.contentRef.current.children, el => this._resizeObserver.observe(el))
         }
@@ -242,6 +283,7 @@ class CmsDevPanel extends React.Component {
             Array.prototype.forEach.call(this.contentRef.current.children, el => this._resizeObserver.observe(el))
         }
         if (this.getActiveKey(prevProps) !== this.getActiveKey()) {
+            this.showActiveTab()
             this.scheduleFit()
             // also when the file was changed with a shortcut
             this.focusEditor()
@@ -259,6 +301,32 @@ class CmsDevPanel extends React.Component {
         clearTimeout(this._fitTimeout)
         clearTimeout(this._focusTimeout)
         clearTimeout(this._openTimeout)
+    }
+
+    // scrolls the selected tab into view (e.g. after Alt+7), only the tab bar and never a parent
+    showActiveTab() {
+        const tabs = this.tabsRef.current
+        const tab = tabs && tabs.querySelector('[aria-selected="true"]')
+        if (!tab) {
+            return
+        }
+        const outer = tabs.getBoundingClientRect(), inner = tab.getBoundingClientRect()
+        const before = inner.left - outer.left - TAB_FADE, after = inner.right - outer.right + TAB_FADE
+        if (before < 0) {
+            tabs.scrollLeft += before
+        } else if (after > 0) {
+            tabs.scrollLeft += Math.min(after, before)
+        }
+        this.updateTabFade()
+    }
+
+    // directly on the element: scrolling must not render the panel
+    updateTabFade = () => {
+        const tabs = this.tabsRef.current
+        if (tabs) {
+            tabs.toggleAttribute('data-fade-start', tabs.scrollLeft > 1)
+            tabs.toggleAttribute('data-fade-end', tabs.scrollWidth - tabs.clientWidth - tabs.scrollLeft > 1)
+        }
     }
 
     scheduleFit = () => {
@@ -524,15 +592,19 @@ class CmsDevPanel extends React.Component {
 
         return <StyledRoot data-dev-panel="true">
             <StyledTabBar>
-                <StyledTabs role="tablist">
+                <StyledTabs role="tablist" ref={this.tabsRef} fullWidth={getFullTabsWidth(files)}
+                            onScroll={this.updateTabFade}>
                     {files.map((file, i) => {
                         const Icon = getIconByKey(file.icon)
-                        return <Tooltip key={file.key} placement="bottom" enterDelay={600}
-                                        title={(file.title || file.label) + (i < 9 ? ` (${DEV_PANEL_MOD_LABEL}${i + 1})` : '')}>
-                            <StyledTab role="tab" type="button" active={file.key === active}
+                        const empty = isEmptyFile(file)
+                        // on top: the tooltip must not cover the first lines of the code
+                        return <Tooltip key={file.key} placement="top" enterDelay={600}
+                                        title={file.label + (empty ? ` – ${_t('CmsDevPanel.empty')}` : '') +
+                                            (i < 9 ? ` (${DEV_PANEL_MOD_LABEL}${i + 1})` : '')}>
+                            <StyledTab role="tab" type="button" active={file.key === active} empty={empty}
                                        aria-selected={file.key === active}
                                        onClick={() => this.selectFile(file.key)}>
-                                {Icon && <Icon/>}{file.label}
+                                {Icon && <Icon/>}<span>{file.label}</span>
                             </StyledTab>
                         </Tooltip>
                     })}
