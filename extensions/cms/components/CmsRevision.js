@@ -369,6 +369,7 @@ function CmsRevisionDialog(props) {
             style: values.style,
             uniqueStyle: cmsPage.uniqueStyle,
             meta: cmsPage.meta,
+            pageExtensions: cmsPage.pageExtensions,
             resolvedData: resolvedDataForState(values, cmsPage),
             parseResolvedData: cmsPage.parseResolvedData,
             resources: cmsPage.resources,

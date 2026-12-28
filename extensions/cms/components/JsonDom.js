@@ -1584,7 +1584,10 @@ class JsonDom extends React.Component {
             if (props.meta) {
                 const meta = isString(props.meta) ? JSON.parse(props.meta) : props.meta
                 scope.PageOptions = meta.PageOptions
-                scope.PageExtensions = meta.PageExtensions
+            }
+            if (props.pageExtensions) {
+                // json string from the server, object from the editor
+                scope.PageExtensions = isString(props.pageExtensions) ? JSON.parse(props.pageExtensions) : props.pageExtensions
             }
             if (!scope.PageOptions) {
                 scope.PageOptions = {}

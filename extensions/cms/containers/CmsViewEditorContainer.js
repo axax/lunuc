@@ -75,6 +75,7 @@ import CmsPageOptions from '../components/CmsPageOptions'
 import CmsPageSeo from '../components/CmsPageSeo'
 import CmsPageAppDialog from '../components/CmsPageAppDialog'
 import {getPageApp} from '../util/pageApp.mjs'
+import {parsePageExtensions, mergePageExtensions} from '../util/pageExtensions.mjs'
 import InstallDesktopIcon from '@mui/icons-material/InstallDesktop'
 import CmsTranslationsDialog from '../components/CmsTranslationsDialog'
 import CmsStructureTree from '../components/CmsStructureTree'
@@ -323,7 +324,8 @@ class CmsViewEditorContainer extends React.Component {
             ssrStyle,
             publicEdit,
             compress,
-            meta
+            meta,
+            pageExtensions
         } = props.cmsPage || {}
 
         const result = {
@@ -338,6 +340,8 @@ class CmsViewEditorContainer extends React.Component {
             scriptChangeCount:0,
             serverScriptChangeCount:0,
             dataResolverChangeCount:0,
+            pageExtensionsChangeCount:0,
+            PageExtensions: parsePageExtensions(pageExtensions) || {},
             resources,
             script,
             style,
@@ -364,7 +368,6 @@ class CmsViewEditorContainer extends React.Component {
             result.EditorPageOptions = metaJson.EditorPageOptions
             result.PageOptions = metaJson.PageOptions
             result.PageExtensionsDefinition = metaJson.PageExtensionsDefinition
-            result.PageExtensions = metaJson.PageExtensions
 
         }
         if (!result.EditorOptions) {
@@ -377,9 +380,6 @@ class CmsViewEditorContainer extends React.Component {
         }
         if (!result.PageExtensionsDefinition) {
             result.PageExtensionsDefinition = {}
-        }
-        if (!result.PageExtensions) {
-            result.PageExtensions = {}
         }
 
 
@@ -1128,6 +1128,7 @@ class CmsViewEditorContainer extends React.Component {
             state.styleChangeCount !== this.state.styleChangeCount ||
             state.scriptChangeCount !== this.state.scriptChangeCount ||
             state.serverScriptChangeCount !== this.state.serverScriptChangeCount ||
+            state.pageExtensionsChangeCount !== this.state.pageExtensionsChangeCount ||
             state.cmsConflict !== this.state.cmsConflict ||
             state.cmsDraft !== this.state.cmsDraft ||
             state.translationsDialog !== this.state.translationsDialog ||
@@ -1179,7 +1180,7 @@ class CmsViewEditorContainer extends React.Component {
         const isSmallScreen = window.innerWidth < 1000
 
         // extend with value from state because they are more update to date
-        const cmsPageWithState = Object.assign({}, cmsPage, {script, style, template, meta: {PageOptions, PageExtensions}})
+        const cmsPageWithState = Object.assign({}, cmsPage, {script, style, template, meta: {PageOptions}, pageExtensions: PageExtensions})
 
         // no console.log here: with the console tab open (ConsoleCapture) every log is a state update
         // of another component during this render (react warning, additional render per render)
@@ -2465,9 +2466,10 @@ class CmsViewEditorContainer extends React.Component {
     // The server merges it into the stored ones, the other extensions are neither sent nor changed
     savePageExtensions = (changed) => {
         const {cmsPage} = this.props
-        const PageExtensions = Object.assign(this.state.PageExtensions, changed)
-        // before the save: its cache update keeps the meta of the cached page
-        this.updateCachedMeta({PageExtensions})
+        this.setState(({PageExtensions, pageExtensionsChangeCount}) => ({
+            PageExtensions: {...PageExtensions, ...changed},
+            pageExtensionsChangeCount: pageExtensionsChangeCount + 1
+        }))
         const result = this.props.updateCmsPage({
             _id: cmsPage._id,
             slug: cmsPage.slug,
@@ -2704,13 +2706,33 @@ class CmsViewEditorContainer extends React.Component {
                                       onScroll={this.handleSettingChange.bind(this, 'manualScroll', true)}
                                       scrollPosition={EditorPageOptions.manualScroll}
                                       onChange={this.setCmsPageValue.bind(this, {key: 'manual', timeoutSetState: 500, timeoutUpdate: 5000})}>{manual}</CodeEditor>
+        }, {
+            // read only: changed in the SEO section and in "Install as app" (CmsPageSeo, CmsPageAppDialog)
+            key: 'pageExtensions', id: 'pageExtensionsExpandable', label: 'pageExtensions', title: _t('CmsViewEditorContainer.pageExtensions'), icon: 'widgets',
+            getText: () => this.getPageExtensionsText(),
+            render: () => <>
+                <div style={{padding: '8px 12px', fontSize: '12px'}}>{_t('CmsViewEditorContainer.pageExtensionsHint')}</div>
+                <CodeEditor lineNumbers
+                            readOnly
+                            identifier={`pageExtensions-${cmsPage._id}-${this.state.pageExtensionsChangeCount}`}
+                            type="json">{this.getPageExtensionsText()}</CodeEditor>
+            </>
         })
         return files
     }
 
+    // formatted only once per change: the seo values can be large and the panel is rendered often
+    getPageExtensionsText() {
+        const {PageExtensions} = this.state
+        if (!this._pageExtensionsText || this._pageExtensionsText.value !== PageExtensions) {
+            this._pageExtensionsText = {value: PageExtensions, text: JSON.stringify(PageExtensions, null, 2)}
+        }
+        return this._pageExtensionsText.text
+    }
+
     // same order as getDevFiles (Alt+1…9)
     getDevFileKeys() {
-        const keys = ['template', 'script', 'style', 'resources', 'manual']
+        const keys = ['template', 'script', 'style', 'resources', 'manual', 'pageExtensions']
         if (Util.hasCapability(this.props.user, CAPABILITY_MANAGE_CMS_SERVER_CODE)) {
             keys.unshift('dataResolver', 'serverScript')
         }
@@ -2951,6 +2973,9 @@ const CmsViewEditorContainerWithGql = compose(
                             ...rest,
                             modifiedAt: new Date().getTime() + ''
                         }
+                        if (rest.pageExtensions) {
+                            newData.pageExtensions = mergePageExtensions(data.cmsPage.pageExtensions, rest.pageExtensions)
+                        }
                         if (realSlug) {
                             newData.realSlug = realSlug
                         }
@@ -3001,6 +3026,11 @@ const CmsViewEditorContainerWithGql = compose(
                                 ...rest,
                                 modifiedAt: updateCmsPage.modifiedAt,
                                 status: updateCmsPage.status
+                            }
+
+                            // only the changed extensions were sent
+                            if (rest.pageExtensions) {
+                                newData.pageExtensions = mergePageExtensions(data.cmsPage.pageExtensions, rest.pageExtensions)
                             }
 
                             // update resolvedData

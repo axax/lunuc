@@ -117,6 +117,7 @@ class CmsViewContainer extends React.Component {
             updateResolvedData={updateResolvedData}
             template={cmsPage.template}
             meta={cmsPage.meta}
+            pageExtensions={cmsPage.pageExtensions}
             script={cmsPage.script}
             style={cmsPage.style}
             ssrStyle={cmsPage.ssrStyle}

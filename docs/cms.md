@@ -56,11 +56,14 @@ The api server keeps a loaded page in memory for 24h (`extensions/cms/util/cmsPa
 
 ## Settings of a page: `pageExtensions`
 
-Field `pageExtensions` of the CmsPage, `{pwa, seo, …}`: `pwa` = the page as app («Als App installieren», `util/pageApp.mjs`), `seo` = additional SEO values. It is part of the page, so it is copied, renamed, exported and deleted with it. In the script of a page: `scope.PageExtensions` (only with `loadPageOptions`).
+Field `pageExtensions` of the CmsPage, `{pwa, seo, …}`: `pwa` = the page as app («Als App installieren», `util/pageApp.mjs`), `seo` = additional SEO values. It is part of the page, so it is copied, renamed, exported and deleted with it.
 
+- Read: field `pageExtensions` of the query `cmsPage` (JSON string), not part of `meta`. Editors always get it, visitors only with `loadPageOptions` («Load page options») - it can be large. In the script of a page: `scope.PageExtensions` (object).
+- The values are shown read only in the editor: Development → tab `pageExtensions`. They are changed in the section SEO (`seo`) and with ⋮ → «Als App installieren» (`pwa`).
 - A write through `updateCmsPage` / `GenericResolver` merges the first level: `{seo}` keeps `pwa`. A key can't be deleted that way, an app is removed with `{pwa: {}}`.
 - The fields of the SEO form are still in `KeyValueGlobal` `PageExtensionsDefinition-<slug | first part of the slug | default>`.
 - Not to be confused with `PageOptions-<first part of the slug>` (`KeyValueGlobal`): logo, colors … of a whole website.
+- Helpers for client and api: `util/pageExtensions.mjs`.
 - Until December 2026 the values were in `KeyValueGlobal` `PageExtensions-<slug>`. `util/migratePageExtensions.mjs` moves them when the api starts and keeps the old entry as `Migrated-PageExtensions-<slug>`.
 
 ## Main image (LCP) and preloads

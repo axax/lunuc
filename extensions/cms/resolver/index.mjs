@@ -63,6 +63,7 @@ import {userHasAccessToObject} from '../../../api/util/access.mjs'
 import {getCmsPagesForExport, createCmsPagesZip, readCmsPagesZip, importCmsPageFiles} from '../util/cmsPageFilesServer.mjs'
 import {takeZipBaseline} from '../../../api/util/exportState.mjs'
 import {getPageApp} from '../util/pageApp.mjs'
+import {parsePageExtensions, stringifyPageExtensions} from '../util/pageExtensions.mjs'
 import {findCmsIncludes, cmsPageForInclude, MAX_INCLUDE_DEPTH, MAX_INCLUDES} from '../util/cmsIncludes.mjs'
 
 
@@ -84,10 +85,6 @@ const createScopeForDataResolver = (query, _props) => {
 }
 
 
-// pageExtensions of a page: object, sent as json string by the client
-const parsePageExtensions = (pageExtensions) =>
-    typeof pageExtensions === 'string' ? parseOrElse(pageExtensions, undefined) : pageExtensions
-
 // values to write: always a plain object, so GenericResolver merges them into the existing extensions
 // (a save of the app keeps the seo values and the other way round)
 const checkPageExtensions = (values) => {
@@ -96,20 +93,21 @@ const checkPageExtensions = (values) => {
         return
     }
     values.pageExtensions = parsePageExtensions(values.pageExtensions)
-    if (!values.pageExtensions || values.pageExtensions.constructor !== Object) {
+    if (!values.pageExtensions) {
         throw new Error('pageExtensions must be a JSON object')
     }
 }
 
-const setPageOptionsAsMeta = async (db, context, result, pageExtensions)=>{
+// settings for the script of the page (scope.PageOptions, scope.PageExtensions), only with loadPageOptions
+const setPageOptions = async (db, context, result, pageExtensions)=>{
     const pageName = result.realSlug.split('/')[0]
     const pageOptions = await Util.keyValueGlobalMap(db, context, ['PageOptions-' + pageName], {parse: true})
 
     const meta = {
-        PageOptions: pageOptions['PageOptions-' + pageName],
-        PageExtensions: parsePageExtensions(pageExtensions)
+        PageOptions: pageOptions['PageOptions-' + pageName]
     }
     result.meta = JSON.stringify(meta)
+    result.pageExtensions = stringifyPageExtensions(pageExtensions)
 }
 
 const globalScope = {}
@@ -452,13 +450,13 @@ export default db => ({
                         EditorOptions: editorOptions[settingKeyPrefix],
                         PageExtensionsDefinition: globalOptions['PageExtensionsDefinition-' + result.realSlug] ||
                             globalOptions['PageExtensionsDefinition-' + pageName] ||
-                            globalOptions['PageExtensionsDefinition-default'],
-                        PageExtensions: parsePageExtensions(pageExtensions)
+                            globalOptions['PageExtensionsDefinition-default']
                     }
 
                     result.meta = JSON.stringify(pageDataMeta)
+                    result.pageExtensions = stringifyPageExtensions(pageExtensions)
                 }else if( loadPageOptions ){
-                    await setPageOptionsAsMeta(db, context, result, pageExtensions)
+                    await setPageOptions(db, context, result, pageExtensions)
                 }
 
                 if (userHasRightsToChangePage) {
@@ -478,7 +476,7 @@ export default db => ({
                     result.description = {[context.lang]: description[context.lang]}
                 }
                 if( loadPageOptions ){
-                    await setPageOptionsAsMeta(db, context, result, pageExtensions)
+                    await setPageOptions(db, context, result, pageExtensions)
                 }
             }
 
