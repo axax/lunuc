@@ -64,6 +64,7 @@ import {parseOrElse} from '../util/json.mjs'
 import {isFieldVisibleForCurrentUser} from '../util/user.mjs'
 import BulkEdit from '../components/BulkEdit'
 import JsonViewer from "../../extensions/cms/components/JsonViewer";
+import StagingBanner from '../components/layout/StagingBanner'
 import SearchHistoryPopper from '../components/SearchHistoryPopper'
 import {addToSearchHistory} from '../util/searchHistory.mjs'
 import {
@@ -967,6 +968,9 @@ class TypesContainer extends React.Component {
                             gutterBottom>{title || this.pageParams.title}</Typography>,
             description ?
                 <Typography key="typeDescription" variant="subtitle1" gutterBottom>{description}</Typography> : null,
+            // only where content of staging is edited: not for types without versions, pickers and lists embedded in a page
+            this.types[type].collectionClonable && !this.pageParams.opener && title !== false ?
+                <StagingBanner key="stagingBanner"/> : null,
             <div key="typeHeader">
                 <Row spacing={2}>
                     {!fixType &&

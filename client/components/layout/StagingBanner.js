@@ -20,7 +20,7 @@ export const StagingMenuIcon = () => {
 }
 
 /*
- * Above the content of every admin page:
+ * Above the lists of types with versions (pages, medias, ... see TypesContainer), where the content is edited:
  * - in a version of the data (staging): that visitors don't see the changes and how they get live
  * - live is read only: where to edit instead
  * - live, with changes on staging that are not live yet: that there are some
@@ -30,8 +30,8 @@ export const StagingMenuIcon = () => {
 const StagingBanner = () => {
     const {version, protectedFor} = React.useSyncExternalStore(subscribeDataVersion, getDataVersionState, getDataVersionState)
     const count = useOpenChangesCount()
-    // the staging overview explains itself, and in an iframe (LunucOS) the page around it shows the version
-    if ((!version && !protectedFor && !count) || window.top !== window || window.location.pathname === STAGING_URL) {
+    // in an iframe (LunucOS) the page around it shows the version
+    if ((!version && !protectedFor && !count) || window.top !== window) {
         return null
     }
     const tr = key => _t('StagingBanner.' + key, {count})
@@ -43,7 +43,7 @@ const StagingBanner = () => {
 
     return <Box role="status" sx={{
         display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 2, mb: 3, px: 2, py: 1.5,
-        borderRadius: 2, border: '1px solid', borderLeftWidth: 6,
+        borderRadius: 2, border: '1px solid',
         borderColor: version ? '#f59e0b' : '#7dd3fc',
         bgcolor: version ? 'rgba(245,158,11,0.12)' : 'rgba(125,211,252,0.15)'
     }}>

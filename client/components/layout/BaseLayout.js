@@ -45,7 +45,7 @@ import GlobalSearch from './GlobalSearch'
 import CommandPalette, {openCommandPalette} from './CommandPalette'
 import UserMenu from './UserMenu'
 import NotificationBell from './NotificationBell'
-import StagingBanner, {StagingMenuIcon} from './StagingBanner'
+import {StagingMenuIcon} from './StagingBanner'
 import {getOpenChanges, loadOpenChanges, subscribeOpenChanges} from '../../util/openChanges.mjs'
 import {getDataVersionState, subscribeDataVersion} from '../../util/dataVersion.mjs'
 import Util from "../../util/index.mjs";
@@ -453,7 +453,6 @@ const BaseLayout = props => {
             {<ErrorHandler/>}
             {!userKeys.loading && <NotificationHandler/>}
             {!userKeys.loading && <NetworkStatusHandler/>}
-            <StagingBanner/>
             {children}
         </ResponsiveDrawerLayout>
         {user.isAuthenticated && <CommandPalette menuItems={menuItems}/>}
