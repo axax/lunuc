@@ -54,6 +54,15 @@ The api server keeps a loaded page in memory for 24h (`extensions/cms/util/cmsPa
 - Other servers with the same database compare a cached page with `modifiedAt` in the database, at most once a minute and in the background (`cachedPageCheck.mjs`): the first request after a change may still get the old page.
 - A script that writes directly to the collection must set `modifiedAt`, otherwise nobody notices the change.
 
+## Settings of a page: `pageExtensions`
+
+Field `pageExtensions` of the CmsPage, `{pwa, seo, …}`: `pwa` = the page as app («Als App installieren», `util/pageApp.mjs`), `seo` = additional SEO values. It is part of the page, so it is copied, renamed, exported and deleted with it. In the script of a page: `scope.PageExtensions` (only with `loadPageOptions`).
+
+- A write through `updateCmsPage` / `GenericResolver` merges the first level: `{seo}` keeps `pwa`. A key can't be deleted that way, an app is removed with `{pwa: {}}`.
+- The fields of the SEO form are still in `KeyValueGlobal` `PageExtensionsDefinition-<slug | first part of the slug | default>`.
+- Not to be confused with `PageOptions-<first part of the slug>` (`KeyValueGlobal`): logo, colors … of a whole website.
+- Until December 2026 the values were in `KeyValueGlobal` `PageExtensions-<slug>`. `util/migratePageExtensions.mjs` moves them when the api starts and keeps the old entry as `Migrated-PageExtensions-<slug>`.
+
 ## Main image (LCP) and preloads
 
 - Mark the main image above the fold: `{"t": "SmartImage", "p": {"src": "…", "fetchpriority": "high", "options": {…}}}`. It loads at once, and the server puts a matching preload into the head (`server/util/preloadLinks.mjs`).

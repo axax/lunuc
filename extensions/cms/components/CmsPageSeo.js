@@ -1,17 +1,17 @@
-import React from 'react'
+import React, {useRef} from 'react'
 import {
     TextField,
 } from 'ui/admin'
 import {_t} from '../../../util/i18n.mjs'
 import GenericForm from '../../../client/components/GenericForm'
-import {setKeyValue} from '../../../client/util/keyvalue'
 import {setPropertyByPath} from '../../../client/util/json.mjs'
 
 export default function CmsPageSeo(props){
 
-    const {onChange, cmsPage, values, extension} = props
+    const {onChange, cmsPage, values, extension, onExtensionsSave} = props
 
-    let saveTimeout
+    // ref: a render between two changes must not lose the timer
+    const saveTimeout = useRef()
     return <>
         <TextField key="pageTitle"
                    name="pageTitle"
@@ -63,9 +63,8 @@ export default function CmsPageSeo(props){
             if(extension.all){
                 extension.all.seo = extension.values
             }
-            clearTimeout(saveTimeout)
-            saveTimeout = setTimeout(()=>{
-                // other page extensions (e.g. pwa) are kept
+            clearTimeout(saveTimeout.current)
+            saveTimeout.current = setTimeout(()=>{
                 const notSaved = (e) => {
                     console.warn('PageExtensions not saved', e)
                     if (_app_.dispatcher && _app_.dispatcher.addNotification) {
@@ -75,12 +74,10 @@ export default function CmsPageSeo(props){
                         })
                     }
                 }
-                setKeyValue({key: 'PageExtensions-' + cmsPage.realSlug,value:{...extension.all, seo:extension.values},clearCache:true, global:true}).then((res)=>{
-                    if (res && res.errors && res.errors.length) {
-                        notSaved(res.errors[0])
-                    }
-                }).catch(notSaved)
-            },250)
+                // only seo, the other page extensions (e.g. pwa) are kept by the server
+                onExtensionsSave({seo: extension.values}).catch(notSaved)
+                // the values can be large and every save is an entry in the history -> not after every short pause
+            },1000)
 
         }} primaryButton={false} fields={extension.definition} values={extension.values}></GenericForm>}
 

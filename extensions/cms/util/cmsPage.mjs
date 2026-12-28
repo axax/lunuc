@@ -159,7 +159,8 @@ const CMS_PAGE_FIELDS = [
     'uniqueStyle',
     'publicEdit',
     'disableRendering',
-    'compress'
+    'compress',
+    'pageExtensions'
 ]
 
 export const getCmsPage = async ({db, context, headers, ...params}) => {

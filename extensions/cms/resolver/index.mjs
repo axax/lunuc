@@ -62,6 +62,7 @@ import {runPageMethod} from '../../../api/util/pageMailLimit.mjs'
 import {userHasAccessToObject} from '../../../api/util/access.mjs'
 import {getCmsPagesForExport, createCmsPagesZip, readCmsPagesZip, importCmsPageFiles} from '../util/cmsPageFilesServer.mjs'
 import {takeZipBaseline} from '../../../api/util/exportState.mjs'
+import {getPageApp} from '../util/pageApp.mjs'
 import {findCmsIncludes, cmsPageForInclude, MAX_INCLUDE_DEPTH, MAX_INCLUDES} from '../util/cmsIncludes.mjs'
 
 
@@ -83,13 +84,30 @@ const createScopeForDataResolver = (query, _props) => {
 }
 
 
-const setPageOptionsAsMeta = async (db, context, result)=>{
+// pageExtensions of a page: object, sent as json string by the client
+const parsePageExtensions = (pageExtensions) =>
+    typeof pageExtensions === 'string' ? parseOrElse(pageExtensions, undefined) : pageExtensions
+
+// values to write: always a plain object, so GenericResolver merges them into the existing extensions
+// (a save of the app keeps the seo values and the other way round)
+const checkPageExtensions = (values) => {
+    if (values.pageExtensions === undefined || values.pageExtensions === null) {
+        delete values.pageExtensions
+        return
+    }
+    values.pageExtensions = parsePageExtensions(values.pageExtensions)
+    if (!values.pageExtensions || values.pageExtensions.constructor !== Object) {
+        throw new Error('pageExtensions must be a JSON object')
+    }
+}
+
+const setPageOptionsAsMeta = async (db, context, result, pageExtensions)=>{
     const pageName = result.realSlug.split('/')[0]
-    const pageOptions = await Util.keyValueGlobalMap(db, context, ['PageOptions-' + pageName,'PageExtensions-' + result.realSlug], {parse: true})
+    const pageOptions = await Util.keyValueGlobalMap(db, context, ['PageOptions-' + pageName], {parse: true})
 
     const meta = {
         PageOptions: pageOptions['PageOptions-' + pageName],
-        PageExtensions: pageOptions['PageExtensions-' + result.realSlug]
+        PageExtensions: parsePageExtensions(pageExtensions)
     }
     result.meta = JSON.stringify(meta)
 }
@@ -299,7 +317,7 @@ export default db => ({
 
             const {
                 _id, createdBy, template, script, style, resources, dataResolver, parseResolvedData, fetchPolicy, alwaysLoadAssets, loadPageOptions, ssrStyle, uniqueStyle, publicEdit, compress,
-                ssr, modifiedAt, urlSensitiv, name, keyword, description, serverScript, manual, disableRendering
+                ssr, modifiedAt, urlSensitiv, name, keyword, description, serverScript, manual, disableRendering, pageExtensions
             } = cmsPages.results[0]
 
 
@@ -420,9 +438,7 @@ export default db => ({
                         'PageOptions-' + pageName,  /* Options values for general page (root slug) */
                         'PageExtensionsDefinition-' + result.realSlug, /* Page extension definition for the current page */
                         'PageExtensionsDefinition-' + pageName, /* fallback: definition for all pages of the root slug */
-                        'PageExtensionsDefinition-default', /* fallback: definition for all pages */
-                        'PageExtensions-' + result.realSlug /* Page extension value for the current page */
-
+                        'PageExtensionsDefinition-default' /* fallback: definition for all pages */
                     ], {parse: true})
                     const editorOptions = await Util.keyvalueMap(db, context, [
                         settingKeyPrefix,  /* CmsViewEditor options */
@@ -437,12 +453,12 @@ export default db => ({
                         PageExtensionsDefinition: globalOptions['PageExtensionsDefinition-' + result.realSlug] ||
                             globalOptions['PageExtensionsDefinition-' + pageName] ||
                             globalOptions['PageExtensionsDefinition-default'],
-                        PageExtensions: globalOptions['PageExtensions-' + result.realSlug]
+                        PageExtensions: parsePageExtensions(pageExtensions)
                     }
 
                     result.meta = JSON.stringify(pageDataMeta)
                 }else if( loadPageOptions ){
-                    await setPageOptionsAsMeta(db, context, result)
+                    await setPageOptionsAsMeta(db, context, result, pageExtensions)
                 }
 
                 if (userHasRightsToChangePage) {
@@ -462,7 +478,7 @@ export default db => ({
                     result.description = {[context.lang]: description[context.lang]}
                 }
                 if( loadPageOptions ){
-                    await setPageOptionsAsMeta(db, context, result)
+                    await setPageOptionsAsMeta(db, context, result, pageExtensions)
                 }
             }
 
@@ -794,6 +810,8 @@ export default db => ({
                 resources: resources
             }
 
+            checkPageExtensions(data)
+
             const metaJson = parseOrElse(meta,{})
             if(metaJson.selectedTemplate === 'defaultLayout'){
                 data.template = DEFAULT_TEMPLATE
@@ -811,6 +829,8 @@ export default db => ({
             const {context, headers} = req
 
             await Util.checkIfUserHasCapability(db, context, CAPABILITY_MANAGE_CMS_CONTENT)
+
+            checkPageExtensions(rest)
 
             // concurrent editing: the editor sends the version of each field its change is based on.
             // if someone else saved one of these fields meanwhile, nothing is saved and the editor asks what to do
@@ -834,6 +854,8 @@ export default db => ({
 
             result.slug = slug
             result.realSlug = rest.slug
+            // can be large (seo texts), nobody reads it from the result / the subscription
+            delete result.pageExtensions
 
             // if dataResolver has changed resolveData and return it
             if (rest.dataResolver) {
@@ -889,7 +911,18 @@ export default db => ({
             return GenericResolver.deleteEnities(db, context, 'CmsPage', {_id, _version})
         },
         cloneCmsPage: async (data, {context}) => {
-            return GenericResolver.cloneEntity(db, context, 'CmsPage', data)
+            const result = await GenericResolver.cloneEntity(db, context, 'CmsPage', data)
+            // the copy is an own app: other name, otherwise the same app is twice in the app store
+            const pwa = result && getPageApp(parsePageExtensions(result.pageExtensions))
+            if (pwa) {
+                const suffix = context.lang === 'de' ? ' (Kopie)' : ' (copy)'
+                const names = {'pageExtensions.pwa.name': pwa.name + suffix}
+                if (pwa.short_name) {
+                    names['pageExtensions.pwa.short_name'] = pwa.short_name + suffix
+                }
+                await db.collection('CmsPage').updateOne({_id: result._id}, {$set: names})
+            }
+            return result
         }
     },
     Subscription: {

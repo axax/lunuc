@@ -51,7 +51,7 @@ const installHintKey = () => {
 }
 
 /**
- * "Als App installieren" in the editor menu: name, icon and color of the page as app (PageExtensions.pwa).
+ * "Als App installieren" in the editor menu: name, icon and color of the page as app (field pageExtensions.pwa).
  * The server puts them into the html of the page (util/pageApp.mjs) -> the page is reloaded after saving
  * and can be installed right away (the installed app opens without editor, see isPreview).
  * onSave(pwa) stores them (null removes them) and returns a promise

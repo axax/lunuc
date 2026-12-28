@@ -23,9 +23,9 @@ import {getCmsPage, getCmsPageCacheClearKeys} from './util/cmsPage.mjs'
 import {resolveData} from './util/dataResolver.mjs'
 import {registerTypeFiles} from '../../api/util/typeFiles.mjs'
 import {cmsPageTypeFilesHandler} from './util/cmsPageFilesServer.mjs'
-import {extendSetKeyValueGlobal} from './util/pageExtensionsAccess.mjs'
+import {migratePageExtensions} from './util/migratePageExtensions.mjs'
 import {registerCmsPageWriteCheck} from './util/serverCodeAccess.mjs'
-import {PAGE_APP_MANIFEST_PATH, PAGE_APPS_PATH, PAGE_APP_KEY_PREFIX, pageAppKey, getPageApp, createPageAppManifest} from './util/pageApp.mjs'
+import {PAGE_APP_MANIFEST_PATH, PAGE_APPS_PATH, getPageApp, createPageAppManifest} from './util/pageApp.mjs'
 
 // pages are part of the export / import of all data (/admin/system)
 registerTypeFiles('CmsPage', cmsPageTypeFilesHandler)
@@ -84,6 +84,11 @@ Hook.on(['typeCreated_CmsPage', 'typeCloned_CmsPage', 'typeUpdated_CmsPage'], as
 })
 Hook.on('typeDeleted_CmsPage', ({deletedDocuments}) => clearCachedPages(deletedDocuments.map(page => page.slug)))
 
+// PageExtensions-<slug> (KeyValueGlobal) -> field pageExtensions of the page. Only finds something once
+Hook.on('dbready', ({db}) => {
+    migratePageExtensions(db).catch(e => console.error('migratePageExtensions', e))
+})
+
 // manifest of a page with app settings ("Als App installieren" in the editor), see util/pageApp.mjs.
 // Only the app values (name, icon, color) are returned
 Hook.on('appready', ({app, db}) => {
@@ -97,8 +102,8 @@ Hook.on('appready', ({app, db}) => {
             return
         }
         try {
-            const entry = await db.collection('KeyValueGlobal').findOne({key: pageAppKey(slug)}, {projection: {value: 1}})
-            const pwa = entry && getPageApp(entry.value)
+            const page = await db.collection('CmsPage').findOne({slug}, {projection: {'pageExtensions.pwa': 1}})
+            const pwa = page && getPageApp(page.pageExtensions)
             if (!pwa) {
                 res.status(404).end()
                 return
@@ -116,20 +121,14 @@ Hook.on('appready', ({app, db}) => {
     // {slug: pwa} of all pages with app settings, for the html of the web server. Few entries
     app.get(PAGE_APPS_PATH, async (req, res) => {
         try {
-            // the html of editors waits for this list: entries without app (e.g. only seo) are filtered by the
-            // database instead of loading all values. Same condition as in getPageApp (string without "pwa")
-            const entries = await db.collection('KeyValueGlobal').find(
-                {
-                    key: {$regex: '^' + PAGE_APP_KEY_PREFIX},
-                    $or: [{value: {$regex: '"pwa"'}}, {value: {$not: {$type: 'string'}}}]
-                },
-                {projection: {key: 1, value: 1}}).toArray()
+            // the html of editors waits for this list: $gt '' uses the sparse index on pageExtensions.pwa.name
+            // (build.json), only the pages with an app are read
+            const pages = await db.collection('CmsPage').find(
+                {'pageExtensions.pwa.name': {$gt: ''}},
+                {projection: {slug: 1, 'pageExtensions.pwa': 1}}).toArray()
             const pageApps = {}
-            for (const entry of entries) {
-                const pwa = getPageApp(entry.value)
-                if (pwa) {
-                    pageApps[entry.key.substring(PAGE_APP_KEY_PREFIX.length)] = pwa
-                }
+            for (const page of pages) {
+                pageApps[page.slug || ''] = page.pageExtensions.pwa
             }
             res.set({'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache'})
             res.send(JSON.stringify(pageApps))
@@ -149,8 +148,6 @@ Hook.on('tokenPayload', ({payload, user}) => {
 
 Hook.on('resolver', ({db, resolvers}) => {
     deepMergeToFirst(resolvers, resolver(db))
-    // editors may write PageExtensions-<slug> (SEO, Vorschaubild) of the pages they may edit
-    extendSetKeyValueGlobal(db, resolvers)
 })
 
 // Hook to add mongodb schema

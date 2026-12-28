@@ -7,6 +7,12 @@
       "entryClonable": true,
       "mutationResult": "CmsPage",
       "wildcardTextIndex": true,
+      "indexes": [
+        {
+          "fields": {"pageExtensions.pwa.name": 1},
+          "options": {"sparse": true}
+        }
+      ],
       "searchIndex": {
         "title": ["name"],
         "fields": ["name", "keyword", "description", "slug"],
@@ -279,6 +285,11 @@
           "type": "Object",
           "hidden": true,
           "includeInQuery": true
+        },
+        {
+          "name": "pageExtensions",
+          "type": "Object",
+          "hidden": true
         },
         {
           "name": "ownerGroup",

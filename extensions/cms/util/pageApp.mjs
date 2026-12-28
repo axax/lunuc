@@ -1,7 +1,7 @@
 import config from '../../../gensrc/config-client.js'
 
 /**
- * A page as its own app (editor menu "Als App installieren", PageExtensions.pwa of the page).
+ * A page as its own app (editor menu "Als App installieren", field pageExtensions.pwa of the CmsPage).
  *
  * The web server writes manifest link, apple-touch-icon and app title into the html of the page
  * (applyPageAppToHtml) - Safari only takes them from the delivered html, not when they are set later.
@@ -14,27 +14,11 @@ import config from '../../../gensrc/config-client.js'
 export const PAGE_APP_MANIFEST_PATH = '/graphql/cms/manifest'
 // all pages with app settings {slug: pwa} - loaded by the web server (server/util/file.mjs)
 export const PAGE_APPS_PATH = '/graphql/cms/pageapps'
-export const PAGE_APP_KEY_PREFIX = 'PageExtensions-'
 
-export const pageAppKey = (slug) => PAGE_APP_KEY_PREFIX + (slug || '')
-
-// pwa settings from the page extensions (json string or object), null if there are none
-export const getPageApp = (meta) => {
-    if (!meta) {
-        return null
-    }
-    if (meta.constructor === String) {
-        // most entries have no app -> no parse
-        if (meta.indexOf('"pwa"') < 0) {
-            return null
-        }
-        try {
-            meta = JSON.parse(meta)
-        } catch (e) {
-            return null
-        }
-    }
-    const pwa = meta.pwa
+// pwa settings from the page extensions (field pageExtensions of a page), null if there are none.
+// A removed app is stored as empty object: an update merges the extensions, a key can't be deleted
+export const getPageApp = (pageExtensions) => {
+    const pwa = pageExtensions && pageExtensions.pwa
     return pwa && pwa.name ? pwa : null
 }
 

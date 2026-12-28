@@ -74,14 +74,13 @@ import CmsRelatedPages from '../components/CmsRelatedPages'
 import CmsPageOptions from '../components/CmsPageOptions'
 import CmsPageSeo from '../components/CmsPageSeo'
 import CmsPageAppDialog from '../components/CmsPageAppDialog'
-import {pageAppKey} from '../util/pageApp.mjs'
+import {getPageApp} from '../util/pageApp.mjs'
 import InstallDesktopIcon from '@mui/icons-material/InstallDesktop'
 import CmsTranslationsDialog from '../components/CmsTranslationsDialog'
 import CmsStructureTree from '../components/CmsStructureTree'
 import CmsDevPanel from '../components/CmsDevPanel'
 import styled from '@emotion/styled'
 import PrettyErrorMessage from '../components/PrettyErrorMessage'
-import {setKeyValue} from '../../../client/util/keyvalue'
 import {exportCmsPagesAsZip, pickZipFile, importCmsPagesFromZip, formatImportResult} from '../util/cmsPageFilesClient'
 import TypeFilesResult from '../../../client/components/TypeFilesResult'
 import GenericSettings from '../../../client/components/GenericSettings'
@@ -1243,7 +1242,7 @@ class CmsViewEditorContainer extends React.Component {
                                                                     onTabChange={tab => this.setState({translationsDialog: tab})}
                                                                     onClose={() => this.setState({translationsDialog: null})}/>,
             this.state.pageAppDialog && cmsPage && <CmsPageAppDialog key="pageAppDialog"
-                                                                     pwa={this.state.PageExtensions.pwa}
+                                                                     pwa={getPageApp(this.state.PageExtensions)}
                                                                      defaultName={this.state.name && this.state.name[_app_.lang]}
                                                                      onSave={this.savePageApp}
                                                                      onClose={() => this.setState({pageAppDialog: false})}/>,
@@ -1336,6 +1335,7 @@ class CmsViewEditorContainer extends React.Component {
                                         definition: PageExtensionsDefinition.seo,
                                         values: PageExtensions.seo,
                                         all: PageExtensions}}
+                                    onExtensionsSave={this.savePageExtensions}
                                     onChange={this.handleFlagChange}/>
                     </Expandable>}
 
@@ -2461,20 +2461,42 @@ class CmsViewEditorContainer extends React.Component {
         this.setCmsPageValue({key,timeoutUpdate:500}, value)
     }
 
-    // app settings of the page (CmsPageAppDialog), stored with the other page extensions (seo).
-    // pwa null removes them
-    savePageApp = (pwa) => {
+    // saves a part of the page extensions (field pageExtensions of the page), e.g. {seo} or {pwa}.
+    // The server merges it into the stored ones, the other extensions are neither sent nor changed
+    savePageExtensions = (changed) => {
         const {cmsPage} = this.props
-        const PageExtensions = {...this.state.PageExtensions}
-        if (pwa) {
-            PageExtensions.pwa = pwa
-        } else {
-            delete PageExtensions.pwa
+        const PageExtensions = Object.assign(this.state.PageExtensions, changed)
+        // before the save: its cache update keeps the meta of the cached page
+        this.updateCachedMeta({PageExtensions})
+        const result = this.props.updateCmsPage({
+            _id: cmsPage._id,
+            slug: cmsPage.slug,
+            realSlug: cmsPage.realSlug,
+            pageExtensions: JSON.stringify(changed)
+        }, () => {})
+        if (!result) {
+            // nothing was sent (the slug changed meanwhile)
+            return Promise.reject(new Error('page changed, not saved'))
         }
-        this.setState({PageExtensions})
+        return Promise.resolve(result).catch(e => {
+            throw new Error((e && ((e.error && e.error.message) || e.message)) || 'not saved')
+        })
+    }
+
+    // app settings of the page (CmsPageAppDialog), null removes them (empty object, see getPageApp)
+    savePageApp = (pwa) => this.savePageExtensions({pwa: pwa || {}})
         // the server writes the app into the html of the page -> cached html is outdated
-        return setKeyValue({key: pageAppKey(cmsPage.realSlug), value: PageExtensions, clearCache: true, global: true})
-            .then(() => this.clearPageCache())
+        .then(() => this.clearPageCache())
+
+    // meta values of the page in the client cache, so they are still right when the page is opened again
+    updateCachedMeta(values) {
+        const query = getCmsPageQuery(this.props), variables = getGqlVariables(this.props)
+        const data = client.readQuery({query, variables})
+        if (data && data.cmsPage) {
+            const metaJson = data.cmsPage.meta ? JSON.parse(data.cmsPage.meta) : {}
+            data.cmsPage.meta = JSON.stringify(Object.assign(metaJson, values))
+            client.writeQuery({query, variables, data})
+        }
     }
 
     clearPageCache() {
@@ -2859,22 +2881,7 @@ class CmsViewEditorContainer extends React.Component {
 
 
             // update cache
-            const data = client.readQuery({
-                query: getCmsPageQuery(this.props),
-                variables: getGqlVariables(this.props)
-            })
-            if (data && data.cmsPage) {
-                const metaJson = JSON.parse(data.cmsPage.meta)
-                metaJson.EditorOptions = EditorOptions
-                metaJson.EditorPageOptions = EditorPageOptions
-
-                data.cmsPage.meta = JSON.stringify(metaJson)
-                client.writeQuery({
-                    query: getCmsPageQuery(this.props),
-                    variables: getGqlVariables(this.props),
-                    data
-                })
-            }
+            this.updateCachedMeta({EditorOptions, EditorPageOptions})
 
 
             clearTimeout(this.saveSettingsTimeout)
@@ -2930,7 +2937,7 @@ const CmsViewEditorContainerWithGql = compose(
     // the result only contains what the update callback below reads (modifiedAt, status, resolvedData,
     // subscriptions). template, script, style ... are taken from the client values, requesting them
     // again would send the whole page back on every save (e.g. 340 KB for a large page)
-    graphql(`mutation updateCmsPage($_id:ID!,$_version:String,$template:String,$slug:String,$realSlug:String,$name:LocalizedStringInput,$keyword:LocalizedStringInput,$description:LocalizedStringInput,$script:String,$serverScript:String,$resources:String,$style:String,$dataResolver:String,$manual:String,$ssr:Boolean,$public:Boolean,$urlSensitiv:String,$parseResolvedData:Boolean,$fetchPolicy:String,$alwaysLoadAssets:Boolean,$loadPageOptions:Boolean,$ssrStyle:Boolean,$uniqueStyle:Boolean,$publicEdit:Boolean,$disableRendering:Boolean,$compress:Boolean,$query:String,$props:String,$baseVersions:String){updateCmsPage(_id:$_id,_version:$_version,template:$template,slug:$slug,realSlug:$realSlug,name:$name,keyword:$keyword,description:$description,script:$script,style:$style,serverScript:$serverScript,manual:$manual,resources:$resources,dataResolver:$dataResolver,ssr:$ssr,public:$public,urlSensitiv:$urlSensitiv,alwaysLoadAssets:$alwaysLoadAssets,loadPageOptions:$loadPageOptions,compress:$compress,ssrStyle:$ssrStyle,uniqueStyle:$uniqueStyle,publicEdit:$publicEdit,disableRendering:$disableRendering,parseResolvedData:$parseResolvedData,fetchPolicy:$fetchPolicy,query:$query,props:$props,baseVersions:$baseVersions){_id modifiedAt status resolvedData subscriptions}}`, {
+    graphql(`mutation updateCmsPage($_id:ID!,$_version:String,$template:String,$slug:String,$realSlug:String,$name:LocalizedStringInput,$keyword:LocalizedStringInput,$description:LocalizedStringInput,$script:String,$serverScript:String,$resources:String,$style:String,$dataResolver:String,$manual:String,$ssr:Boolean,$public:Boolean,$urlSensitiv:String,$parseResolvedData:Boolean,$fetchPolicy:String,$alwaysLoadAssets:Boolean,$loadPageOptions:Boolean,$ssrStyle:Boolean,$uniqueStyle:Boolean,$publicEdit:Boolean,$disableRendering:Boolean,$compress:Boolean,$query:String,$props:String,$baseVersions:String,$pageExtensions:String){updateCmsPage(_id:$_id,_version:$_version,template:$template,slug:$slug,realSlug:$realSlug,name:$name,keyword:$keyword,description:$description,script:$script,style:$style,serverScript:$serverScript,manual:$manual,resources:$resources,dataResolver:$dataResolver,ssr:$ssr,public:$public,urlSensitiv:$urlSensitiv,alwaysLoadAssets:$alwaysLoadAssets,loadPageOptions:$loadPageOptions,compress:$compress,ssrStyle:$ssrStyle,uniqueStyle:$uniqueStyle,publicEdit:$publicEdit,disableRendering:$disableRendering,parseResolvedData:$parseResolvedData,fetchPolicy:$fetchPolicy,query:$query,props:$props,baseVersions:$baseVersions,pageExtensions:$pageExtensions){_id modifiedAt status resolvedData subscriptions}}`, {
         props: ({ownProps, mutate}) => ({
             updateCmsPage: ({_id, realSlug, ...rest}, cb) => {
 
