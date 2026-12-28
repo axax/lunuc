@@ -36,6 +36,7 @@ export const HOSTRULE_FILE_KEYS = HOSTRULE_EDITABLE_KEYS.filter(key => key !== '
 
 const LLMS_MAX_PAGES = 100
 const SITEMAP_MAX_ENTRIES = 200
+const SITEMAP_MAX_SOURCES = 50
 const REDIRECTS_MAX = 2000
 const REGEX_REDIRECTS_MAX = 200
 const HTML_HEAD_MAX = 20000
@@ -93,6 +94,48 @@ export const normalizeSitemap = (value) => {
     }
     const disabled = value.disabled === true
     return disabled || exclude.length || include.length ? {disabled, exclude, include} : null
+}
+
+// Data sources of the sitemap: one url per entry of a KeyValueGlobal, a generic type or the pages with a keyword
+// (format: docs/hostrules.md). They publish data -> admins only (prepareHostruleValues), a separate field
+// because every user of the domain may change "sitemap"
+const isPathMap = (value, isValid) => isPlainObject(value) && Object.values(value).every(isValid)
+const isShortText = (v) => typeof v === 'string' && v.trim() !== '' && v.length <= 500
+const isScalar = (v) => v === null || ['string', 'number', 'boolean'].indexOf(typeof v) >= 0
+const SITEMAP_SOURCE_TYPES = ['keyValueGlobal', 'genericData', 'cmsPageKeyword']
+const SITEMAP_SOURCE_FIELDS = {
+    page: isShortText,
+    includePage: v => typeof v === 'boolean',
+    keyValueGlobal: isShortText,
+    genericData: isShortText,
+    cmsPageKeyword: isShortText,
+    items: isShortText,
+    match: isPlainObject,
+    join: v => isPathMap(v, isShortText),
+    unique: isShortText,
+    where: v => isPathMap(v, isScalar),
+    url: v => isShortText(v) && !/[\s"'<>\\]/.test(v),
+    lastmod: isShortText
+}
+export const normalizeSitemapSources = (value) => {
+    if (!Array.isArray(value) || value.length > SITEMAP_MAX_SOURCES) {
+        return false
+    }
+    const result = []
+    for (const source of value) {
+        // unknown fields are refused: a typo would silently change what is published
+        if (!isPlainObject(source) || !source.page || !source.url ||
+            SITEMAP_SOURCE_TYPES.filter(key => source[key]).length !== 1 ||
+            Object.keys(source).some(key => !Object.hasOwn(SITEMAP_SOURCE_FIELDS, key) || !SITEMAP_SOURCE_FIELDS[key](source[key]))) {
+            return false
+        }
+        const page = '/' + source.page.trim().replace(/^\/+|\/+$/g, '')
+        if (!/^\/[A-Za-z0-9\-._~\/]*$/.test(page)) {
+            return false
+        }
+        result.push({...source, page})
+    }
+    return result.length ? result : null
 }
 
 // {name, summary, description, pages, agents, note} - text for /llms.txt (inserted into the template, not evaluated)
@@ -250,6 +293,10 @@ export const prepareHostruleValues = async (hostrule, {isAdmin}) => {
         if ((error = setNormalized('slugContext', normalizeSlugContext, 'Ungültiger Slug-Kontext. Erlaubt sind Buchstaben, Ziffern, - _ . und / als Trenner, z. B. «lunucapps/tv»'))) return error
     }
     if ((error = setNormalized('sitemap', normalizeSitemap, `Ungültige Sitemap-Einstellung. Erlaubt sind Pfade wie «/seite» oder «/seite/*» (max. ${SITEMAP_MAX_ENTRIES} pro Feld), ohne Leerzeichen und Anführungszeichen.`))) return error
+    if (has('sitemapSources') && !toRemove('sitemapSources')) {
+        if (!isAdmin) return fail('Nur Administratoren können Datenquellen der Sitemap ändern')
+        if ((error = setNormalized('sitemapSources', normalizeSitemapSources, `Ungültige Datenquellen der Sitemap. Erwartet: eine Liste (max. ${SITEMAP_MAX_SOURCES}) mit page, url und genau einem von ${SITEMAP_SOURCE_TYPES.join(', ')}; erlaubte Felder: ${Object.keys(SITEMAP_SOURCE_FIELDS).join(', ')}.`))) return error
+    }
     if ((error = setNormalized('llms', normalizeLlms, `Ungültige llms.txt-Angaben. Wichtige Seiten: eine Zeile pro Seite «/pfad | Titel | Beschreibung» (max. ${LLMS_MAX_PAGES}), Pfade ohne Leerzeichen und Klammern.`))) return error
     if ((error = setNormalized('robots', normalizeRobots, 'Ungültige robots.txt-Regeln. Pfade beginnen mit / oder *, ohne Leerzeichen; weitere Regeln nur mit User-agent, Allow, Disallow, Crawl-delay, Sitemap oder # Kommentar.'))) return error
     if ((error = setNormalized('redirects', normalizeRedirects, `Ungültige Weiterleitungen. Erwartet: {"/alt": "/neu"}, Pfade ohne Leerzeichen (max. ${REDIRECTS_MAX}).`))) return error

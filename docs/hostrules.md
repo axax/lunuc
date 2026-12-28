@@ -49,6 +49,29 @@ So a language switch never has a fixed `/`, it uses `Util.translateUrl(lang)`: t
 - `extra`: raw lines after the default group, only known robots.txt fields or `#`.
 - `sitemap: false`: no `Sitemap:` line.
 
+## Data sources of the sitemap (`sitemapSources`)
+
+One url per entry of a data source, below a page of the domain. Read by the Api `sitemap.xml`. Separate from `sitemap` (`disabled`, `exclude`, `include`), which every user of the domain may change: sources can publish any stored value, so **only administrators** may set them. Not in the export as files.
+
+```json
+"sitemapSources": [{
+  "page": "/produktfinder/detail",
+  "includePage": false,
+  "keyValueGlobal": "LixsShopData-de",
+  "items": "products",
+  "join": {"model": "models"},
+  "unique": "model",
+  "where": {"searchable": true, "isNetto": false},
+  "url": "-/{model.name}/?p={nr}"
+}]
+```
+
+- `page`: public page of the domain (without `slugContext`). `includePage: false`: the page itself is not in the sitemap.
+- Exactly one source: `keyValueGlobal` (`items` = path of the list in the value), `genericData` (name of the type, `match` = MongoDB filter) or `cmsPageKeyword` (public pages with this text in the keyword; placeholders `{key}`, `{slug}`).
+- `where`: values an entry must have. `unique`: only the first entry per value. `join`: replaces a field by its entry in a map of the value (`item.model = value.models[item.model]`).
+- `url`: relative to the page, or absolute with a leading `/`. An entry without a value for a placeholder is skipped.
+- `lastmod`: path of a date in the entry, default: the change of the source.
+
 ## Prerendered pages for bots (`ssrQueryWhitelist`)
 
 Bots get a page rendered on the server, cached per url in `server/cache/<host>/` for 7 days (cleaned by the CronJob «System: Cleanup cached Browser SSR Files»). Every query variant is its own page. `ssrQueryWhitelist` = parameters that count: not set = all, `[]` = none, `["page"]` = only `page`. Tracking parameters (utm, gclid, …) never count.
