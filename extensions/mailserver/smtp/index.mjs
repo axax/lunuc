@@ -123,6 +123,31 @@ const getIpv4Socket = ({host, port, connectionTimeout}, callback) => {
     })
 }
 
+/*
+ The direct transport only throws if the mail was refused for good (5xx) by the servers of all recipients.
+ Everything else counts as sent and would go unnoticed:
+ - pending: temporary answer (4xx, e.g. "421 4.7.28" of Gmail) or no connection. Retried up to 5 times,
+   but only in memory: a restart or the last failed try loses the mail without any further message
+ - errors: refused by the server of one domain, while another domain accepted the mail
+ Not awaited and never throws: a failed log entry must not make the client send the mail again
+ */
+const logUndelivered = (db, context, info, meta) => {
+    const pending = info?.pending || []
+    const errors = info?.errors || []
+    if (!pending.length && !errors.length) {
+        return
+    }
+    const first = pending[0] || errors[0]
+    GenericResolver.createEntity(db, {context}, 'Log', {
+        location: 'mailserver',
+        type: errors.length ? 'smtpError' : 'smtpPending',
+        message: String(first.response || first.message || 'no connection to the mail server of the recipient'),
+        meta: {pending, errors, ...meta}
+    }).catch(e => {
+        console.error('failed to log undelivered mail', e)
+    })
+}
+
 const startListening = async (db, context) => {
     const settings = {}
     await dynamicSettings({db, context, settings, key:'SMTPServerSettings'})
@@ -161,7 +186,8 @@ const startListening = async (db, context) => {
                 const mailAccount = await getMailAccountByEmail(db, auth.username)
                 const generalInvalidLoginMessage = 'Invalid username or password'
 
-                if (!mailAccount) {
+                // inactive accounts can't log in, but still receive mails
+                if (!mailAccount || mailAccount.active === false) {
                     return callback(new Error(generalInvalidLoginMessage))
                     /*return callback(null, {
                         data: {
@@ -391,7 +417,7 @@ const startListening = async (db, context) => {
                         try {
                             // send the message exactly as the client composed it (Message-ID,
                             // In-Reply-To, References and all other headers stay intact)
-                            await transporterResult.sendMail({
+                            const info = await transporterResult.sendMail({
                                 envelope: {
                                     from: fromMail || data?.from?.value?.[0]?.address,
                                     to: recipients
@@ -399,6 +425,8 @@ const startListening = async (db, context) => {
                                 raw: removeHeaders(raw, ['bcc']),
                                 dkim: settings.dkim
                             })
+                            // no message content in the log
+                            logUndelivered(db, context, info, {fromMail, recipients, subject: data?.subject, messageId: data?.messageId})
                         }catch (error){
                             console.log(`error sending email to ${recipients.join(', ')} from ${fromMail}`, error)
                             await GenericResolver.createEntity(db, {context:context}, 'Log', {
@@ -496,7 +524,8 @@ const startListening = async (db, context) => {
 
                                 const contentType = data.headers.get('content-type') || {}
 
-                                if (mailAccount.redirect && contentType?.params?.[`report-type`] !== 'delivery-status') {
+                                // spam stays in Junk: forwarded, it would come from this server and harm its reputation (Gmail)
+                                if (mailAccount.redirect && !isSpam && contentType?.params?.[`report-type`] !== 'delivery-status') {
 
                                     // send email
                                     const transporter = nodemailerDirectTransport({
@@ -533,7 +562,8 @@ const startListening = async (db, context) => {
                                         }
 
                                         try {
-                                            await transporterResult.sendMail(message)
+                                            const info = await transporterResult.sendMail(message)
+                                            logUndelivered(db, context, info, {forward: true, fromMail, recipients: [rcpt], subject: data.subject, messageId: data.messageId})
                                         } catch (error) {
                                             console.log(`error forward email to ${rcpt.address} from ${mailAccount.username}@${mailAccount.host}`)
                                             console.log(error)
@@ -541,7 +571,8 @@ const startListening = async (db, context) => {
                                                 location: 'mailserver',
                                                 type: 'smtpErrorForward',
                                                 message: error.message,
-                                                meta: {error, message}
+                                                // no message content in the log
+                                                meta: {error, fromMail, recipients: [rcpt], subject: data.subject, messageId: data.messageId}
                                             })
                                             return endWithError(error)
                                         }

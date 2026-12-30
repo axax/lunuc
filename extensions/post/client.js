@@ -7,7 +7,7 @@ import Async, {lazy} from 'client/components/Async'
 
 const PostRenderer = (props) => <Async readOnly={true} {...props} load={() =>import(/* webpackChunkName: "post" */ './components/PostEditor')}/>
 
-const PostContainerAsync = lazy(() => import(/* webpackChunkName: "admin" */ './containers/PostContainer'))
+const PostContainerAsync = lazy(() => import(/* webpackChunkName: "admin" */ './containers/loadPostContainer').then(module => module.loadPost()))
 
 export default () => {
 

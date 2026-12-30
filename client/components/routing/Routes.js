@@ -16,10 +16,23 @@ import {QUERY_KEY_VALUES, getBaseLayoutVariables} from '../../util/keyvalueBase'
 const loadBaseLayout = () => import(/* webpackChunkName: "admin" */ '../../components/layout/BaseLayout')
 const BaseLayout = lazy(loadBaseLayout, {asyncKey: 'BaseLayout'})
 
+// containers with a chunk of their own: names of the functions in adminContainers.js
+const loadAdminContainer = name => import(/* webpackChunkName: "admin" */ './adminContainers').then(module => module[name]())
+const ADMIN_CONTAINERS = {
+    '/system': 'loadSystem',
+    '/backup': 'loadSystem',
+    '/files': 'loadFiles',
+    '/filesblank': 'loadFiles',
+    '/staging': 'loadStaging'
+}
+
 // start to load the admin chunk while the user data is still loading (UserDataContainer.js)
 export const preloadAdminChunk = () => {
-    if ((location.pathname + '/').indexOf(_app_.contextPath + ADMIN_BASE_URL + '/') === 0) {
-        loadBaseLayout().catch(() => {
+    const path = location.pathname + '/', adminPath = _app_.contextPath + ADMIN_BASE_URL + '/'
+    if (path.indexOf(adminPath) === 0) {
+        const container = ADMIN_CONTAINERS['/' + path.substring(adminPath.length).split('/')[0]]
+        const load = container ? loadAdminContainer(container) : loadBaseLayout()
+        load.catch(() => {
             // Async.js loads it again (with retries) when the layout is rendered
         })
     }
@@ -45,10 +58,10 @@ const BlankLayout = lazy(() => import(/* webpackChunkName: "admin" */ '../../com
 const LoginContainer = lazy(() => import(/* webpackChunkName: "adminLogin" */ '../../containers/LoginContainer'))
 const SignUpContainer = lazy(() => import(/* webpackChunkName: "admin" */ '../../containers/SignUpContainer'))
 const UserProfileContainer = lazy(() => import(/* webpackChunkName: "admin" */ '../../containers/UserProfileContainer'), {asyncKey: 'UserProfileContainer'})
-const SystemContainer = lazy(() => import(/* webpackChunkName: "admin" */ '../../containers/SystemContainer'), {asyncKey: 'SystemContainer'})
-const FilesContainer = lazy(() => import(/* webpackChunkName: "admin" */ '../../containers/FilesContainer'), {asyncKey: 'FilesContainer'})
+const SystemContainer = lazy(() => loadAdminContainer('loadSystem'), {asyncKey: 'SystemContainer'})
+const FilesContainer = lazy(() => loadAdminContainer('loadFiles'), {asyncKey: 'FilesContainer'})
 const TypesContainer = lazy(() => import(/* webpackChunkName: "admin" */ '../../containers/TypesContainer'), {asyncKey: 'TypesContainer'})
-const StagingContainer = lazy(() => import(/* webpackChunkName: "admin" */ '../../containers/StagingContainer'), {asyncKey: 'StagingContainer'})
+const StagingContainer = lazy(() => loadAdminContainer('loadStaging'), {asyncKey: 'StagingContainer'})
 const HomeContainer = lazy(() => import(/* webpackChunkName: "admin" */ '../../containers/HomeContainer'), {asyncKey: 'HomeContainer'})
 // only used on the logout route, which renders the async BlankLayout (admin chunk) anyway
 const LogoutContainer = lazy(() => import(/* webpackChunkName: "admin" */ '../../containers/LogoutContainer'))

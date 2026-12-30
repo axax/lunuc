@@ -1,13 +1,33 @@
 import React from 'react'
 import Util from './index.mjs'
 
+// cmd / ctrl / shift / alt click: the browser opens the link in a new tab, a new window ...
+const isBrowserClick = e => e.metaKey || e.ctrlKey || e.shiftKey || e.altKey
+
+// props for an element that navigates without a page load but is still a real link (open in a new tab, copy ...).
+// onClick is only called for a normal click, before the navigation
+export const getLinkProps = (to, onClick) => ({
+    href: Util.addUrlContext(to),
+    onClick: e => {
+        if (isBrowserClick(e)) return
+        if (onClick) {
+            onClick(e)
+        }
+        // another website: left to the browser
+        if (!/^([a-z][a-z\d+.-]*:|\/\/)/i.test(to)) {
+            e.preventDefault()
+            _app_.history.push(to)
+        }
+    }
+})
+
 export const Link = ({to, href, target, onClick, ...rest}) => {
     const newHref = to || href
     return <a href={newHref} onClick={(e)=>{
         if(onClick){
             onClick(e)
         }
-        if(newHref && target!=='_blank' && !e.isDefaultPrevented()) {
+        if(newHref && target!=='_blank' && !e.isDefaultPrevented() && !isBrowserClick(e)) {
             _app_.history.push(newHref)
             e.preventDefault()
         }

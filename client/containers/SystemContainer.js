@@ -26,7 +26,7 @@ import {downloadWithAuth} from '../util/download'
 import {CHROME_EXTENSION_ZIP_URL} from '../../util/chromeExtension.mjs'
 
 // only evaluated when the tab is opened (it loads the full type definitions)
-const BackupContainer = lazy(() => import(/* webpackChunkName: "admin" */ './BackupContainer'), {asyncKey: 'BackupContainer'})
+const BackupContainer = lazy(() => import(/* webpackChunkName: "adminSystem" */ './BackupContainer'), {asyncKey: 'BackupContainer'})
 
 const StyledColumn = styled('div')({
     flexBasis: '50%'

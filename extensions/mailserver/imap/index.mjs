@@ -623,6 +623,12 @@ const startListening = async (db, context) => {
 
         const mailAccount = await getMailAccountByEmail(db, login.username)
 
+        // not counted as failed login: the mail program of an inactive account keeps on trying
+        // and would block all other accounts behind the same ip
+        if (mailAccount?.active === false) {
+            return callback(new Error(`Mail account ${login.username} doesen't exist or invalid credentials`))
+        }
+
         if (!mailAccount || !await ApiUtil.compareWithHashedPasswordAsync(login.password, mailAccount.password)) {
             addInvalidLoginAttempt(loginBlockKey)
             return callback(new Error(`Mail account ${login.username} doesen't exist or invalid credentials`))

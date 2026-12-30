@@ -40,6 +40,8 @@ function DraggablePaper(props) {
  *        must escape the dialog bounds. This disables content scrolling.
  * @param maximizable shows a button (and double click on the title) to
  *        toggle between windowed and fullscreen. Default true.
+ * @param lockActions if onClose returns a promise (e.g. of a save request), the actions
+ *        except 'cancel' are locked until it is done - against double clicks.
  */
 export const SimpleDialog = ({
                                  children,
@@ -50,6 +52,7 @@ export const SimpleDialog = ({
                                  fullScreenMobile,
                                  overflowVisible,
                                  maximizable = true,
+                                 lockActions,
                                  contentSx,
                                  ...rest
                              }) => {
@@ -60,6 +63,17 @@ export const SimpleDialog = ({
     const fullScreenByProps = fullScreenMobile ? isMobile : !!fullScreen
     // user toggled maximize - only relevant when not fullscreen anyway
     const [maximized, setMaximized] = React.useState(false)
+    const [locked, setLocked] = React.useState(false)
+    const isLocked = action => locked && action.key !== 'cancel'
+    const handleAction = action => {
+        if (isLocked(action)) return
+        const result = onClose(action)
+        if (lockActions && result && result.then) {
+            const unlock = () => setLocked(false)
+            setLocked(true)
+            result.then(unlock, unlock)
+        }
+    }
     const canMaximize = maximizable && !fullScreenByProps
     const fullScreenFinal = fullScreenByProps || (canMaximize && maximized)
     const toggleMaximized = () => {
@@ -144,8 +158,12 @@ export const SimpleDialog = ({
                     }
                     return <React.Fragment key={i}>
                         {action.divider && !isMobile && <div style={{flex: '1 0 0'}}/>}
-                        <Button autoFocus={action.autoFocus} disabled={!!action.disabled} onClick={() => {
-                            onClose(action)
+                        {/* locked: aria-disabled, a disabled button would lose the focus (and escape would not work anymore) */}
+                        <Button autoFocus={action.autoFocus} disabled={!!action.disabled}
+                                aria-disabled={isLocked(action) || undefined}
+                                style={isLocked(action) ? {opacity: 0.5, cursor: 'default'} : undefined}
+                                onClick={() => {
+                            handleAction(action)
                         }} color={action.type} variant={action.variant} size={action.size}>
                             {action.label}
                         </Button>

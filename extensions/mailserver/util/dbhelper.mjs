@@ -25,7 +25,8 @@ export const getMailAccountByEmail = async (db, address)=> {
     const addressParts = (address || '').toLowerCase().split('@'),
         username = addressParts[0],
         host = addressParts[1]
-    const mailAccount = await db.collection('MailAccount').findOne({username, host})
+    // the unique index allows an inactive account next to an active one with the same address: prefer the active one
+    const mailAccount = await db.collection('MailAccount').findOne({username, host}, {sort: {active: -1}})
     return mailAccount
 }
 

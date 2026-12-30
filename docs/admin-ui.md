@@ -3,6 +3,14 @@
 Reuse these parts instead of adding own ones. Import components from `ui/admin`.
 
 - **Empty / loading:** `EmptyState` (`title`, `text`, `action`, `icon`, `compact`) and `LoadingState` (`label`, `delay` in ms against flicker, `compact`).
+- **Dialog that saves:** `SimpleDialog` with `lockActions`: if `onClose` returns the promise of the request, the buttons (except `cancel`) are locked until it is done.
+- **Editable text in a table:** `client/components/types/EditableCell.js`. Shows the value as text (values can come from visitors, never render them as html) and saves only real changes.
+- **Menu in every row of a list:** `SimpleMenu` with a function as `items`, it is only called when the menu is open.
+- **Checkbox / switch in a table:** `TableCheckbox` and `TableSwitch` (only inside of `SimpleTable`), one native element each with the look of the theme. The mui versions are too expensive in every row.
+- **Rows of `SimpleTable`** are only rendered again if the row object is a new one. To change a row later (outside of the hook `TypeTable`), replace the object or call `forceUpdate` on the container.
+- **Navigation:** always a real link (`Link` or `getLinkProps(to, onClick)` of `client/util/route.js`), never only `onClick` with `history.push`. Otherwise it can't be opened in a new tab.
+- **Dialog opened from a `SimpleMenu`:** nothing to do for the focus. The menu gives it back to its button before the `onClick` of the item is called, then the dialog takes it (escape works) and returns it when it closes.
+- **Chunks:** the admin is one chunk (`webpackChunkName: "admin"`), except the big parts that are only used on their own page: `adminFiles`, `adminSystem`, `adminStaging`, `adminPost`. They are loaded by `client/components/routing/adminContainers.js` (post: `loadPostContainer.js`), which is part of the admin chunk. Never import such a container directly in another file of the admin, otherwise it is back in the admin chunk: use `lazy(loadFiles, {asyncKey: 'FilesContainer'})`. The cms editor (`adminCmsEditor`, imported in `extensions/cms/containers/withCms.js`) is independent of the admin chunk, webpack puts what they have in common in shared chunks: don't import `CmsViewEditorContainer` anywhere else.
 - **Tabs:** `SimpleTabs` are scrollable. A tab panel has no heading with the name of the tab.
 - **Tabs in `/admin/system`:** hook `SystemTabs`, push `{key, label, component}`.
 - **Command palette** (Cmd/Ctrl+K, `client/components/layout/CommandPalette.js`): menu, system tabs, content search with `extra_options`. Own entries: hook `CommandPaletteItems`, push `{key, name, hint, to | onClick}`.

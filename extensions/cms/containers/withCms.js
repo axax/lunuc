@@ -22,7 +22,9 @@ import {NO_SESSION_KEY_VALUES} from '../../../client/constants/index.mjs'
 const ErrorPage = lazy(() => import(/* webpackChunkName: "errorPage" */ '../../../client/components/layout/ErrorPage'))
 
 
-const CmsViewEditorContainer = lazy(() => import(/* webpackChunkName: "admin" */ './CmsViewEditorContainer'))
+// a chunk of its own: lists and other pages of the admin don't need the editor, and the editor does not need them.
+// Imported here directly (not in the admin chunk like adminContainers.js), so everything is loaded in parallel
+const CmsViewEditorContainer = lazy(() => import(/* webpackChunkName: "adminCmsEditor" */ './CmsViewEditorContainer'))
 
 /*
  Embedded components that the server returned together with the page (option "include" of a Cms

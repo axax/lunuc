@@ -31,12 +31,35 @@ class SimpleMenu extends React.Component {
     observePaper = (element) => this.paperObserver.observe(element)
     disconnectObserver = () => this.paperObserver.disconnect()
 
+    // element that had the focus before the menu was opened
+    focusBefore = null
+
+    // The focus goes back as soon as the menu closes and before the action of an item is called. MUI only does it after
+    // the closing: if the action opened a dialog, the focus went from the dialog to the button behind it and
+    // the dialog could not be closed with escape.
+    restoreFocus = () => {
+        const element = this.focusBefore
+        this.focusBefore = null
+        if (element && element.focus) {
+            element.focus({preventScroll: true})
+        }
+    }
+
+    componentDidUpdate() {
+        // closed by the parent (prop open)
+        if (!this.isOpen) {
+            this.restoreFocus()
+        }
+    }
+
     componentWillUnmount() {
+        this.restoreFocus()
         this.disconnectObserver()
     }
 
     handleClick = e => {
         e.stopPropagation()
+        this.focusBefore = e.currentTarget
         this.setState({anchorEl: e.currentTarget})
         if (this.props.onOpen) {
             this.props.onOpen()
@@ -46,6 +69,7 @@ class SimpleMenu extends React.Component {
 
     handleClose = e => {
         e.stopPropagation()
+        this.restoreFocus()
         this.setState({anchorEl: null})
         if (this.props.onClose) {
             this.props.onClose()
@@ -56,6 +80,10 @@ class SimpleMenu extends React.Component {
     render() {
         const {anchorEl} = this.state
         const {style, items, label, mini, color, fab, icon, onClick, className, open, onOpen, noButton, zIndex, ...rest} = this.props
+        const isOpen = this.isOpen = open !== undefined ? !!open : Boolean(anchorEl)
+        // the Menu (popover, modal ...) is only mounted once it is opened: lists have a menu in every row.
+        // Then it stays, otherwise there would be no exit transition
+        this.menuUsed = this.menuUsed || isOpen || !!rest.keepMounted
         return (
             <div className={className} style={style}>
                 {
@@ -95,19 +123,29 @@ class SimpleMenu extends React.Component {
 
                         </IconButton>
                 }
-                <Menu
+                {this.menuUsed && <Menu
                     id="simple-menu"
                     anchorEl={anchorEl}
-                    open={open !== undefined ? !!open : Boolean(anchorEl)}
+                    open={isOpen}
                     onClose={this.handleClose}
                     action={this.menuAction}
+                    // see restoreFocus
+                    disableRestoreFocus
+                    disableEnforceFocus
                     {...rest}
                     slotProps={{
                         ...rest.slotProps,
                         root: {
                             // z-index must be on the modal root, the paper is inside its stacking context
                             style: {zIndex: zIndex ? zIndex: 9999},
-                            ...rest.slotProps?.root
+                            ...rest.slotProps?.root,
+                            onFocus: (e) => {
+                                // opened without the button (e.g. context menu)
+                                if (isOpen && !this.focusBefore && e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) {
+                                    this.focusBefore = e.relatedTarget
+                                }
+                                rest.slotProps?.root?.onFocus?.(e)
+                            }
                         },
                         transition: {
                             ...rest.slotProps?.transition,
@@ -122,9 +160,9 @@ class SimpleMenu extends React.Component {
                         }
                     }}
                 >
-                    {this.renderMenu(items)}
+                    {this.renderMenu(typeof items === 'function' ? items() : items)}
 
-                </Menu>
+                </Menu>}
             </div>
         )
     }
@@ -159,9 +197,11 @@ class SimpleMenu extends React.Component {
                         // repositioning of the menu is handled by the ResizeObserver (see observePaper)
                         this.setState({collapse: { ...collapse, [i]: {open: !(collapse[i] && collapse[i].open) }}})
                     } else if (item.onClick) {
+                        this.restoreFocus()
                         item.onClick(e, this.props.payload, item)
                         this.handleClose(e)
                     }else if(onClick) {
+                        this.restoreFocus()
                         onClick(e, this.props.payload, item)
                         this.handleClose(e)
                     }
@@ -199,7 +239,8 @@ class SimpleMenu extends React.Component {
 
 
 SimpleMenu.propTypes = {
-    items: PropTypes.array.isRequired,
+    /* function: called when the menu is open, e.g. for menus in the rows of a list */
+    items: PropTypes.oneOfType([PropTypes.array, PropTypes.func]).isRequired,
     style: PropTypes.object,
     label: PropTypes.string,
     mini: PropTypes.bool,

@@ -7,10 +7,10 @@ import {
     FileCopyIcon,
     DeleteIcon,
     EditIcon,
-    Checkbox,
     Chip,
     Typography,
-    Switch,
+    TableCheckbox,
+    TableSwitch,
     SimpleSelect,
     SimpleDialog,
     SimpleTable,
@@ -34,6 +34,7 @@ import {
 } from 'ui/admin'
 import Util from 'client/util/index.mjs'
 import TypeEdit from 'client/components/types/TypeEdit'
+import EditableCell from 'client/components/types/EditableCell'
 import config from 'gen/config-client'
 import Hook from 'util/hook.cjs'
 import {
@@ -86,20 +87,12 @@ const toIntOr = (v, def) => {
 
 
 const DEFAULT_RESULT_LIMIT = 10
-
-const StyledTableContentEllipsis = styled('div')({
-    whiteSpace: 'nowrap',
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    maxWidth: 200
-})
-
-const StyledTableContent = styled('div')({
-    overflowX: 'hidden',
-    overflowY: 'auto',
-    maxWidth: 600,
-    maxHeight: 250
-})
+// more rows per page are not remembered, otherwise the list would be slow every time it is opened
+const MAX_REMEMBERED_LIMIT = 100
+// names shown in the dialog before entries are deleted
+const MAX_DELETE_NAMES = 5
+// fields that say what an entry is, the first one with a value is its name
+const NAME_FIELDS = ['name', 'title', 'subject', 'username', 'slug', 'key', 'email']
 
 const StyledTableScript = styled('span')({
     fontFamily: '"Courier 10 Pitch", Courier, monospace',
@@ -159,6 +152,11 @@ const LAZY_SETTINGS_SAVE_DELAY = 5000
 // search history of the filter field (per type)
 const MAX_FILTER_HISTORY = 30
 const MAX_FILTER_HISTORY_VISIBLE = 12
+// state of the filter input and the confirm dialog, not shown in the table
+const STATE_WITHOUT_TABLE = ['filter', 'filterHistoryOpen', 'filterHistoryIndex', 'confirmDialog']
+const SELECTION_STATE = ['selectedRows', 'selectAllRows']
+// what has to be rendered of the table, see shouldComponentUpdate
+const TABLE_ALL = 0, TABLE_SELECTION = 1, TABLE_NONE = 2
 
 class TypesContainer extends React.Component {
 
@@ -339,6 +337,8 @@ class TypesContainer extends React.Component {
         this._typeFilesUnmounted = true
         // the pending recent types are part of this.settings, saved below
         clearTimeout(this._recentTypesSaveTimeout)
+        // it would navigate back to the list
+        clearTimeout(this.handleFilterTimeout)
         setTimeout(() => {
             this.saveSettings()
         }, 1)
@@ -355,11 +355,16 @@ class TypesContainer extends React.Component {
     urlChanged() {
         // back / forward: shouldComponentUpdate reads the params from the url again
         // and syncs the filter input and the data (also when the filter got removed)
+        this._replaceFilterUrl = false
         this.setState({})
     }
 
 
     shouldComponentUpdate(props, state) {
+        // typing in the filter input: the table stays as it is, selecting: only the changed rows (see render)
+        const changed = Object.keys(state).filter(key => state[key] !== this.state[key] && STATE_WITHOUT_TABLE.indexOf(key) < 0)
+        this._tableUpdate = this.props !== props || changed.some(key => SELECTION_STATE.indexOf(key) < 0) ? TABLE_ALL :
+            changed.length > 0 ? TABLE_SELECTION : TABLE_NONE
         const settingsChanged = this.props.keyValueMap.TypesContainerSettings !== props.keyValueMap.TypesContainerSettings
         const pageParams = this.determinePageParams(props),
             typeChanged = this.pageParams.type !== pageParams.type,
@@ -384,7 +389,10 @@ class TypesContainer extends React.Component {
             filterChanged) {
 
             this.pageParams = pageParams
+            this._tableUpdate = TABLE_ALL
             if (typeChanged) {
+                // a filter that is not applied yet belongs to the previous type
+                clearTimeout(this.handleFilterTimeout)
                 this.trackRecentType(pageParams.type, true)
             }
             if ((filterChanged || typeChanged || metaChanged) && state.filter !== pageParams.filter) {
@@ -416,241 +424,260 @@ class TypesContainer extends React.Component {
             settingsChanged
     }
 
-    renderTable(columns, typeSettings, filterActive) {
-        const {data, selectedRows} = this.state
-        if (data) {
+    // only props that stay the same: the cells are memoized
+    renderTextCell(item, field, value, label, lang) {
+        if (field.readOnly || field.uiReadOnly || (value && typeof value === 'object')) {
+            const text = value === null || value === undefined ? '' : String(value)
+            return lang ? <div key={lang}>{lang}: {text}</div> : text
+        }
+        return <EditableCell key={item._id + (lang || '')} value={value} item={item} field={field} lang={lang}
+                             label={label} onSave={this.handleDataChange}/>
+    }
 
-            const {type, page, limit, sort, _version} = this.pageParams
-            const fields = this.types[type].fields, dataSource = []
+    // menu of a row
+    getEntryActions(type, item) {
+        const entryActions = [{
+            name: _t('TypesContainer.editEntry'),
+            disabled: (item.status == 'deleting' || item.status == 'updating'),
+            onClick: this.handleEditDataClick.bind(this, item, {}),
+            icon: <EditIcon/>
+        }]
 
-            const columnsFiltered = [], columnsMap = {}
+        if (this.types[type].entryClonable) {
+            entryActions.push(
+                {
+                    name: _t('TypesContainer.cloneEntry'),
+                    disabled: (item.status == 'deleting' || item.status == 'updating'),
+                    onClick: this.handleCopyClick.bind(this, item, this.types[type].fields),
+                    icon: <FileCopyIcon/>
+                })
+        }
 
-            // filter: Show only the cols that are marked as active
-            columns.forEach((col) => {
-                columnsMap[col.id] = this.isColumnActive(type, col.id)
-                if (columnsMap[col.id]) {
-                    columnsFiltered.push(col)
-                }
+        entryActions.push({
+            name: _t('TypesContainer.deleteEntry'),
+            disabled: (item.status == 'deleting' || item.status == 'updating'),
+            onClick: this.handleDeleteDataClick.bind(this, [item]),
+            icon: <DeleteIcon/>
+        })
+
+        entryActions.push(
+            {
+                divider:true,
+                name: _t('TypesContainer.exportEntry'),
+                disabled: (item.status == 'deleting' || item.status == 'updating'),
+                onClick: () => this.setState({exportDialog: {ids: [item._id], single: true}}),
+                icon: 'download'
             })
 
-            if (data.results) {
-                data.results.forEach(item => {
-                    if (!item) return
-                    const dynamic = {}
+        Hook.call('TypeTableEntryAction', {type, actions: entryActions, item, container: this})
+        return entryActions
+    }
 
-                    if (columnsMap['check']) {
-                        // add a checkbox to the first column
-                        dynamic.check = <Checkbox
-                            checked={!!selectedRows[item._id]}
-                            onChange={this.handleRowSelect.bind(this)}
-                            value={item._id}
-                        />
-                    }
+    getTableRows(type, columns, data) {
+        const {selectedRows} = this.state
+        const fields = this.types[type].fields, dataSource = []
 
-                    fields.forEach(field => {
-                        if (columnsMap[field.name]) {
-                            let fieldValue = item[field.name]
-                            if (field.alwaysLoad === false) {
-                                dynamic[field.name] = '...'
-                            } else if (field.reference) {
-                                if (fieldValue) {
-                                    if (fieldValue.constructor === Array) {
-                                        if (field.type === 'Media') {
-                                            dynamic[field.name] = fieldValue.reduce((s, i) => {
-                                                s.push(getImageTag(i, {size:'avatar',key: i._id, height: 40}))
-                                                return s
-                                            }, [])
-                                        } else {
-                                            dynamic[field.name] = fieldValue.reduce((s, i) => {
-                                                if (i) {
-                                                    return s + (s !== '' ? ', ' : '') + typeDataToLabel(i, field.pickerField)
-                                                } else {
-                                                    return 'Broken reference?'
-                                                }
-                                            }, '')
-                                        }
+        const columnsFiltered = [], columnsMap = {}
+        const editLabel = _t('TypesContainer.editCell')
 
+        // filter: Show only the cols that are marked as active
+        columns.forEach((col) => {
+            columnsMap[col.id] = this.isColumnActive(type, col.id)
+            if (columnsMap[col.id]) {
+                columnsFiltered.push(col)
+            }
+        })
 
+        if (data.results) {
+            data.results.forEach(item => {
+                if (!item) return
+                const dynamic = {}
+
+                if (columnsMap['check']) {
+                    // add a checkbox to the first column
+                    dynamic.check = <TableCheckbox
+                        checked={!!selectedRows[item._id]}
+                        onChange={this.handleRowSelect.bind(this)}
+                        value={item._id}
+                    />
+                }
+
+                fields.forEach(field => {
+                    if (columnsMap[field.name]) {
+                        let fieldValue = item[field.name]
+                        if (field.alwaysLoad === false) {
+                            dynamic[field.name] = '...'
+                        } else if (field.reference) {
+                            if (fieldValue) {
+                                if (fieldValue.constructor === Array) {
+                                    if (field.type === 'Media') {
+                                        dynamic[field.name] = fieldValue.reduce((s, i) => {
+                                            s.push(getImageTag(i, {size:'avatar',key: i._id, height: 40}))
+                                            return s
+                                        }, [])
                                     } else {
-                                        if (field.type === 'Media') {
-                                            dynamic[field.name] = getImageTag(fieldValue, {size:'avatar',height: 40})
-                                        } else {
-                                            if (field.fields) {
-                                                let str = ''
-                                                field.fields.forEach(f => {
-                                                    if(!fieldValue[f]){
-                                                        return
-                                                    }
-                                                    if (str) str += ', '
-                                                    if (fieldValue[f].constructor === Object) {
-                                                        str += fieldValue[f][_app_.lang]
-                                                    } else {
-                                                        str += fieldValue[f]
-                                                    }
-
-
-                                                })
-                                                dynamic[field.name] = str
+                                        dynamic[field.name] = fieldValue.reduce((s, i) => {
+                                            if (i) {
+                                                return s + (s !== '' ? ', ' : '') + typeDataToLabel(i, field.pickerField)
                                             } else {
-                                                dynamic[field.name] = typeDataToLabel(fieldValue, field.pickerField)
+                                                return 'Broken reference?'
                                             }
-                                        }
+                                        }, '')
                                     }
-                                }
-                            } else if (field.type === 'Boolean') {
-                                dynamic[field.name] = <Switch name={field.name}
-                                                              onChange={e => this.handleDataChange.bind(this)(e, item, field)}
-                                                              checked={!!fieldValue}/>
-                            } else if (field.uitype === 'image') {
-                                dynamic[field.name] =
-                                    <img style={{height: '40px'}}
-                                         src={fieldValue}/>
-                            }else if(field.uitype==='ip'){
 
-                                dynamic[field.name] = <a target="_blank" rel="noreferrer" href={`/system/iplocation?ip=${fieldValue}&preview=true`}>
-                                <span
-                                    style={{
-                                        fontWeight: 'bold',
-                                        cursor: 'pointer',
-                                        textDecoration: 'underline'
-                                    }}>{fieldValue}</span></a>
 
-                            } else if (['json', 'editor', 'jseditor'].indexOf(field.uitype) >= 0) {
-                                if (fieldValue && fieldValue.constructor === String) {
-                                    if (fieldValue.length > 50) {
-                                        dynamic[field.name] = <StyledTableScript>
-                                            {fieldValue.substring(0, 20) + '...' + fieldValue.substring(fieldValue.length - 20)}
-                                        </StyledTableScript>
-                                    } else {
-                                        dynamic[field.name] = <StyledTableScript>{fieldValue}</StyledTableScript>
-                                    }
                                 } else {
-                                    dynamic[field.name] = ''
-                                }
-
-                            } else if (field.uitype === 'datetime') {
-                                dynamic[field.name] = Util.formattedDatetime(fieldValue)
-                            } else if (field.uitype === 'password') {
-                                dynamic[field.name] = '••••••'
-                            } else {
-                                if (field.localized) {
-                                    if(this.settings.showTranslations) {
-                                        const langVar = []
-
-                                        LANGUAGES.map(lang => {
-                                            langVar.push(<StyledTableContentEllipsis key={lang}>
-                                                <Typography mb={0} variant="body2" component="span"
-                                                            color="text.disabled">{lang}:</Typography> <span
-                                                onBlur={e => this.handleDataChange.bind(this)(e, item, field, lang)}
-                                                suppressContentEditableWarning
-                                                dangerouslySetInnerHTML={{
-                                                    __html: fieldValue && fieldValue[lang]
-                                                }}
-                                                contentEditable/>
-                                            </StyledTableContentEllipsis>)
-                                        })
-                                        dynamic[field.name] = langVar
-                                    }else{
-                                        dynamic[field.name] = fieldValue && fieldValue[_app_.lang]
-                                    }
-                                } else {
-                                    if (fieldValue && fieldValue.constructor === Array) {
-                                        if(field.enum && !field._enumMap){
-
-                                            if(field.enum==='$TYPES'){
-                                                field.enum = Object.keys(getTypes())
-                                            }
-                                            field._enumMap = field.enum.reduce( (acc,f)=>{
-                                                acc[f.value || f] = f.name || f
-                                                return acc
-                                            },{})
-                                        }
-                                        dynamic[field.name] = fieldValue.map(e =>
-                                            <Chip key={e} label={field._enumMap?field._enumMap[e] || e:e}/>
-                                        )
+                                    if (field.type === 'Media') {
+                                        dynamic[field.name] = getImageTag(fieldValue, {size:'avatar',height: 40})
                                     } else {
-                                        if(field.enum){
-                                            if(fieldValue) {
-                                                const enumEntry = field.enum.find(f => f.value == fieldValue)
+                                        if (field.fields) {
+                                            let str = ''
+                                            field.fields.forEach(f => {
+                                                if(!fieldValue[f]){
+                                                    return
+                                                }
+                                                if (str) str += ', '
+                                                if (fieldValue[f].constructor === Object) {
+                                                    str += fieldValue[f][_app_.lang]
+                                                } else {
+                                                    str += fieldValue[f]
+                                                }
 
-                                                dynamic[field.name] = enumEntry && enumEntry.name ? enumEntry.name : _t(`${type}.field.${field.name}.enum.${fieldValue}`,{},fieldValue)
-                                            }
-                                        }else if (field.access && field.access.ui && field.access.ui.role && !Util.hasCapability(_app_.user, field.access.ui.role)){
-                                            dynamic[field.name] = fieldValue
-                                        }else {
-                                            dynamic[field.name] =
-                                                <StyledTableContent
-                                                    onBlur={e => this.handleDataChange.bind(this)(e, item, field)}
-                                                    suppressContentEditableWarning contentEditable
-                                                    dangerouslySetInnerHTML={{
-                                                        __html: fieldValue
-                                                    }}/>
+
+                                            })
+                                            dynamic[field.name] = str
+                                        } else {
+                                            dynamic[field.name] = typeDataToLabel(fieldValue, field.pickerField)
                                         }
                                     }
                                 }
                             }
+                        } else if (field.type === 'Boolean') {
+                            dynamic[field.name] = <TableSwitch key={item._id} name={field.name}
+                                                               onChange={e => this.handleDataChange(e.target.checked, item, field)}
+                                                               checked={!!fieldValue}/>
+                        } else if (field.uitype === 'image') {
+                            dynamic[field.name] =
+                                <img style={{height: '40px'}}
+                                     src={fieldValue}/>
+                        }else if(field.uitype==='ip'){
+
+                            dynamic[field.name] = <a target="_blank" rel="noreferrer" href={`/system/iplocation?ip=${fieldValue}&preview=true`}>
+                            <span
+                                style={{
+                                    fontWeight: 'bold',
+                                    cursor: 'pointer',
+                                    textDecoration: 'underline'
+                                }}>{fieldValue}</span></a>
+
+                        } else if (['json', 'editor', 'jseditor'].indexOf(field.uitype) >= 0) {
+                            if (fieldValue && fieldValue.constructor === String) {
+                                if (fieldValue.length > 50) {
+                                    dynamic[field.name] = <StyledTableScript>
+                                        {fieldValue.substring(0, 20) + '...' + fieldValue.substring(fieldValue.length - 20)}
+                                    </StyledTableScript>
+                                } else {
+                                    dynamic[field.name] = <StyledTableScript>{fieldValue}</StyledTableScript>
+                                }
+                            } else {
+                                dynamic[field.name] = ''
+                            }
+
+                        } else if (field.uitype === 'datetime') {
+                            dynamic[field.name] = Util.formattedDatetime(fieldValue)
+                        } else if (field.uitype === 'password') {
+                            dynamic[field.name] = '••••••'
+                        } else {
+                            if (field.localized) {
+                                if(this.settings.showTranslations) {
+                                    dynamic[field.name] = LANGUAGES.map(lang =>
+                                        this.renderTextCell(item, field, fieldValue && fieldValue[lang], editLabel, lang))
+                                }else{
+                                    dynamic[field.name] = fieldValue && fieldValue[_app_.lang]
+                                }
+                            } else {
+                                if (fieldValue && fieldValue.constructor === Array) {
+                                    if(field.enum && !field._enumMap){
+
+                                        if(field.enum==='$TYPES'){
+                                            field.enum = Object.keys(getTypes())
+                                        }
+                                        field._enumMap = field.enum.reduce( (acc,f)=>{
+                                            acc[f.value || f] = f.name || f
+                                            return acc
+                                        },{})
+                                    }
+                                    dynamic[field.name] = fieldValue.map(e =>
+                                        <Chip key={e} label={field._enumMap?field._enumMap[e] || e:e}/>
+                                    )
+                                } else {
+                                    if(field.enum){
+                                        if(fieldValue) {
+                                            const enumEntry = field.enum.find(f => f.value == fieldValue)
+
+                                            dynamic[field.name] = enumEntry && enumEntry.name ? enumEntry.name : _t(`${type}.field.${field.name}.enum.${fieldValue}`,{},fieldValue)
+                                        }
+                                    }else if (field.access && field.access.ui && field.access.ui.role && !Util.hasCapability(_app_.user, field.access.ui.role)){
+                                        dynamic[field.name] = fieldValue
+                                    }else {
+                                        dynamic[field.name] = this.renderTextCell(item, field, fieldValue, editLabel)
+                                    }
+                                }
+                            }
                         }
-                    })
-
-                    if (columnsMap['_user']) {
-                        dynamic._user = (item.createdBy ? item.createdBy.username : '???')
                     }
-                    if (columnsMap['modifiedAt']) {
-                        dynamic.modifiedAt = (item.modifiedAt ? Util.formattedDatetime(item.modifiedAt) : '')
-                    }
-                    if (columnsMap['_date']) {
-                        dynamic._date =
-                            <span><span>{Util.formattedDateFromObjectId(item._id)}</span><br/><small>{item._id}</small></span>
-                    }
-                    if (columnsMap['_action']) {
-
-                        const entryActions = [{
-                            name: _t('TypesContainer.editEntry'),
-                            disabled: (item.status == 'deleting' || item.status == 'updating'),
-                            onClick: this.handleEditDataClick.bind(this, item, {}),
-                            icon: <EditIcon/>
-                        }]
-
-                        if (this.types[type].entryClonable) {
-                            entryActions.push(
-                                {
-                                    name: _t('TypesContainer.cloneEntry'),
-                                    disabled: (item.status == 'deleting' || item.status == 'updating'),
-                                    onClick: this.handleCopyClick.bind(this, item, fields),
-                                    icon: <FileCopyIcon/>
-                                })
-                        }
-
-                        entryActions.push({
-                            name: _t('TypesContainer.deleteEntry'),
-                            disabled: (item.status == 'deleting' || item.status == 'updating'),
-                            onClick: this.handleDeleteDataClick.bind(this, [item]),
-                            icon: <DeleteIcon/>
-                        })
-
-
-                        entryActions.push(
-                            {
-                                divider:true,
-                                name: _t('TypesContainer.exportEntry'),
-                                disabled: (item.status == 'deleting' || item.status == 'updating'),
-                                onClick: () => this.setState({exportDialog: {ids: [item._id], single: true}}),
-                                icon: 'download'
-                            })
-
-                        Hook.call('TypeTableEntryAction', {type, actions: entryActions, item, container: this})
-
-                        dynamic._action = <SimpleMenu mini items={entryActions}/>
-
-                    }
-                    dataSource.push(dynamic)
                 })
-            }
+
+                if (columnsMap['_user']) {
+                    dynamic._user = (item.createdBy ? item.createdBy.username : '???')
+                }
+                if (columnsMap['modifiedAt']) {
+                    dynamic.modifiedAt = (item.modifiedAt ? Util.formattedDatetime(item.modifiedAt) : '')
+                }
+                if (columnsMap['_date']) {
+                    dynamic._date =
+                        <span><span>{Util.formattedDateFromObjectId(item._id)}</span><br/><small>{item._id}</small></span>
+                }
+                if (columnsMap['_action']) {
+
+                    // built when the menu is opened, not for every row
+                    dynamic._action = <SimpleMenu mini items={() => this.getEntryActions(type, item)}/>
+
+                }
+                dataSource.push(dynamic)
+            })
+        }
+
+        /* HOOK */
+        Hook.call('TypeTable', {type, dataSource, data, fields, container: this})
+
+        return {dataSource, columnsFiltered}
+    }
+
+    // new row objects only where the selection changed, SimpleTable does not render the other rows
+    updateSelectedRows({dataSource, columnsFiltered}, columns) {
+        const {selectedRows} = this.state
+        return {
+            dataSource: dataSource.map(row => {
+                if (!row.check) return row
+                const checked = !!selectedRows[row.check.props.value]
+                return checked === row.check.props.checked ? row : {...row, check: React.cloneElement(row.check, {checked})}
+            }),
+            // the checkbox in the header
+            columnsFiltered: columnsFiltered.map(col => col.id === 'check' ? {...col, title: columns.find(c => c.id === col.id).title} : col)
+        }
+    }
+
+    renderTable(columns, typeSettings, filterActive, selectionOnly) {
+        const {data} = this.state
+        if (data) {
+            const {type, page, limit, sort} = this.pageParams
+            const {dataSource, columnsFiltered} = selectionOnly && this._tableRows && this._tableRows.type === type ?
+                this.updateSelectedRows(this._tableRows, columns) : this.getTableRows(type, columns, data)
+            this._tableRows = {type, dataSource, columnsFiltered}
+
             const asort = sort.split(' ')
 
-
-            /* HOOK */
-            Hook.call('TypeTable', {type, dataSource, data, fields, container: this})
 
             const selectedLength = Object.keys(this.state.selectedRows).length
             const actions = [
@@ -962,6 +989,14 @@ class TypesContainer extends React.Component {
                         onClick={() => this.resetFilters()}>{_t('TypesContainer.filter.reset')}</Button>}
         </Stack>)
 
+        // TABLE_NONE: the same element again, so the table is not rendered
+        if (this._tableUpdate !== TABLE_NONE && !renderOptions.alternativeView) {
+            this._table = this.renderTable(columns, typeSettings, !!(this.pageParams.filter || filterChips.length),
+                this._tableUpdate === TABLE_SELECTION)
+        }
+        // not every render comes from shouldComponentUpdate (forceUpdate)
+        this._tableUpdate = TABLE_ALL
+
         const content = [
             !title && !this.pageParams.title ? null :
                 <Typography key="typeTitle" variant="h3"
@@ -995,10 +1030,11 @@ class TypesContainer extends React.Component {
                                 onChange={(e) => {
                                     this.setState({filter: e.target.value, filterHistoryOpen: true, filterHistoryIndex: -1})
                                     if(searchOnKeyDown!==false) {
-                                        this.handleFilter({value: e.target.value, target: e.target}, false)
+                                        this.handleFilter({value: e.target.value}, false)
                                     }
                                 }}
                                 onFocus={() => {
+                                    this._replaceFilterUrl = false
                                     this.setState({filterHistoryOpen: true, filterHistoryIndex: -1})
                                 }}
                                 onBlur={() => {
@@ -1084,8 +1120,7 @@ class TypesContainer extends React.Component {
 
                 </Stack>
             </div>,
-            renderOptions.alternativeView ? renderOptions.alternativeView :
-                this.renderTable(columns, typeSettings, !!(this.pageParams.filter || filterChips.length)),
+            renderOptions.alternativeView ? renderOptions.alternativeView : this._table,
             <SimpleDialog key="deleteDialog" open={confirmDialog.open} onClose={this.handleConfirmDialog}
                           actions={[{key: 'yes', label: _t('core.yes')}, {
                               key: 'no',
@@ -1359,7 +1394,7 @@ class TypesContainer extends React.Component {
 
         typeColumns.push({
             label: 'Check',
-            title: <Checkbox
+            title: <TableCheckbox
                 value=""
                 checked={this.state.selectAllRows}
                 onChange={this.handleRowSelect.bind(this)}
@@ -1465,8 +1500,9 @@ class TypesContainer extends React.Component {
             open,
             limit: lInt || typeSettings.limit || DEFAULT_RESULT_LIMIT,
             page: pInt || typeSettings.page || 1,
-            sort: s || typeSettings.sort || '',
-            filter: f || typeSettings.filter || '',
+            // empty but in the url (e.g. back to the list without filter): not the remembered one
+            sort: (s === undefined ? typeSettings.sort : s) || '',
+            filter: (f === undefined ? typeSettings.filter : f) || '',
             view: view || typeSettings.view || '',
             // a version of the data only if asked for in the url (?_version=staging) - otherwise the one of
             // the browser (cookie, hostrule), see client/util/dataVersion.mjs
@@ -1995,7 +2031,7 @@ class TypesContainer extends React.Component {
         }
     }
 
-    goTo(args) {
+    getUrl(args) {
         const {baseUrl} = this.props
         const {
             type,
@@ -2015,7 +2051,22 @@ class TypesContainer extends React.Component {
             view
         } = Object.assign({}, this.pageParams, args)
 
-        this.props.history.push(`${baseUrl ? baseUrl : ADMIN_BASE_URL + '/' + (location.pathname.indexOf('/typesblank/') >= 0 ? 'typesblank' : 'types') + (type ? '/' + type : '')}?p=${page}&l=${limit}&s=${sort}&f=${encodeURIComponent(filter)}${_version ? '&v=' + _version : ''}${fixType ? '&fixType=' + fixType : ''}${includeFields ? '&includeFields=' + includeFields : ''}${title ? '&title=' + encodeURIComponent(title) : ''}${meta ? '&meta=' + meta : ''}${multi ? '&multi=' + multi : ''}${baseFilter ? '&baseFilter=' + encodeURIComponent(baseFilter) : ''}${prettyFilter ? '&prettyFilter=' + encodeURIComponent(prettyFilter) : ''}${opener?'&opener=true':''}${view?'&view='+view:''}`)
+        return `${baseUrl ? baseUrl : ADMIN_BASE_URL + '/' + (location.pathname.indexOf('/typesblank/') >= 0 ? 'typesblank' : 'types') + (type ? '/' + type : '')}?p=${page}&l=${limit}&s=${sort}&f=${encodeURIComponent(filter)}${_version ? '&v=' + _version : ''}${fixType ? '&fixType=' + fixType : ''}${includeFields ? '&includeFields=' + includeFields : ''}${title ? '&title=' + encodeURIComponent(title) : ''}${meta ? '&meta=' + meta : ''}${multi ? '&multi=' + multi : ''}${baseFilter ? '&baseFilter=' + encodeURIComponent(baseFilter) : ''}${prettyFilter ? '&prettyFilter=' + encodeURIComponent(prettyFilter) : ''}${opener?'&opener=true':''}${view?'&view='+view:''}`
+    }
+
+    // replace: no new entry in the browser history
+    goTo(args, {replace} = {}) {
+        const {history} = this.props, url = this.getUrl(args)
+        if (replace) {
+            history.replace(url)
+            return
+        }
+        if (Util.extractQueryParams().f === undefined) {
+            // opened without params (e.g. from the menu): add them to the current entry of the browser history,
+            // otherwise "back" would use the filter and the sort order that are remembered from now on
+            window.history.replaceState(window.history.state, '', Util.addUrlContext(this.getUrl()))
+        }
+        history.push(url)
     }
 
     getPrettyFilter() {
@@ -2197,22 +2248,23 @@ class TypesContainer extends React.Component {
         </table>
     }
 
-    runFilter(f) {
+    runFilter(f, options) {
         const {type} = this.pageParams
         this.setSettingsForType(type, {filter: f})
-        this.goTo({page: 1, filter: f})
+        this.goTo({page: 1, filter: f}, options)
     }
 
     handleFilterTimeout = null
-    handleFilter = ({value, target}, immediate) => {
+    handleFilter = ({value}, immediate) => {
 
         clearTimeout(this.handleFilterTimeout)
         if (immediate) {
             this.runFilter(value)
         } else {
             this.handleFilterTimeout = setTimeout(() => {
-                this.runFilter(value)
-                target.focus()
+                // while typing only the first search gets an entry in the browser history
+                this.runFilter(value, {replace: this._replaceFilterUrl})
+                this._replaceFilterUrl = true
             }, 500)
         }
     }
@@ -2312,35 +2364,54 @@ class TypesContainer extends React.Component {
     }
 
 
-    handleChangeRowsPerPage = (limit) => {
+    handleChangeRowsPerPage = (value) => {
+        const limit = parseInt(value, 10)
+        if (limit <= MAX_REMEMBERED_LIMIT) {
+            this.setSettingsForType(this.pageParams.type, {limit})
+        }
         this.goTo({page: 1, limit})
     }
 
-    handleDataChange = (event, data, field, lang) => {
-        let key = field.name + (lang ? '.' + lang : '')
-        let value
-
-        if (event.target.type === 'checkbox') {
-            value = event.target.checked
-        } else {
-            value = event.target.innerText.trim()
+    // returns the promise of the update, undefined if there is nothing to save
+    handleDataChange = (newValue, data, field, lang) => {
+        const {name} = field
+        const value = checkFieldType(newValue, field)
+        if (value === null && String(newValue).trim()) {
+            // not valid for the type of the field (e.g. text in a number field): keep the stored value
+            _app_.dispatcher.addNotification({
+                key: 'validationError',
+                message: _t('TypeEdit.validationErrorFields', {fields: getFieldTitle(this.pageParams.type, field)})
+            })
+            return
         }
-
-        value = checkFieldType(value, field)
-
-        const parts = key.split('.')
-        if (parts.length === 2) {
-            // localized.de
-            key = parts[0]
-            value = {[parts[1]]: value}
-        }
-        if (value !== data[key]) {
-            const changedData = {_id: data._id, [key]: value}
+        if (value !== (lang ? data[name] && data[name][lang] : data[name])) {
+            const changedData = {_id: data._id, [name]: lang ? {[lang]: value} : value}
             addAlwaysUpdateData(data, changedData, this.pageParams.type)
-            this.updateData(changedData, null)
+            return this.updateData(changedData, null)
         }
     }
 
+
+    // what will be deleted: the number and the names, as far as the entries are loaded (selection of several pages)
+    renderDeleteText(dataToDelete, type) {
+        const {data} = this.state, results = (type === this.pageParams.type && data && data.results) || []
+        const names = []
+        for (let i = 0; i < dataToDelete.length && names.length < MAX_DELETE_NAMES; i++) {
+            const {_id} = dataToDelete[i]
+            const item = results.find(entry => entry && entry._id === _id) || dataToDelete[i]
+            if (Object.keys(item).length > 1) {
+                const name = String(typeDataToLabel(item, NAME_FIELDS.find(key => item[key])))
+                names.push(<li key={_id}><strong>{name.length > 80 ? name.substring(0, 80) + '…' : name || _id}</strong></li>)
+            }
+        }
+        const count = dataToDelete.length
+        return <>
+            <Typography>{count > 1 ? _t('TypesContainer.deleteConfirmTextMulti', {count}) : _t('TypesContainer.deleteConfirmText')}</Typography>
+            {names.length > 0 && <Typography component="ul" sx={{overflowWrap: 'anywhere'}}>{names}</Typography>}
+            {names.length > 0 && count > names.length && <Typography color="text.secondary">
+                {_t('TypesContainer.deleteConfirmMore', {count: count - names.length})}</Typography>}
+        </>
+    }
 
     handleDeleteDataClick = (dataToDelete, options = {}) => {
         this.setState({confirmDialog: {
@@ -2348,7 +2419,7 @@ class TypesContainer extends React.Component {
             open:true,
             title:_t('TypesContainer.deleteConfirmTitle'),
             payload: dataToDelete,
-            text:dataToDelete.length > 1 ? _t('TypesContainer.deleteConfirmTextMulti') : _t('TypesContainer.deleteConfirmText'),
+            text: this.renderDeleteText(dataToDelete, options.type || this.pageParams.type),
             ...options}
         })
     }
@@ -2425,7 +2496,6 @@ class TypesContainer extends React.Component {
     }
     handleConfirmDialog = (action) => {
         const {confirmDialog} = this.state
-        console.log('handleConfirmDialog', action, confirmDialog)
         if(action) {
             const pageParams = Object.assign({},this.pageParams)
             if(confirmDialog.type){
@@ -2440,7 +2510,19 @@ class TypesContainer extends React.Component {
                 Hook.call('TypeContainerConfirmDialog', {type: pageParams.type, confirmDialog, action}, this)
             }
         }
-        this.setState({confirmDialog: {open:false}, selectAllRows: false, selectedRows: {}})
+        if (!action || action.key !== 'yes') {
+            // canceled: the selection stays
+            this.setState({confirmDialog: {open: false}})
+            return
+        }
+        const selectedRows = confirmDialog.action === 'deleteEntries' ? Object.assign({}, this.state.selectedRows) : {}
+        if (confirmDialog.action === 'deleteEntries') {
+            // e.g. deleted with the menu of a row: the other rows stay selected
+            confirmDialog.payload.forEach(({_id}) => {
+                delete selectedRows[_id]
+            })
+        }
+        this.setState({confirmDialog: {open: false}, selectAllRows: false, selectedRows})
     }
 
 

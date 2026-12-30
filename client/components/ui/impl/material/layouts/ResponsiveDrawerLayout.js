@@ -16,6 +16,7 @@ import ListItemText from '@mui/material/ListItemText'
 import ListItemIcon from '@mui/material/ListItemIcon'
 import React, {useCallback, useState} from 'react'
 import Util from '../../../../../util/index.mjs'
+import {getLinkProps} from '../../../../../util/route'
 import {getLocalSetting, setLocalSetting} from '../../../../../util/localSettings.mjs'
 import ExpandLess from '@mui/icons-material/ExpandLess'
 import ExpandMore from '@mui/icons-material/ExpandMore'
@@ -151,23 +152,22 @@ const MenuList = (props) => {
                 }
                 const isOpen = open[i] || (open[i]==undefined && item.open)
                 const isGroupToggle = !!item.items && !item.to
-                const button = <ListItemButton selected={activeItem === item} sx={mini ? miniButtonSx : undefined} onClick={() => {
-                        if(item.onClick) {
-                            item.onClick()
-                        }
-                        if(item.items){
-                            onMenuChange(item, !isOpen)
-                            setOpen(Object.assign({}, open,{[i]:!isOpen}))
-                        }
-                        if(item.to) {
-                            _app_.history.push(item.to)
-                        }
-                        // close the temporary drawer, but keep it open when the
-                        // click only expands or collapses a submenu
-                        if(onNavigate && !isGroupToggle){
-                            onNavigate(item)
-                        }
-                    }}>
+                const handleClick = () => {
+                    if (item.onClick) {
+                        item.onClick()
+                    }
+                    if (item.items) {
+                        onMenuChange(item, !isOpen)
+                        setOpen(Object.assign({}, open, {[i]: !isOpen}))
+                    }
+                    // close the temporary drawer, but keep it open when the
+                    // click only expands or collapses a submenu
+                    if (onNavigate && !isGroupToggle) {
+                        onNavigate(item)
+                    }
+                }
+                const button = <ListItemButton selected={activeItem === item} sx={mini ? miniButtonSx : undefined}
+                                               {...(item.to ? getLinkProps(item.to, handleClick) : {onClick: handleClick})}>
                         {
                             item.icon ? <ListItemIcon sx={mini ? miniIconSx : undefined}>
                                 {item.icon.constructor === String ?

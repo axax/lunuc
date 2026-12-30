@@ -175,6 +175,8 @@ class TypeEdit extends React.Component {
             maxWidth: 'xl',
             open,
             onClose: this.handleSaveData.bind(this),
+            // no second save (e.g. a second new entry by a double click) while the first one is running
+            lockActions: true,
             actions: [
                 {
                     key: 'cancel',
@@ -231,6 +233,8 @@ class TypeEdit extends React.Component {
         // saved or discarded: the caller may reload the page now (e.g. after creating / copying an entry in the cms),
         // the form is still mounted with its changes, but they must not trigger the browser's «leave site?» prompt
         this._closed = true
+        // a running save must not close or change what is opened next
+        this._saving = null
         // data saved with "save" (the dialog stays open) is passed on when the dialog is closed later,
         // also with cancel / escape, so the caller can update its view (e.g. the cms page of the entry)
         if (this._savedData) {
@@ -290,6 +294,7 @@ class TypeEdit extends React.Component {
         this._pendingNavigate = null
         // saved data belongs to the current entry, not to the next one
         this._savedData = null
+        this._saving = null
         this.props.onNavigate(direction)
     }
 
@@ -363,7 +368,7 @@ class TypeEdit extends React.Component {
                 }
                 return
             }
-            this.saveDataIfNeeded(action,Object.assign({}, this.createEditForm.state.fields,extraDataToSave))
+            return this.saveDataIfNeeded(action,Object.assign({}, this.createEditForm.state.fields,extraDataToSave))
 
         } else if (action && (action.key === 'cancel' || action.key === 'Escape')) {
             this.closeModal(action)
@@ -381,7 +386,28 @@ class TypeEdit extends React.Component {
         }
     }
 
+    // runs callback(result, outdated) when the request is done, outdated: closed or another entry in the meantime.
+    // _saving is an own field and no state: a re-render would re-initialize the form (see SaveConfirmDialog)
+    trackSaving(request, callback) {
+        const saving = this._saving = {}
+        const done = result => {
+            const outdated = this._saving !== saving
+            if (!outdated) {
+                this._saving = null
+            }
+            callback(result || {}, outdated)
+        }
+        return request.then(done, done)
+    }
+
+    // returns the promise of the request, undefined if nothing is sent
     saveDataIfNeeded(action, editedData) {
+        if (this._saving) {
+            // still saving: a held back navigation is dropped, the user stays in the form
+            this._pendingPath = null
+            this._pendingNavigate = null
+            return
+        }
         const {dataToEdit} = this.state
         const {type, updateData, createData} = this.props
         const formFields = getFormFieldsByType(type, true)
@@ -404,11 +430,13 @@ class TypeEdit extends React.Component {
 
         Hook.call('TypeCreateEditBeforeSave', {type, dataToEdit, editedData, optimisticData, formFields, typeEdit: this, action})
 
-        const callback = ({errors, data}) => {
-            // server side validation
-            if (errors && errors.length) {
+        const callback = ({errors, error, data}, outdated) => {
+            if (outdated) {
+                // the result belongs to a form that is not shown anymore
+            } else if (error || (errors && errors.length)) {
+                // server side validation, or only error: network error, nothing was saved
                 const fieldErrors = {}
-                errors.forEach(e => {
+                ;(errors || []).forEach(e => {
                     if (e.state) {
                         Object.keys(e.state).forEach(k => {
                             fieldErrors[k.substring(0, k.length - 5)] = e.state[k]
@@ -496,7 +524,7 @@ class TypeEdit extends React.Component {
             if (Object.keys(editedDataToUpdate).length > 0) {
                 // only send data if they have really changed
                 addAlwaysUpdateData(editedData, editedDataToUpdate, type)
-                updateData({_id: dataToEdit._id, ...editedDataToUpdate}, optimisticData).then(callback).catch(callback)
+                return this.trackSaving(updateData({_id: dataToEdit._id, ...editedDataToUpdate}, optimisticData), callback)
             } else {
                 if (action.key === 'save_close') {
                     this.closeModal(action)
@@ -507,7 +535,7 @@ class TypeEdit extends React.Component {
 
         } else {
             // create a new entry
-            createData(editedDataWithRefs, optimisticData).then(callback).catch(callback)
+            return this.trackSaving(createData(editedDataWithRefs, optimisticData), callback)
         }
     }
 }

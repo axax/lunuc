@@ -41,6 +41,9 @@ export const DEFAULT_STRUCTURAL = {
     personalDataRequest: 3,      // asks for >= 3 kinds of personal data (name, birth date, phone, bank account, ...)
     foreignContacts: 2,
     senderLookalike: 3,          // sender domain differs by 1-2 letters from a domain in the mail (enerpathindustrials.com / enerpatindustrial.com)
+    freemailContact: 3,          // advance fee mail with a big amount of money that names a freemail address as contact, sender is a (often hacked) mailbox elsewhere
+    noRecipientNoSubject: 2,     // neither To/Cc nor a subject (webmail of a hacked mailbox, all recipients in bcc)
+    foreignReplyTo: 3,           // advance fee mail with a big amount of money that wants the answer at another (own) domain of the scammer
     freemailReplyTo: 3,          // advance fee mail that wants the answer at a freemail address other than the sender (hacked mailbox)
     replyToStranger: 3,          // from one freemail address, answers go to another one with a completely different name
     replyToStrangerList: 2,      // ... and it was distributed by a mailing list (own google group as relay). Real lists answer to the list or the author
@@ -95,6 +98,10 @@ export const DEFAULT_STRUCTURAL = {
     brandBody: 3,
     freemailBrand: 2,            // brand claimed (name, copyright, signature) by a freemail sender
     openRedirect: 3,             // link through a known open redirect (google.xx/url?q=, google.xx/share.google?q=, ...)
+    mixedScript: 4,              // >= 3 words that mix latin with lookalike cyrillic letters ("іhrе sеnsіblеn") to dodge keyword filters
+    recipientAsSender: 3,        // display name is the address of the recipient, the real sender is somebody else ("info@example.ch" <x@other.com>)
+    sextortion: 3,               // >= 3 kinds of blackmail phrases ("filmed you", "trojan installed", "bitcoin wallet", ...)
+    sextortionStrong: 7,         // additional score for >= 5 of them, not for forwarded mails or replies (customers ask if it is real)
     invisibleDomain: 2,          // domain name split by zero width characters ("www.\u200Bexample\u200B.ch") to dodge filters
     recipientGreeting: 2,        // "Hello Info," / "Hello www.example.ch," – greeting built from a generic recipient local part or the recipient domain
     nameAddressMismatch: 2,      // "Lisa Sauer <ben.benn@gmx.at>": display name and firstname.lastname address of a different person
@@ -116,6 +123,8 @@ export const DEFAULT_STRUCTURAL = {
     futureDate: 2,               // Date header more than a day in the future
     pastDate: 1,                 // Date header more than 30 days in the past (only fresh deliveries are scored)
     paymentLure: 3,              // "payment method could not be confirmed" + "update payment method", sender domain unrelated to the links
+    domainExpiryLure: 4,         // "your domain example.ch expires" (domain of the recipient), all links lead away from the sender
+    tokenHost: 3,                // same long hex id in link host and path (checkout-<id>.evil.net/o/<id>), generated per victim
     energyOffer: 2,              // solar / heat pump offer combined with subsidy / free / tax promises          // text/plain part contains html markup (broken bulk mail template)         // Message-ID without valid domain, e.g. <5$7c$-650$9nf-l@qeq6.i3t>
     freemailDomains: ['gmail.com', 'googlemail.com', 'yahoo.com', 'yahoo.co.uk', 'ymail.com', 'hotmail.com', 'outlook.com',
         'live.com', 'msn.com', 'aol.com', 'gmx.com', 'gmx.net', 'gmx.de', 'gmx.ch', 'web.de', 'mail.com', 'mail.ru',
@@ -236,18 +245,22 @@ const domainBelongsToBrand = (domain, brand, frags) =>
         .some(f => f.includes('.') ? rootDomainsRelated(domain, f) : domain.includes(f))
 
 // advance fee fraud (419) – applied to umlaut folded lower case text
-const BIG_MONEY = /((\$|usd|us\$|eur|€|£|gbp|chf)\s?\(?\s?\d[\d.,]{0,12}\s?(million|billion|mio|mrd|m\b)|\d[\d.,]{0,12}\s?(million|billion|millionen|milliarden|mio\.?|mrd\.?)\s?(us |u\.s\. )?(dollars?|usd|euros?|eur|pounds?|gbp|chf|franken))/i
+const BIG_MONEY = /((\$|usd|us\$|eur|€|£|gbp|chf)\s?\(?\s?\d[\d.,]{0,12}\s?(million|billion|mio|mrd|m\b)|\d[\d.,]{0,12}\s?(million|billion|millionen|milliarden|mio\.?|mrd\.?)\s?(us |u\.s\. )?(dollars?|usd|euros?|eur|pounds?|gbp|chf|franken)|(?:[$€£]|\b(?:eur|euro|chf|usd|gbp))\s?[1-9]\d{0,2}(?:[.,'’]\d{3}){2,3}(?!\d)|(?<![\d.,'’])[1-9]\d{0,2}(?:[.,'’]\d{3}){2,3}(?:[.,]\d{2})?\s?(?:[$€£]|(?:eur|euros?|chf|usd|gbp|franken|dollars?)\b))/i
 const SCAM_PHRASES = [
     /relief funds?/, /compensat(e|ion) (fund|payment|every|all)/, /unclaimed (funds?|inheritance|deposit)/, /next of kin/,
     /inheritance/, /beneficiar(y|ies)/, /lottery|lotto win|you have won/, /consignment box/, /atm (master )?card/,
     /diplomat(ic)? (agent|courier)/, /funds? (transfer|release|administrator)/, /foreign funds?/, /western union|moneygram/,
-    /barrister|attorney at law/, /\b(un|imf|world bank|federal government|fbi)\b.{0,40}(compensat|fund|payment)/,
+    /barrister|attorney at law/, /\b(un|imf|world bank|federal government|fbi)\b.{0,40}(compensat|fund|payment)|compensat[^\n]{0,80}\b(united nations?|monetary fund|imf)\b/,
     // donations, also by rich "donors" (one hit together, news about them contain both)
     /donation of|charity (donation|fund)|(grosszuegige|wohltaetige)n? spenden?|spende in hoehe von|(geld|bar)spende|(spende|donat|stiftung|foundation|charity|grant)[^\n]{0,80}(warren buffett?|bill gates|mackenzie scott|jeff bezos|elon musk)|(warren buffett?|bill gates|mackenzie scott|jeff bezos|elon musk)[^\n]{0,80}(spende|donat|stiftung|foundation|charity|grant)/,
     // "you were chosen"
     /sie wurden .{0,30}(ausgewaehlt|ausgelost)|(you|your e-?mail( address)?) (have|has|were|was) (been )?(randomly )?(selected|chosen)/,
     /business proposal|mutually beneficial/, /erbschaft|nachlass/, /lotteriegewinn|gewinnbenachrichtigung/,
     /beguenstigte[rn]?/, /entschaedigung(szahlung)?/,
+    // "are you still interested in receiving this donation"
+    /(diese|die) (geld)?spende zu erhalten|(receive|receiving|claim|accept) (this|the|my|our) (donation|grant)|e-?mail (bezueglich|wegen|betreffend) (der|meiner|unserer) (geld)?spende/,
+    // "you are entitled to a grant of ...". Without "entschaedigung": insurances write that, and it would count twice
+    /anspruch auf (eine |die )?zuwendung|(receive|claim) your (compensation|grant|payout)|compensation grant/,
     // investment / "minister" scams
     /(former )?(minister|secretary) of (finance|petroleum|oil|energy)/, /invest .{0,40}in your (country|company)/,
     /move (the|this|my) funds?|transfer (the|this|my) funds?|(contract|investment|dormant) funds?/,
@@ -306,6 +319,17 @@ const DOMAIN_SCAM = [
     /(?:\b[a-z0-9-]{1,63}\.(?:cn|asia|hk|tw|com\.cn|net\.cn|org\.cn|com\.hk|com\.tw)\b[^a-z0-9]{1,10}(?:and )?){2}/,
     /conflicts? with your (business|company|brand|trade ?mark|name)|(similar to|same as|identical to|involves?) your (business|company|brand|trade ?mark)/,
     /(distributor|partner|subsidiary|branch|reseller|agent|supplier)s?[^.\n]{0,20} in (china|asia)\b/
+]
+
+// "i hacked your device and filmed you, pay in bitcoin" (umlaut folded), one entry per kind of phrase
+const SEXTORTION = [
+    /unbefugten zugriff|zugriff auf (alle )?(ihre?|deine?) (geraete?|e-?mail|computer|webcam|kamera|betriebssystem)|kontrolle ueber (ihre?|deine?) (geraete?|computer|system)|access to (all )?your (devices?|computer|e-?mail|webcam|camera|operating system)|(hacked|infected|compromised) your (devices?|computer|account|system)|control (of|over) your (devices?|computer|system)/,
+    /(trojaner|virus|malware|spyware|keylogger)\b[^\n]{0,80}(installier|unsichtbar|treiberbasiert|installed|undetect|invisible|driver)|install(iert|ed)[^\n]{0,40}(trojan|virus|malware|spyware|keylogger)/,
+    /erwachsenen-?(web)?seiten|\bporno|adult (content )?(web ?)?sites?|masturb|selbstbefriedig/,
+    /sie (dabei |heimlich )?(gefilmt|aufgezeichnet)|(filmed|recorded) you\b|video (of|with) you\b|(webcam|kamera|camera)[^\n]{0,60}(aufgezeichnet|gefilmt|recorded)/,
+    /(videos?|aufnahmen?|footage|recordings?)[^\n]{0,60}\b(freunde|familie|kollegen|kontakte|friends|family|contacts|colleagues|relatives)/,
+    /(euro?|€|\$|usd|dollars?|chf|franken)\s(in|worth of|per|via) (bitcoins?|btc)\b|(bitcoin|btc)[- ]?(wallet|adresse|address)/,
+    /kontaktieren sie (keine|nicht)[^\n]{0,40}(behoerden|polizei)|(do not|don['’]t) (contact|call|go to|inform) the (police|authorities)|(sie haben|you have) (genau |exactly |only )?\d{1,3} (stunden|hours)/
 ]
 
 // potency products (umlaut folded), one entry per kind of phrase
@@ -368,8 +392,11 @@ const INVEST_SCAM = /(ki-?handels(tool|plattform|software|bot)|ki-?trading|ai[- 
 const GENERIC_LOCAL_PARTS = ['info', 'office', 'kontakt', 'contact', 'admin', 'mail', 'support', 'sales', 'hello', 'team', 'verwaltung', 'buchhaltung', 'empfang', 'post', 'service', 'webmaster']
 
 // subscription / payment phishing (umlaut folded)
-const PAYMENT_PROBLEM = /(zahlung(smethode)?.{0,40}(nicht (bestaetigt|verarbeitet|durchgefuehrt|akzeptiert)|fehlgeschlagen|abgelehnt)|zahlungsmethode konnte nicht|zahlung (ist )?ueberfaellig|(verlaengerung|abonnement).{0,60}problem|payment (method )?(failed|declined|overdue|could not be (processed|confirmed|verified))|(subscription|renewal).{0,40}(failed|problem|declined))/
+const PAYMENT_PROBLEM = /(zahlung(smethode)?.{0,40}(nicht (bestaetigt|verarbeitet|durchgefuehrt|akzeptiert|erfolgt|eingegangen)|noch offen|ausstehend|fehlgeschlagen|abgelehnt)|zahlungsmethode konnte nicht|zahlung (ist )?ueberfaellig|(verlaengerung|abonnement).{0,60}problem|payment (method )?(failed|declined|overdue|could not be (processed|confirmed|verified))|(subscription|renewal).{0,40}(failed|problem|declined))/
 const PAYMENT_UPDATE = /((zahlungs(methode|informationen|daten|mittel)|kreditkarte).{0,20}(aktualisieren|bestaetigen|hinterlegen)|(aktualisieren|bestaetigen) sie (jetzt )?ihre (zahlungs\w{1,30}|kreditkarte)|update (your )?(payment|billing|card)( method| details| information)?|add a (new )?(payment method|card)|check your (card|payment) details|pay (the |your )?invoice)/
+
+// "Ihre Domain example.ch laeuft ab", "your domain name example.ch will expire" (umlaut folded, tags allowed around the domain)
+const DOMAIN_EXPIRY = /\bdomain(?:s|name| name)?\b(?:<[^<>]{0,200}>|[^a-z0-9<]){1,6}((?:[a-z0-9-]{1,63}\.){1,3}[a-z]{2,24})\b[^\n]{0,100}?(?:laeuft\b[^\n]{0,40}\bab\b|ablaufen|abgelaufen|verlaenger|erneuer|expir|renew)/g
 
 // mailbox / webmail credential phishing (applied to umlaut folded lower case text)
 const MAILBOX_LURE = [
@@ -440,6 +467,21 @@ const COMMON_TLDS = 'ch|li|de|at|fr|it|com|net|org|eu|info|swiss'
 // "www.\u200Bexample" or "example\u200B.ch" (not counted by INVISIBLE_IN_WORD: there is a dot next to the character)
 const INVISIBLE_IN_DOMAIN = new RegExp(`\\bwww\\.${INVISIBLE_CHARS.source}|[a-z0-9]${INVISIBLE_CHARS.source}{1,5}\\.(?:${COMMON_TLDS})\\b`, 'i')
 const INVISIBLE_IN_WORD = /[\p{L}\p{N}][\u00AD\u034F\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]+(?=[\p{L}\p{N}])/gu
+
+// cyrillic letters that look like latin ones, only replaced in words that contain both scripts (real russian text stays as it is)
+const HOMOGLYPHS = Object.fromEntries([...'аеорсухіјѕһԁԛԝӏАВЕКМНОРСТХІЈЅ'].map((c, i) => [c, 'aeopcyxijshdqwlABEKMHOPCTXIJS'[i]]))
+const CYRILLIC = /[\u0400-\u052f]/
+const CYRILLIC_OR_LATIN_WORD = /[a-z\u00c0-\u024f\u0400-\u052f]+/gi
+const foldHomoglyphs = (t, onHit) => t && CYRILLIC.test(t) ? t.replace(CYRILLIC_OR_LATIN_WORD, x => {
+    if (!CYRILLIC.test(x) || !/[a-z]/i.test(x)) return x
+    onHit?.()
+    return x.replace(/[\u0400-\u052f]/g, c => HOMOGLYPHS[c] || c)
+}) : t
+
+// embedded images (data:image/jpeg;base64,...) without their content: a big one fills the whole scan limit (maxBodyScan)
+// and hides everything behind it. Short keywords can also occur in base64 by chance
+const INLINE_DATA = /(data:(?:image|font|audio|video)\/[a-z0-9.+-]{1,60};base64,)[a-z0-9+/=\r\n]{200,}/gi
+const removeInlineData = (t) => t && t.includes(';base64,') ? t.replace(INLINE_DATA, '$1') : t
 
 // (also repairs lower case text that was utf-8 encoded twice: "schã¶n")
 const foldUmlauts = (t) => t.replace(/ã[¤¶¼\u009fÿ]/g, x => ({'¤': 'ae', '¶': 'oe', '¼': 'ue'})[x[1]] || 'ss')
@@ -519,6 +561,10 @@ export const structuralScore = ({text = '', sender, html, attachments, messageId
     const invisibleDomain = INVISIBLE_IN_DOMAIN.test(text)
     text = text.replace(INVISIBLE_CHARS, '')
     if (subject) subject = String(subject).replace(INVISIBLE_CHARS, '')
+    let mixedWords = 0
+    text = foldHomoglyphs(text, () => mixedWords++)
+    subject = foldHomoglyphs(subject)
+    sender = foldHomoglyphs(sender)
     if (html) html = html.slice(0, w.maxBodyScan)
     let score = 0
     const reasons = []
@@ -528,6 +574,7 @@ export const structuralScore = ({text = '', sender, html, attachments, messageId
     }
     if (invisibleHits >= 3) add(w.invisibleChars, `${invisibleHits} invisible characters inside words`)
     if (invisibleDomain) add(w.invisibleDomain, 'invisible characters inside a domain name')
+    if (mixedWords >= 3) add(w.mixedScript, `${mixedWords} words mix latin and cyrillic letters`)
     const lowerText = text.toLowerCase()
     const foldedText = foldUmlauts(lowerText)
     const hasThreadRef = !!inReplyTo || !!(references && references.length)
@@ -653,6 +700,13 @@ export const structuralScore = ({text = '', sender, html, attachments, messageId
     } else if (!ownServer && !isList && envelopeTo?.length && recipients?.length && recipients.every(r => String(r || '').toLowerCase() === fromAddress) &&
         !envelopeTo.some(r => String(r || '').toLowerCase() === fromAddress)) {
         add(w.selfAddressed, 'sender wrote to himself, recipient only in bcc')
+    }
+
+    if (sender && !ownServer && !isSelfDomain) {
+        const shownAddress = (sender.replace(/<[^>]{0,500}>/, ' ').match(/[a-z0-9._%+-]{1,64}@[a-z0-9.-]{1,253}/i) || [])[0]?.toLowerCase()
+        if (shownAddress && shownAddress !== fromAddress && deliveredTo.some(r => String(r || '').toLowerCase() === shownAddress)) {
+            add(w.recipientAsSender, `sender name is the recipient "${shownAddress}" but address is "${fromAddress}"`)
+        }
     }
 
     if (sender && !isOfficial && w.authorityTerms?.length) {
@@ -849,6 +903,21 @@ export const structuralScore = ({text = '', sender, html, attachments, messageId
             add(w.paymentLure, `payment lure with links to "${linkHosts[0]}"`)
         }
 
+        // "your domain expires" with links to a third party. Not if sender and links only differ in the tld (example.com / example.ch)
+        if (allLinksForeign && !ownServer && !hasThreadRef && !isForward) {
+            const senderName = secondLevelLabel(fromDomainLc)
+            if (!linkHosts.some(h => secondLevelLabel(h) === senderName)) {
+                const ownDomains = deliveredTo.slice(0, 20).map(r => String(r || '').toLowerCase().split('@')[1]).filter(Boolean)
+                const expiring = ownDomains.length && [...foldedText.matchAll(DOMAIN_EXPIRY)].find(m => ownDomains.some(d => rootDomainsRelated(m[1], d)))
+                if (expiring) add(w.domainExpiryLure, `domain expiry lure for "${expiring[1]}" with links to "${linkHosts[0]}"`)
+            }
+            const tokenLink = webHrefs.slice(0, 200).find(u => {
+                const id = (hostOf(u).match(/[0-9a-f]{16,64}/) || [])[0]
+                return id && u.replace(/^https?:\/\/+[^/?#]+/i, '').toLowerCase().includes(id)
+            })
+            if (tokenLink) add(w.tokenHost, `link host "${hostOf(tokenLink)}" contains the id of the path`)
+        }
+
         // mailbox lure: generic credential phishing without a brand, all links lead away from the sender
         if (allLinksForeign) {
             // the display name belongs to the lure: "onyou.ch via Cpanel" <support@...>
@@ -926,6 +995,8 @@ export const structuralScore = ({text = '', sender, html, attachments, messageId
             const twin = [...hosts].slice(0, 100).find(h => isNearlyEqual((secondLevelLabel(h) || '').replace(/-/g, ''), senderLabel))
             if (twin) add(w.senderLookalike, `sender domain "${fromDomainLc}" imitates "${twin}"`)
         }
+        const freemailContact = money && scamHits.length >= 2 && contactDomains.find(d => w.freemailDomains.includes(d))
+        if (freemailContact) add(w.freemailContact, `contact address at freemail provider "${freemailContact}"`)
         if (contactDomains.length >= 2) add(w.foreignContacts, `contact addresses at ${contactDomains.slice(0, 3).join(', ')}`)
     }
 
@@ -961,6 +1032,9 @@ export const structuralScore = ({text = '', sender, html, attachments, messageId
 
     const domainHits = phraseHits(DOMAIN_SCAM, foldedText)
     if (domainHits.length >= 2) add(w.domainScam + (domainHits.length >= 4 && !hasThreadRef && !isForward ? w.domainScamStrong : 0), `domain registration scam (${domainHits.slice(0, 4).join(', ')})`)
+
+    const blackmailHits = phraseHits(SEXTORTION, foldedText)
+    if (blackmailHits.length >= 3) add(w.sextortion + (blackmailHits.length >= 5 && !hasThreadRef && !isForward ? w.sextortionStrong : 0), `blackmail (${blackmailHits.slice(0, 4).join(', ')})`)
 
     const potencyHits = phraseHits(POTENCY, foldedText)
     if (potencyHits.length) add(w.potencySpam * (potencyHits.length >= 2 ? 2 : 1), `potency advertising (${potencyHits.join(', ')})`)
@@ -1005,6 +1079,7 @@ export const structuralScore = ({text = '', sender, html, attachments, messageId
     if (head && !ownServer && (!isSelfDomain || selfDomainPhish)) {
         if (!/^message-id:/im.test(head)) add(w.missingMessageId, 'no message-id')
         if (!/^date:/im.test(head)) add(w.missingDate, 'no date')
+        if (!String(subject || '').trim() && !/^(to|cc):[ \t]*[^\s]/im.test(head)) add(w.noRecipientNoSubject, 'neither recipient nor subject')
     }
 
     if (plainText && /(?:[ \t\u00a0]{0,20}\r?\n){60}/.test(String(plainText).slice(0, w.maxBodyScan))) add(w.blankLines, 'long run of blank lines')
@@ -1097,6 +1172,10 @@ export const structuralScore = ({text = '', sender, html, attachments, messageId
 
     const replyToHeader = ownServer ? null : (head.match(/^reply-to:\s*([^\r\n]{1,500})/im) || [])[1]
     const replyTo = extractAddress(replyToHeader)
+    const replyToDomain = replyTo?.split('@')[1]
+    if (money && scamHits.length >= 2 && replyToDomain && fromDomainLc && !w.freemailDomains.includes(replyToDomain) && !rootDomainsRelated(replyToDomain, fromDomainLc)) {
+        add(w.foreignReplyTo, `answers go to "${replyTo}" unrelated to sender`)
+    }
     if (replyTo && replyTo !== fromAddress && w.freemailDomains.includes(replyTo.split('@').pop())) {
         // the real contact of advance fee mails: answers go to a freemail address, the sender is a (often hacked) mailbox elsewhere.
         // Only together with >= 2 advance fee phrases: contact forms also set Reply-To to the freemail address of the visitor
@@ -1229,8 +1308,11 @@ export const detectSpam = async (db, context, {text, sender, threshold, html, at
         }
     }
 
+    text = removeInlineData(text)
+    html = removeInlineData(html)
+
     const attachmentNames = (attachments || []).map(a => a.filename || '').join(' ')
-    const lowerCaseText = ClientUtil.removeControlChars((String(text || '').replace(INVISIBLE_CHARS, '') + ' ' + attachmentNames).toLowerCase())
+    const lowerCaseText = ClientUtil.removeControlChars((foldHomoglyphs(String(text || '').replace(INVISIBLE_CHARS, '')) + ' ' + attachmentNames).toLowerCase())
 
     let totalScore = 0
     const foundKeywords = []

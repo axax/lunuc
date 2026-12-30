@@ -20,6 +20,7 @@ import {_t} from 'util/i18n.mjs'
 import styled from '@emotion/styled'
 import Util from '../../../../util/index.mjs'
 import {parseStyles} from '../../../../util/style'
+import {tableInputStyles} from './TableInputs'
 
 const StyledScrollArea = styled.div`
     width: 100%;
@@ -33,6 +34,7 @@ const StyledScrollArea = styled.div`
       background-color: ${({theme}) => theme?.palette?.mode === 'dark' ? 'rgba(255, 255, 255, .3)' : 'rgba(0, 0, 0, .5)'};
       -webkit-box-shadow: 0 0 1px rgba(255, 255, 255, .5);
     }
+    ${({theme}) => tableInputStyles(theme)}
 `
 const StyledSpacer = styled.div`
     flex: 1 1 100%;
@@ -54,6 +56,32 @@ const StyledTableRow = styled(TableRow)(({theme}) => ({
 
 //cellStyle:{position:'sticky', right:0, backgroundColor:'white'}
 
+// component for a mui element that only passes its class names on
+const ClassName = ({className, render}) => render(className)
+
+// Plain tr / td, a mui TableCell for every cell is expensive.
+// Memoized: only rendered again if the entry is another object, so never change an entry in place
+const BodyRow = React.memo(({entry, index, columns, rowStyle, rowClass, cellClass, onClick}) => {
+    let entryStyle
+    if (rowStyle) {
+        const styleString = Util.replacePlaceholders(rowStyle, {Util, data: entry})
+        if (styleString) {
+            entryStyle = parseStyles(styleString)
+        }
+    }
+    const background = entry.style && entry.style.background
+    return <tr className={rowClass} style={entryStyle || entry.style} onClick={e => onClick(e, index)}>
+        {columns ?
+            // use columns if available to have the same order
+            columns.map(({id, cellStyle}) =>
+                <td className={cellClass} key={id}
+                    style={cellStyle && background ? Object.assign({}, cellStyle, {background}) : cellStyle}>{entry[id]}</td>)
+            :
+            // in case there are no columns defined
+            Object.keys(entry).map(key => <td className={cellClass} key={key}>{entry[key]}</td>)
+        }
+    </tr>
+})
 
 class SimpleTable extends React.Component {
 
@@ -63,9 +91,28 @@ class SimpleTable extends React.Component {
             onSort(property)
     }
 
+    // constant function, otherwise every row would be rendered again
+    handleRowClick = (e, i) => {
+        const {onRowClick} = this.props
+        if (onRowClick) {
+            onRowClick(e, i)
+        }
+    }
+
+    // what the rows need of the columns, the same array as long as nothing changed (e.g. only the title)
+    getRowColumns(columns) {
+        const last = this._rowColumns
+        if (!columns || !last || last.length !== columns.length ||
+            last.some(({id, cellStyle}, i) => id !== columns[i].id || cellStyle !== columns[i].cellStyle)) {
+            this._rowColumns = columns && columns.map(({id, cellStyle}) => ({id, cellStyle}))
+        }
+        return this._rowColumns
+    }
+
     render() {
-        const {tableRenderer, tableRenderOption, style, title, actions, header, count, rowsPerPage, page, orderDirection, orderBy, onChangePage, onChangeRowsPerPage, onRowClick, columns, dataSource, footer, stickyFooter} = this.props
+        const {tableRenderer, tableRenderOption, style, title, actions, header, count, rowsPerPage, page, orderDirection, orderBy, onChangePage, onChangeRowsPerPage, columns, dataSource, footer, stickyFooter} = this.props
         const theme = useTheme()
+        const rowColumns = this.getRowColumns(columns)
 
         const numSelected = 0
         return <Paper elevation={1} sx={{ maxWidth:'100%'}} style={style}>
@@ -135,41 +182,14 @@ class SimpleTable extends React.Component {
                     </TableHead>
                     {dataSource &&
                     <TableBody>
-                        {dataSource.map((entry, i) => {
-
-                            let entryStyle
-                            if(tableRenderOption && tableRenderOption.rowStyle){
-                                const styleString = Util.replacePlaceholders(tableRenderOption.rowStyle, {Util, data:entry})
-                                if(styleString) {
-                                    entryStyle= parseStyles(styleString)
-                                }
-                            }
-
-                            return (
-                                <StyledTableRow
-                                    style={entryStyle || entry.style}
-                                    hover onClick={(e) => {
-                                    if (onRowClick) {
-                                        onRowClick(e, i)
-                                    }
-                                }} key={i}>
-                                    { columns ?
-                                        // use columns if available to have the same order
-                                        columns.map(col => (
-                                            <TableCell style={col.cellStyle?
-                                                (entry.style && entry.style.background ?
-                                                    Object.assign({},col.cellStyle,{background: entry.style.background}) :
-                                                    col.cellStyle):null} key={col.id}>{entry[col.id]}</TableCell>
-                                        ))
-                                        :
-                                        // in case there are no columns defined
-                                        Object.keys(entry).map((key) => (
-                                            <TableCell key={key}>{entry[key]}</TableCell>
-                                        ))
-                                    }
-                                </StyledTableRow>
-                            )
-                        })}
+                        {/* mui computes the styles of the theme once for a row and a cell, all rows use the classes */}
+                        <StyledTableRow hover component={ClassName} render={rowClass =>
+                            <TableCell component={ClassName} render={cellClass =>
+                                dataSource.map((entry, i) =>
+                                    <BodyRow key={i} index={i} entry={entry} columns={rowColumns}
+                                             rowStyle={tableRenderOption && tableRenderOption.rowStyle}
+                                             rowClass={rowClass} cellClass={cellClass}
+                                             onClick={this.handleRowClick}/>)}/>}/>
                     </TableBody>
                     }
 

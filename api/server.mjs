@@ -147,6 +147,27 @@ process.on('SIGTERM', () => shutdown('SIGTERM'))
 
 const TWO_HOURS_AND_FIVE_MINS = (2 * 60 + 5) * 60 * 1000; // 7.500.000 ms
 
+// Pause between two attempts to connect to the main db (each attempt itself waits up to
+// serverSelectionTimeoutMS of the driver, 30s by default, and connects as soon as the db is up)
+const DB_RETRY_DELAY_MS = 3000
+
+// The api can't do anything without the main db. When mongod is not up yet (e.g. after a reboot)
+// keep trying - otherwise the process stays alive without ever listening on PORT and systemd
+// doesn't notice it. cb is only called once the connection is established.
+const connectMainDb = (cb) => {
+    dbConnection(MONGO_URL, (err, db, client) => {
+        if (db) {
+            return cb(err, db, client)
+        }
+        if (client) {
+            client.close().catch(() => {})
+        }
+        if (shuttingDown) return
+        console.warn(`main db not available (${err?.message || 'no connection'}) - retry in ${DB_RETRY_DELAY_MS}ms`)
+        setTimeout(() => connectMainDb(cb), DB_RETRY_DELAY_MS)
+    })
+}
+
 // holds the reference to the server
 export let server
 
@@ -156,7 +177,7 @@ export const start = (done) => {
     startBrowserHost()
 
 
-    dbConnection(MONGO_URL, (err, db, client) => dbPreparation(db, () => {
+    connectMainDb((err, db, client) => dbPreparation(db, () => {
 
         if (!db) {
             console.error(err)

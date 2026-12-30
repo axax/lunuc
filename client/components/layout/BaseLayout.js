@@ -23,7 +23,7 @@ import Hook from 'util/hook.cjs'
 import config from 'gen/config-client'
 import {UIProvider, THEME_KEY, setThemeName, useThemeName} from 'ui/admin'
 import 'gen/extensions-client-admin'
-import {Link} from '../../util/route'
+import {Link, getLinkProps} from '../../util/route'
 import {useKeyValues, setKeyValue} from '../../util/keyvalue'
 import {getBaseLayoutVariables} from '../../util/keyvalueBase'
 import {
@@ -358,11 +358,7 @@ const BaseLayout = props => {
         const title = item.name ? _t(item.name, null, item.name) : (item.to === '/' ? _t('BaseLayout.website') : item.to)
         headerRight.push(
             <Tooltip key={'headerAction' + index} title={title}>
-                <IconButton aria-label={title}
-                            onClick={() => {
-                                _app_.history.push(item.to)
-                            }}
-                            color="inherit"><Icon/></IconButton>
+                <IconButton aria-label={title} {...getLinkProps(item.to)} color="inherit"><Icon/></IconButton>
             </Tooltip>
         )
     })

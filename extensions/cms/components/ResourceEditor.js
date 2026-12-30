@@ -11,9 +11,13 @@ import {
     SimpleDialog,
     Typography
 } from 'ui/admin'
-import FilesContainer from 'client/containers/FilesContainer'
+import {lazy} from 'client/components/Async'
+import {loadFiles} from 'client/components/routing/adminContainers'
 import styled from '@emotion/styled'
 import {_t} from '../../../util/i18n.mjs'
+
+// only when a resource is edited, it is a chunk of its own
+const FilesContainer = lazy(loadFiles, {asyncKey: 'FilesContainer'})
 
 const StyledFab = styled(Fab)(({theme})=>({
     position: 'absolute',

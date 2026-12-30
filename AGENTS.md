@@ -88,6 +88,7 @@ Hook.on('schema', ({schemas}) => schemas.push(schema))
 Hook.on('index', ({db}) => { /* create mongodb indexes */ })
 ```
 
+- **If the extension has its own `AGENTS.md`, read it first** (e.g. `extensions/mailserver`). Only add one where the code hides rules that are easy to break, and keep it short.
 - Activate it in `buildconfig.json` → `extensions.<name>.active`.
 - Prefer types in `build.json` over hand-written schema/resolvers, and `GenericResolver` for lists and CRUD.
 

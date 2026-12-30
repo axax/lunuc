@@ -294,7 +294,7 @@ export default () => {
             const dataToDelete = Object.keys(selectedRows)
             this.setState({confirmDialog: {
                     title:_t('TypesContainer.deleteConfirmTitle'),
-                    text:<>{(dataToDelete.length > 1 ? _t('TypesContainer.deleteConfirmTextMulti') : _t('TypesContainer.deleteConfirmText'))}
+                    text:<>{(dataToDelete.length > 1 ? _t('TypesContainer.deleteConfirmTextMulti', {count: dataToDelete.length}) : _t('TypesContainer.deleteConfirmText'))}
                         <p><strong>{_t('TypesContainer.deleteConfirmTextOnlyFile')}</strong></p></>,
                     action:'deleteOnlyFile', open:true,payload:dataToDelete}})
         }else if(action === 'sendEmailAttachment'){
