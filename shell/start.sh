@@ -2,12 +2,17 @@
 #
 # Update lunuc: git pull, npm install, build and restart the services.
 #
-#   start.sh [-m update|rebuild|restart] -r all|api|client|none [-f]
+#   start.sh [-m update|rebuild|restart|npm] -r all|api|client|none [-f] [-t latest|semver]
 #
 #   -m  mode (default: update)
 #       update   git pull, npm install, build, restart
 #       rebuild  only build the current checkout (no git, no npm install) and restart
 #       restart  only restart the services (-r none is not allowed)
+#       npm      update the npm packages in package.json (npm run ncu -- -u), npm install, build, restart (no git).
+#                On an error package.json, package-lock.json, node_modules and the build are rolled back.
+#   -t  only for npm (default: latest)
+#       latest   newest version of every package, including major versions
+#       semver   only versions that match the range in package.json (^1.2.0 -> 1.x)
 #   -f  force: local changes and local commits are overwritten with the tracking branch
 #       (git reset --hard). Changes are saved with "git stash" first, "git stash list" shows them.
 #       Untracked and ignored files (dbscripts, uploads, local_tmp, ...) are not touched.
@@ -25,19 +30,26 @@ set -e
 MODE=update
 RESTART=none
 FORCE=false
-while getopts m:r:f flag
+TARGET=latest
+while getopts m:r:t:f flag
 do
     case "${flag}" in
         m) MODE=${OPTARG};;
         r) RESTART=${OPTARG};;
+        t) TARGET=${OPTARG};;
         f) FORCE=true;;
-        *) echo "usage: $0 [-m update|rebuild|restart] [-r all|api|client|none] [-f]"; exit 2;;
+        *) echo "usage: $0 [-m update|rebuild|restart|npm] [-r all|api|client|none] [-f] [-t latest|semver]"; exit 2;;
     esac
 done
 
 case "$MODE" in
-    update|rebuild|restart) ;;
-    *) echo "invalid mode: $MODE (update|rebuild|restart)"; exit 2;;
+    update|rebuild|restart|npm) ;;
+    *) echo "invalid mode: $MODE (update|rebuild|restart|npm)"; exit 2;;
+esac
+
+case "$TARGET" in
+    latest|semver) ;;
+    *) echo "invalid target: $TARGET (latest|semver)"; exit 2;;
 esac
 
 case "$RESTART" in
@@ -76,6 +88,46 @@ if [ "$MODE" != "update" ]; then
     TO=$FROM
 fi
 
+# --- mode npm: how far the update got, on_failure (update-common.sh) takes back exactly these steps
+NPM_BACKUP_DIR="$STATUS_DIR/npm-backup"
+NPM_FILES_CHANGED=false
+NPM_INSTALLED=false
+NPM_BUILT=false
+NPM_RESTARTED=false
+
+npm_install() {
+    echo "=== npm install"
+    npm install --legacy-peer-deps
+}
+
+on_failure() {
+    [ "$NPM_FILES_CHANGED" = true ] || return 0
+    echo ""
+    echo "=== rollback: package.json"
+    # package-lock.json is not in git, without the backup the old versions would be lost
+    cp "$NPM_BACKUP_DIR/package.json" package.json
+    if [ -f "$NPM_BACKUP_DIR/package-lock.json" ]; then
+        cp "$NPM_BACKUP_DIR/package-lock.json" package-lock.json
+    else
+        rm -f package-lock.json
+    fi
+    FAIL_MESSAGE="the previous npm packages were restored"
+    if [ "$NPM_INSTALLED" = true ]; then
+        npm_install || FAIL_MESSAGE="rollback failed, run npm install --legacy-peer-deps by hand"
+    fi
+    if [ "$NPM_BUILT" = true ]; then
+        echo "=== rollback: npm run build"
+        npm run build || FAIL_MESSAGE="rollback failed, the previous packages could not be built"
+    fi
+    if [ "$NPM_RESTARTED" = true ]; then
+        # reload_client sets its own message
+        message=$FAIL_MESSAGE
+        echo "=== rollback: restart $RESTART"
+        restart_services
+        FAIL_MESSAGE=$message
+    fi
+}
+
 write_status running
 
 echo "=== $(date) $MODE lunuc in $ROOT_DIR as $(id -un), restart: $RESTART, force: $FORCE"
@@ -99,11 +151,30 @@ if [ "$MODE" = "update" ]; then
     write_status running
     echo "version: $FROM -> $TO"
 
-    echo "=== npm install"
-    npm install --legacy-peer-deps
+    npm_install
 
     echo "=== npm run postinstall"
     npm run postinstall
+fi
+
+if [ "$MODE" = "npm" ]; then
+    echo "=== npm-check-updates -u (target: $TARGET)"
+    rm -rf "$NPM_BACKUP_DIR"
+    mkdir -p "$NPM_BACKUP_DIR"
+    cp package.json "$NPM_BACKUP_DIR/"
+    if [ -f package-lock.json ]; then
+        cp package-lock.json "$NPM_BACKUP_DIR/"
+    fi
+    NPM_FILES_CHANGED=true
+    npm run ncu -- -u -t "$TARGET"
+    if cmp -s package.json "$NPM_BACKUP_DIR/package.json"; then
+        write_status success 0 "$(now_utc)"
+        echo "=== all npm packages are up to date, nothing to do"
+        exit 0
+    fi
+    NPM_INSTALLED=true
+    npm_install
+    NPM_BUILT=true
 fi
 
 if [ "$MODE" != "restart" ]; then
@@ -144,8 +215,8 @@ client_can_reload() {
     grep -q "lunuc-client.service" "/proc/$CLIENT_PRIMARY_PID/cgroup" 2>/dev/null || return 1
     [ -n "$FROM" ] || return 1
     $GIT diff --quiet "$FROM" HEAD -- server/index.mjs server/clusterPrimary.mjs || return 1
-    if [ "$MODE" = "rebuild" ]; then
-        # rebuild of a checkout with local changes: the primary code may differ from the running one
+    if [ "$MODE" != "update" ]; then
+        # build of a checkout with local changes: the primary code may differ from the running one
         $GIT diff --quiet HEAD -- server/index.mjs server/clusterPrimary.mjs || return 1
     fi
 }
@@ -227,21 +298,48 @@ restart_service() {
     fi
 }
 
-if [ "$RESTART" = "all" ] || [ "$RESTART" = "client" ]
-then
-    if client_can_reload; then
-        echo "reload lunuc-client (without downtime)"
-        reload_client
-    else
-        echo "restart lunuc-client"
-        restart_service client
-    fi
-fi
+# The api logs uncaught errors and does not exit (api/index.cjs): with an incompatible package the process
+# may stay alive without ever listening, so the port counts and not the state of the service.
+# Port: script "api" in package.json
+API_READY_TIMEOUT=120
+wait_for_api() {
+    node -e '
+        const net = require("net"), [host, timeout] = process.argv.slice(1), end = Date.now() + timeout * 1000
+        const attempt = () => {
+            const socket = net.connect(3000, host, () => process.exit(0))
+            socket.on("error", () => Date.now() > end ? process.exit(1) : setTimeout(attempt, 1000))
+        }
+        attempt()
+    ' "${LUNUC_API_BIND_HOST:-127.0.0.1}" "$API_READY_TIMEOUT" || {
+        echo "lunuc-api does not listen on port 3000 after ${API_READY_TIMEOUT}s"
+        return 1
+    }
+    echo "lunuc-api is listening"
+}
 
-if [ "$RESTART" = "all" ] || [ "$RESTART" = "api" ]
-then
-    # the client waits for the api during its restart (server/util/apiProxy.mjs), no 502 for visitors
-    restart_service api
+restart_services() {
+    if [ "$RESTART" = "all" ] || [ "$RESTART" = "client" ]; then
+        if client_can_reload; then
+            echo "reload lunuc-client (without downtime)"
+            reload_client
+        else
+            echo "restart lunuc-client"
+            restart_service client
+        fi
+    fi
+
+    if [ "$RESTART" = "all" ] || [ "$RESTART" = "api" ]; then
+        # the client waits for the api during its restart (server/util/apiProxy.mjs), no 502 for visitors
+        restart_service api
+    fi
+}
+
+if [ "$MODE" = "npm" ] && [ "$RESTART" != "none" ]; then
+    NPM_RESTARTED=true
+fi
+restart_services
+if [ "$MODE" = "npm" ] && { [ "$RESTART" = "all" ] || [ "$RESTART" = "api" ]; }; then
+    wait_for_api
 fi
 
 write_status success 0 "$(now_utc)"

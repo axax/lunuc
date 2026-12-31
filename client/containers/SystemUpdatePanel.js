@@ -7,10 +7,11 @@ import {isNetworkError, errorMessage, formatDate, silentQuery, silentMutation} f
 import {
     RUNTIME_QUERY, FCV_MUTATION, suggestNodeVersion, nodeState, NodeDetails, nodeDialog, mongoState, MongoDetails, mongoDialog
 } from './SystemRuntimeSection'
+import {PACKAGES_QUERY, packagesState, PackagesDetails, packagesDialog} from './SystemPackagesSection'
 
 /**
  * Tab "Update" in /admin/system: overview of lunuc (git tracking branch, shell/start.sh, see api/util/systemUpdate.mjs),
- * Node.js and MongoDB (api/util/systemRuntime.mjs). One row per component with its action, the details are collapsed.
+ * Node.js and MongoDB (api/util/systemRuntime.mjs) and the npm packages (api/util/systemPackages.mjs). One row per component with its action, the details are collapsed.
  * All updates run the same way and share progress and log.
  */
 
@@ -24,9 +25,15 @@ const INFO_QUERY = `query systemUpdateInfo($fetch:Boolean){systemUpdateInfo(fetc
     commits{hash shortHash date author subject}}}`
 const STATUS_FIELDS = 'running task state restart force exitCode from to startedAt finishedAt log'
 const STATUS_QUERY = `query systemUpdateStatus{systemUpdateStatus{${STATUS_FIELDS}}}`
-const START_MUTATION = `mutation startSystemUpdate($restart:String,$force:Boolean,$mode:String){startSystemUpdate(restart:$restart,force:$force,mode:$mode){${STATUS_FIELDS}}}`
-// tasks of shell/start.sh (-m), status.task is the mode
-const LUNUC_TASKS = ['update', 'rebuild', 'restart']
+const START_MUTATION = `mutation startSystemUpdate($restart:String,$force:Boolean,$mode:String,$target:String){startSystemUpdate(restart:$restart,force:$force,mode:$mode,target:$target){${STATUS_FIELDS}}}`
+// translation keys per task: status.task is the mode of shell/start.sh (-m), or node / mongodb / certbot (default)
+const TASK_TEXTS = {
+    update: {running: 'SystemUpdate.running', done: 'SystemUpdate.done', failed: 'SystemUpdate.failed'},
+    rebuild: {running: 'SystemUpdate.rebuildRunning', done: 'SystemUpdate.rebuildDone', failed: 'SystemUpdate.failed'},
+    restart: {running: 'SystemUpdate.restartRunning', done: 'SystemUpdate.restartDone', failed: 'SystemUpdate.restartFailed'},
+    npm: {running: 'SystemPackages.running', done: 'SystemPackages.done', failed: 'SystemRuntime.failed'},
+    default: {running: 'SystemUpdate.running', done: 'SystemRuntime.done', failed: 'SystemRuntime.failed'}
+}
 
 const StyledLog = styled('pre')(({theme}) => ({
     background: theme.palette.mode === 'dark' ? '#111' : '#1e1e1e',
@@ -60,9 +67,10 @@ class SystemUpdatePanel extends React.Component {
     state = {
         info: null, infoLoading: false, infoError: null,
         runtime: null, runtimeLoading: false, runtimeError: null,
+        packages: null, packagesLoading: false, packagesError: null,
         status: null, phase: 'idle', startError: null, showLog: false,
-        // dialog: null | update | rebuild | restart | node | mongoPatch | mongoUpgrade | fcv
-        dialog: null, restart: 'all', force: false, nodeVersion: '', mongoBackup: true, fcvMessage: null
+        // dialog: null | update | rebuild | restart | npm | node | mongoPatch | mongoUpgrade | fcv
+        dialog: null, restart: 'all', force: false, npmTarget: 'latest', nodeVersion: '', mongoBackup: true, fcvMessage: null
     }
 
     componentDidMount() {
@@ -90,10 +98,20 @@ class SystemUpdatePanel extends React.Component {
         }
     }
 
-    /** git and node / mongodb in parallel, fetchRemote: git fetch and release lists without cache */
+    /** git, node / mongodb and npm packages in parallel, fetchRemote: git fetch and release lists without cache */
     check(fetchRemote) {
         this.loadInfo(fetchRemote)
         this.loadRuntime(fetchRemote)
+        this.loadPackages(fetchRemote)
+    }
+
+    loadPackages(fetchRemote) {
+        this.setState({packagesLoading: true, packagesError: null})
+        silentQuery(PACKAGES_QUERY, {fetch: fetchRemote}).then(data => {
+            if (!this._unmounted) this.setState({packages: data.systemPackagesInfo, packagesLoading: false})
+        }).catch(e => {
+            if (!this._unmounted) this.setState({packagesError: errorMessage(e), packagesLoading: false})
+        })
     }
 
     loadInfo(fetchRemote) {
@@ -244,6 +262,19 @@ class SystemUpdatePanel extends React.Component {
         </>
     }
 
+    renderRestartSelect(allowNone = true) {
+        return <FormControl size="small" sx={{minWidth: 220, mt: 1, mb: 2}}>
+            <InputLabel id="system-update-restart">{_t('SystemUpdate.restart')}</InputLabel>
+            <Select labelId="system-update-restart" label={_t('SystemUpdate.restart')} value={this.state.restart}
+                    onChange={e => this.setState({restart: e.target.value})}>
+                <MenuItem value="all">{_t('SystemUpdate.restartAll')}</MenuItem>
+                <MenuItem value="api">{_t('SystemUpdate.restartApi')}</MenuItem>
+                <MenuItem value="client">{_t('SystemUpdate.restartClient')}</MenuItem>
+                {allowNone && <MenuItem value="none">{_t('SystemUpdate.restartNone')}</MenuItem>}
+            </Select>
+        </FormControl>
+    }
+
     lunucDialog() {
         const {info, restart, force} = this.state
         const hasLocalChanges = this.hasLocalChanges()
@@ -255,16 +286,7 @@ class SystemUpdatePanel extends React.Component {
             mutation: START_MUTATION,
             variables: {restart, force},
             content: <>
-                <FormControl size="small" sx={{minWidth: 220, mt: 1, mb: 2}}>
-                    <InputLabel id="system-update-restart">{_t('SystemUpdate.restart')}</InputLabel>
-                    <Select labelId="system-update-restart" label={_t('SystemUpdate.restart')} value={restart}
-                            onChange={e => this.setState({restart: e.target.value})}>
-                        <MenuItem value="all">{_t('SystemUpdate.restartAll')}</MenuItem>
-                        <MenuItem value="api">{_t('SystemUpdate.restartApi')}</MenuItem>
-                        <MenuItem value="client">{_t('SystemUpdate.restartClient')}</MenuItem>
-                        <MenuItem value="none">{_t('SystemUpdate.restartNone')}</MenuItem>
-                    </Select>
-                </FormControl>
+                {this.renderRestartSelect()}
                 <Typography>{_t('SystemUpdate.confirmText', {restart})}</Typography>
                 {hasLocalChanges && <Box sx={{mt: 2}}>
                     <FormControlLabel control={<Checkbox checked={force} onChange={e => this.setState({force: e.target.checked})}/>}
@@ -287,16 +309,7 @@ class SystemUpdatePanel extends React.Component {
             mutation: START_MUTATION,
             variables: {mode, restart, force: false},
             content: <>
-                <FormControl size="small" sx={{minWidth: 220, mt: 1, mb: 2}}>
-                    <InputLabel id="system-local-restart">{_t('SystemUpdate.restart')}</InputLabel>
-                    <Select labelId="system-local-restart" label={_t('SystemUpdate.restart')} value={restart}
-                            onChange={e => this.setState({restart: e.target.value})}>
-                        <MenuItem value="all">{_t('SystemUpdate.restartAll')}</MenuItem>
-                        <MenuItem value="api">{_t('SystemUpdate.restartApi')}</MenuItem>
-                        <MenuItem value="client">{_t('SystemUpdate.restartClient')}</MenuItem>
-                        {mode === 'rebuild' && <MenuItem value="none">{_t('SystemUpdate.restartNone')}</MenuItem>}
-                    </Select>
-                </FormControl>
+                {this.renderRestartSelect(mode === 'rebuild')}
                 <Typography>{_t(mode === 'rebuild' ? 'SystemUpdate.rebuildText' : 'SystemUpdate.restartText', {
                     restart, commit: info?.current?.shortHash || '?'
                 })}</Typography>
@@ -316,9 +329,12 @@ class SystemUpdatePanel extends React.Component {
     /* --------------------------------------------------------- layout ---- */
 
     getDialog(mongo) {
-        const {dialog, runtime, nodeVersion, mongoBackup} = this.state
+        const {dialog, runtime, packages, restart, npmTarget, nodeVersion, mongoBackup} = this.state
         if (dialog === 'update') return this.lunucDialog()
         if (dialog === 'rebuild' || dialog === 'restart') return this.lunucLocalDialog(dialog)
+        if (dialog === 'npm') return packages && packagesDialog(packages, {
+            target: npmTarget, onTarget: t => this.setState({npmTarget: t}), restart, restartSelect: this.renderRestartSelect(), mutation: START_MUTATION
+        })
         if (!runtime) return null
         if (dialog === 'node') return nodeDialog(runtime.node, {nodeVersion, onVersion: v => this.setState({nodeVersion: v})})
         if (dialog) return mongoDialog(dialog, runtime.mongodb, {serverSeries: mongo?.serverSeries, mongoBackup, onBackup: b => this.setState({mongoBackup: b})})
@@ -356,29 +372,23 @@ class SystemUpdatePanel extends React.Component {
     renderProgress() {
         const {status, phase, startError, showLog} = this.state
         const busy = this.isBusy()
-        const task = status?.task || 'update'
-        const lunucTask = LUNUC_TASKS.indexOf(task) >= 0
-        const runningText = phase === 'restarting' ? 'SystemUpdate.restarting' :
-            task === 'rebuild' ? 'SystemUpdate.rebuildRunning' : task === 'restart' ? 'SystemUpdate.restartRunning' : 'SystemUpdate.running'
-        const doneText = task === 'update' ? 'SystemUpdate.done' : task === 'rebuild' ? 'SystemUpdate.rebuildDone' :
-            task === 'restart' ? 'SystemUpdate.restartDone' : 'SystemRuntime.done'
-        const failedText = task === 'restart' ? 'SystemUpdate.restartFailed' : lunucTask ? 'SystemUpdate.failed' : 'SystemRuntime.failed'
+        const texts = TASK_TEXTS[status?.task || 'update'] || TASK_TEXTS.default
 
         return <>
             {startError && <Typography color="error" gutterBottom>{startError}</Typography>}
 
             {busy && <Box sx={{mb: 2}}>
                 <LinearProgress sx={{mb: 1}}/>
-                <Typography>{_t(runningText)}</Typography>
+                <Typography>{_t(phase === 'restarting' ? 'SystemUpdate.restarting' : texts.running)}</Typography>
             </Box>}
 
             {phase === 'done' && <Box sx={{mb: 2, display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap'}}>
                 <Typography color="success.main">
-                    {_t(doneText, {from: status?.from || '?', to: status?.to || '?'})}</Typography>
+                    {_t(texts.done, {from: status?.from || '?', to: status?.to || '?'})}</Typography>
                 <Button variant="contained" size="small" onClick={() => location.reload()}>{_t('SystemUpdate.reload')}</Button>
             </Box>}
 
-            {phase === 'failed' && <Typography color="error" gutterBottom>{_t(failedText)}</Typography>}
+            {phase === 'failed' && <Typography color="error" gutterBottom>{_t(texts.failed)}</Typography>}
 
             {status && (status.log || status.startedAt) &&
                 <ExpansionPanel disableGutters expanded={showLog || busy || phase === 'failed'} onChange={(e, expanded) => this.setState({showLog: expanded})}
@@ -392,12 +402,12 @@ class SystemUpdatePanel extends React.Component {
     }
 
     render() {
-        const {info, infoLoading, infoError, runtime, runtimeLoading, runtimeError, fcvMessage} = this.state
-        const loading = infoLoading || runtimeLoading
+        const {info, infoLoading, infoError, runtime, runtimeLoading, runtimeError, packages, packagesLoading, packagesError, fcvMessage} = this.state
+        const loading = infoLoading || runtimeLoading || packagesLoading
         const node = runtime && nodeState(runtime.node)
         const mongo = runtime && mongoState(runtime.mongodb)
         const dialog = this.getDialog(mongo)
-        const checkedAt = Math.max(info?.checkedAt || 0, runtime?.checkedAt || 0)
+        const checkedAt = Math.max(info?.checkedAt || 0, runtime?.checkedAt || 0, packages?.checkedAt || 0)
         const staleClient = info?.buildNumber && _app_.config?.BUILD_NUMBER && info.buildNumber !== _app_.config.BUILD_NUMBER
 
         return <>
@@ -408,7 +418,7 @@ class SystemUpdatePanel extends React.Component {
             </Box>
             <Box sx={{height: 4, mb: 1}}>{loading && <LinearProgress/>}</Box>
 
-            {[infoError, runtimeError].filter(Boolean).map(e => <Typography key={e} color="error" gutterBottom>{e}</Typography>)}
+            {[infoError, runtimeError, packagesError].filter(Boolean).map(e => <Typography key={e} color="error" gutterBottom>{e}</Typography>)}
 
             {staleClient && <Box sx={{mb: 2, display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap'}}>
                 <Typography color="warning.main">{_t('SystemUpdate.staleClient', {build: _app_.config.BUILD_NUMBER})}</Typography>
@@ -421,6 +431,7 @@ class SystemUpdatePanel extends React.Component {
                 </thead>
                 <tbody>
                     {this.renderRow('Lunuc', info && this.lunucState(info), infoLoading)}
+                    {this.renderRow(_t('SystemPackages.title'), packages && packagesState(packages, info?.cannotUpdateReason), packagesLoading)}
                     {this.renderRow('Node.js', node, runtimeLoading)}
                     {this.renderRow('MongoDB', mongo, runtimeLoading)}
                 </tbody>
@@ -431,6 +442,9 @@ class SystemUpdatePanel extends React.Component {
             <Box sx={{mt: 2}}>
                 {info && <ExpansionPanel disableGutters heading={<Typography>{_t('SystemUpdate.details', {name: 'Lunuc'})}</Typography>}>
                     <div>{this.renderLunucDetails(info)}</div>
+                </ExpansionPanel>}
+                {packages && <ExpansionPanel disableGutters heading={<Typography>{_t('SystemUpdate.details', {name: _t('SystemPackages.title')})}</Typography>}>
+                    <div><PackagesDetails packages={packages}/></div>
                 </ExpansionPanel>}
                 {runtime && <ExpansionPanel disableGutters heading={<Typography>{_t('SystemUpdate.details', {name: 'Node.js'})}</Typography>}>
                     <div><NodeDetails node={runtime.node}/></div>

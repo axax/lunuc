@@ -44,6 +44,7 @@ import {MONGO_URL} from '../database.mjs'
 import {isTemporarilyBlocked} from '../../server/util/requestBlocker.mjs'
 import {clientAddress} from "../../util/host.mjs";
 import {getSystemUpdateInfo, getSystemUpdateStatus, startSystemUpdate} from '../util/systemUpdate.mjs'
+import {getSystemPackagesInfo} from '../util/systemPackages.mjs'
 import {getSystemRuntimeInfo, startNodeUpdate, startMongoUpdate, setMongoFeatureCompatibility} from '../util/systemRuntime.mjs'
 import {startPtySession, writePtySession, resizePtySession, killPtySession, getPtySession} from '../util/ptyShell.mjs'
 
@@ -812,6 +813,11 @@ export const systemResolver = (db) => ({
         systemRuntimeInfo: async ({fetch}, {context}) => {
             await Util.checkIfUserHasCapability(db, context, CAPABILITY_RUN_COMMAND)
             return getSystemRuntimeInfo({db, fetch: !!fetch})
+        },
+        // available updates of the npm packages, see api/util/systemPackages.mjs
+        systemPackagesInfo: async ({fetch}, {context}) => {
+            await Util.checkIfUserHasCapability(db, context, CAPABILITY_RUN_COMMAND)
+            return getSystemPackagesInfo({fetch: !!fetch})
         }
     },
     Mutation: {
@@ -841,10 +847,11 @@ export const systemResolver = (db) => ({
             await resizePtySession(id, cols, rows)
             return {id}
         },
-        // mode: update (git pull + build + restart), rebuild (build + restart) or restart
-        startSystemUpdate: async ({restart, force, mode}, {context}) => {
+        // mode: update (git pull + build + restart), rebuild (build + restart), restart
+        // or npm (update the npm packages + build + restart, target: latest or semver)
+        startSystemUpdate: async ({restart, force, mode, target}, {context}) => {
             await Util.checkIfUserHasCapability(db, context, CAPABILITY_RUN_COMMAND)
-            return startSystemUpdate({restart: restart || 'all', force: !!force, mode: mode || 'update'})
+            return startSystemUpdate({restart: restart || 'all', force: !!force, mode: mode || 'update', target: target || 'latest'})
         },
         startNodeUpdate: async ({version}, {context}) => {
             await Util.checkIfUserHasCapability(db, context, CAPABILITY_RUN_COMMAND)

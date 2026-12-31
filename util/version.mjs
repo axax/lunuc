@@ -15,6 +15,13 @@ export const compareVersions = (a, b) => {
 /** true if a is newer than b (both set) */
 export const isNewerVersion = (a, b) => !!a && !!b && compareVersions(a, b) > 0
 
+/** true if the update from -> to of an npm range ("^1.2.0") may break something: new major version, or new minor of 0.x */
+export const isBreakingUpdate = (from, to) => {
+    const [fromMajor, fromMinor] = String(from).replace(/^\D+/, '').split('.')
+    const [toMajor, toMinor] = String(to).replace(/^\D+/, '').split('.')
+    return fromMajor !== toMajor || (toMajor === '0' && fromMinor !== toMinor)
+}
+
 /** "v26.13.0" -> 26 */
 export const majorOf = version => parseInt(String(version).replace(/^v/, ''))
 

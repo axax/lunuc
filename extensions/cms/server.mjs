@@ -185,16 +185,16 @@ Hook.on('createUserRoles', ({userRoles}) => {
  Mail templates (sendMail with slug): every editor can change them and every visitor can trigger them, so
  their code should not run in the server process. LUNUC_ISOLATED_MAIL_RENDER:
    off            renderReact in node only
-   shadow (default) renderReact in node is sent; the isolated chrome renders as well and the difference is
-                  logged ("isolatedRender <slug>: identical / DIFFERENT") - to check before switching on
-   on             only the isolated chrome (util/isolatedRender.mjs), no fallback to node
+   shadow         renderReact in node is sent; the isolated chrome renders as well and the difference is
+                  logged ("isolatedRender <slug>: identical / DIFFERENT") - to compare the two renderers
+   on (default)   only the isolated chrome (util/isolatedRender.mjs), no fallback to node
  renderInfo.renderer tells sendMail which one was used (mail header X-Lunuc-Renderer)
 
  The error text of a page is never sent: if the template itself or its layout fails, the renderer throws (sendMail:
  no mail, Log entry). If only an included element fails, the mail is sent without it (e.g. the mail of an order must
  not get lost) and the error is logged.
  */
-const ISOLATED_MAIL_RENDER = process.env.LUNUC_ISOLATED_MAIL_RENDER || 'shadow'
+const ISOLATED_MAIL_RENDER = process.env.LUNUC_ISOLATED_MAIL_RENDER || 'on'
 
 Hook.on('cmsTemplateRenderer', async ({db, context, body, slug, recipient, subject, req, renderInfo = {}}) => {
     let cmsPages = await getCmsPage({db, context, slug, checkHostrules: false, ignorePublicState: true})

@@ -6,6 +6,8 @@
  *                        update:  git pull, npm install, build, restart services
  *                        rebuild: build the current checkout and restart (no git)
  *                        restart: only restart the services
+ *                        npm:     npm-check-updates -u, npm install, build, restart (no git, with rollback),
+ *                                 available versions: api/util/systemPackages.mjs
  * - getSystemUpdateStatus: state + log of the running / last update
  *
  * The update must survive the restart of lunuc-api (start.sh restarts the api at the end, and systemd kills
@@ -42,7 +44,9 @@ const LOG_FILE = path.join(UPDATE_DIR, 'update.log')
 const STATUS_FILE = path.join(UPDATE_DIR, 'status.json')
 const UNIT_NAME = 'lunuc-update'
 const RESTART_OPTIONS = ['all', 'api', 'client', 'none']
-const UPDATE_MODES = ['update', 'rebuild', 'restart']
+const UPDATE_MODES = ['update', 'rebuild', 'restart', 'npm']
+// npm-check-updates --target, only for mode npm
+const NPM_TARGETS = ['latest', 'semver']
 const FETCH_CACHE_MS = 5 * 60 * 1000
 const MAX_COMMITS = 50
 const MAX_LOG_BYTES = 64 * 1024
@@ -293,7 +297,7 @@ export const launchTask = async (task, args = [], {beforeLaunch} = {}) => {
     return {...status, running: true}
 }
 
-export const startSystemUpdate = async ({restart = 'all', force = false, mode = 'update'}) => {
+export const startSystemUpdate = async ({restart = 'all', force = false, mode = 'update', target = 'latest'}) => {
     if (UPDATE_MODES.indexOf(mode) < 0) {
         throw new Error(`Invalid mode "${mode}"`)
     }
@@ -303,7 +307,10 @@ export const startSystemUpdate = async ({restart = 'all', force = false, mode = 
     if (mode === 'restart' && restart === 'none') {
         throw new Error('Restart needs all, api or client')
     }
+    if (mode === 'npm' && NPM_TARGETS.indexOf(target) < 0) {
+        throw new Error(`Invalid target "${target}"`)
+    }
     // force (git reset --hard) only concerns the update with git
-    const args = ['-m', mode, '-r', restart, ...(force && mode === 'update' ? ['-f'] : [])]
+    const args = ['-m', mode, '-r', restart, ...(force && mode === 'update' ? ['-f'] : []), ...(mode === 'npm' ? ['-t', target] : [])]
     return launchTask('update', args)
 }

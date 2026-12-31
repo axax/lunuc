@@ -102,6 +102,7 @@ npm run client:dev    # client only
 npm run build         # production client build
 npm test              # starts temporary mongod on :27018, runs jest, cleans up
 npm run lint          # eslint, only .js files (not .mjs)
+npm run ncu               # newer versions of the npm packages (-- -u writes them to package.json)
 npm run check:cmsscripts -- <slug>   # compiles the scripts of pages in dbscripts/
 ```
 

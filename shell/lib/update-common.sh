@@ -1,6 +1,6 @@
 # Shared by shell/start.sh, shell/update-node.sh and shell/update-mongodb.sh (sourced, POSIX sh).
 #
-# Expects:  ROOT_DIR, TASK (update|node|mongodb)
+# Expects:  ROOT_DIR, TASK (update|rebuild|restart|npm|node|mongodb)
 # Uses:     RESTART, FORCE, FROM, TO (written to the status file)
 #           FAIL_MESSAGE (printed on failure), on_failure() (optional rollback hook)
 # Provides: SUDO, now_utc, write_status, wait_for_unit

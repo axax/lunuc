@@ -206,6 +206,21 @@ export const systemSchemaRaw = `
         checkedAt: Float
     }
 
+    type SystemPackageUpdate{
+        name: String
+        from: String
+        to: String
+        # new major version (or new minor version of 0.x)
+        breaking: Boolean
+    }
+
+    type SystemPackagesInfo{
+        total: Int
+        updates: [SystemPackageUpdate]
+        checkedAt: Float
+        fetchError: String
+    }
+
     type SystemUpdateStatus{
         running: Boolean
         task: String
@@ -225,6 +240,7 @@ export const systemSchemaRaw = `
         systemUpdateInfo(fetch: Boolean): SystemUpdateInfo
         systemUpdateStatus: SystemUpdateStatus
         systemRuntimeInfo(fetch: Boolean): SystemRuntimeInfo
+        systemPackagesInfo(fetch: Boolean): SystemPackagesInfo
         searchInCollections(search: String!): SearchInCollectionsResult
         brokenReferences(type: String!, field: String): BrokenReferencesResult
     	run(command: String!, scope: String, id: String, sync: Boolean, timeout: Int): RunResult
@@ -251,7 +267,7 @@ export const systemSchemaRaw = `
     	ptyStart(id: String, cols: Int, rows: Int, cwd: String): RunResult
     	ptyWrite(id: String!, data: String!): RunResult
     	ptyResize(id: String!, cols: Int!, rows: Int!): RunResult
-    	startSystemUpdate(restart: String, force: Boolean, mode: String): SystemUpdateStatus
+    	startSystemUpdate(restart: String, force: Boolean, mode: String, target: String): SystemUpdateStatus
     	startNodeUpdate(version: String!): SystemUpdateStatus
     	startMongoUpdate(series: String!, backup: Boolean): SystemUpdateStatus
     	setMongoFeatureCompatibility(version: String!): GenericResult

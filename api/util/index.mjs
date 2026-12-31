@@ -865,9 +865,12 @@ const Util = {
             throw new Error(_t('core.user.missing.permission', context?.lang, {capability}))
         }
     },
-    userById: async (db, id) => {
+    /**
+     * @param noCache read the user from the db and renew the cache with it
+     */
+    userById: async (db, id, {noCache = false} = {}) => {
         const cacheKeyUser = 'User' + id
-        let user = Cache.get(cacheKeyUser)
+        let user = noCache ? null : Cache.get(cacheKeyUser)
         if (!user) {
             user = (await db.collection('User').findOne({_id: new ObjectId(id)}))
             Cache.set(cacheKeyUser, user, ONE_DAY_IN_MS) // cache expires in 1 day

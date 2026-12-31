@@ -10,6 +10,7 @@ import crypto from 'crypto'
 import {ObjectId} from 'mongodb'
 import Util from '../../../api/util/index.mjs'
 import Hook from '../../../util/hook.cjs'
+import {getUserRights} from '../../../api/util/userSession.mjs'
 import {getLunucScopes} from '../../../api/util/accessScope.mjs'
 import {ACCESS_TOKEN_PREFIX, ACCESS_TOKEN_COLLECTION, MAX_TOKENS_PER_USER} from '../constants.mjs'
 
@@ -96,16 +97,11 @@ export const contextForAccessToken = async (db, token, {ip} = {}) => {
     if (!user || user.blocked || (user.tokenVersion || 0) !== (doc.tokenVersion || 0)) {
         return null
     }
-    const role = await Util.getUserRoles(db, user.role)
-
     // same fields as the login token (api/auth.mjs signPayload), as they look after the JWT round trip
     const payload = {
         username: user.username,
         id: user._id.toString(),
-        role: role && role.name,
-        domain: user.domain,
-        group: user.group ? user.group.map(g => g.toString()) : user.group,
-        junior: user.junior ? user.junior.map(j => j.toString()) : user.junior,
+        ...await getUserRights(db, user),
         tokenVersion: user.tokenVersion || 0,
         accessScope,
         accessTokenId: doc._id.toString(),

@@ -114,6 +114,61 @@ describe('login validation', () => {
     })
 })
 
+describe('current rights of the user', () => {
+
+    beforeEach(() => Cache.clearAll())
+
+    const adminRole = {_id: new ObjectId(), name: 'administrator', capabilities: []}
+    const subscriberRole = {_id: roleId, name: 'subscriber', capabilities: []}
+    const createRoleDb = (user) => {
+        const db = {
+            queries: 0,
+            collection: name => ({
+                findOne: async q => {
+                    db.queries++
+                    return name === 'UserRole' ? [adminRole, subscriberRole].find(r => String(r._id) === String(q._id)) : {...user}
+                }
+            })
+        }
+        return db
+    }
+
+    it('takes role, groups, juniors and domain from the user, not from the token', async () => {
+        const group = new ObjectId(), junior = new ObjectId()
+        const user = newUser({group: [group], junior: [junior], domain: 'new.ch'})
+        const ctx = {...contextFor(user), role: 'administrator', group: ['old'], junior: ['old'], domain: 'old.ch'}
+        const result = await validateContextUser(createRoleDb(user), ctx)
+        assert.strictEqual(result.role, 'subscriber')
+        assert.deepStrictEqual(result.group, [String(group)])
+        assert.deepStrictEqual(result.junior, [String(junior)])
+        assert.strictEqual(result.domain, 'new.ch')
+    })
+
+    it('a user without groups loses the ones of the token', async () => {
+        const user = newUser()
+        const result = await validateContextUser(createRoleDb(user), {...contextFor(user), group: ['old']})
+        assert.strictEqual(result.group, undefined)
+    })
+
+    it('needs no query once user and role are cached', async () => {
+        const user = newUser()
+        const db = createRoleDb(user)
+        await validateContextUser(db, contextFor(user))
+        const queries = db.queries
+        await validateContextUser(db, contextFor(user))
+        assert.strictEqual(db.queries, queries)
+    })
+
+    it('noCache sees a changed role and renews the cached user', async () => {
+        const user = newUser({role: adminRole._id})
+        const db = createRoleDb(user)
+        assert.strictEqual((await validateContextUser(db, contextFor(user))).role, 'administrator')
+        user.role = roleId
+        assert.strictEqual((await validateContextUser(db, contextFor(user), {noCache: true})).role, 'subscriber')
+        assert.strictEqual((await validateContextUser(db, contextFor(user))).role, 'subscriber')
+    })
+})
+
 describe('json body limit', () => {
 
     it('hasLoginToken only for a valid signed token', () => {
