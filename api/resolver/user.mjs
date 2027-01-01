@@ -1,6 +1,6 @@
 import Util from '../util/index.mjs'
 import {ObjectId} from 'mongodb'
-import {auth, findUserForLogin} from '../auth.mjs'
+import {auth, findUserForLogin, userDomainMatch} from '../auth.mjs'
 import {ApiError, ValidationError} from '../error.mjs'
 import GenericResolver from './generic/genericResolver.mjs'
 import {
@@ -171,25 +171,34 @@ export const createUser = async ({username, role, junior, group, setting, passwo
 
     const userCollection = db.collection('User')
 
-    const findMatch = {$or: [{'email': email}, {'username': username}]}
-
     if(!domain && context.domain) {
         // set domain from current user as default
          domain = context.domain
     }
 
-    if (domain) {
-        findMatch.domain = domain
-    }
-    const existingUser = (await userCollection.findOne(findMatch))
+    const existingUser = await userCollection.findOne({
+        domain: userDomainMatch(domain),
+        $or: [{'email': email}, {'username': username}]
+    })
     const userExists = existingUser != null
 
-    if (!opts.override) {
+    // an account for all domains is never overwritten, also not with opts.override
+    let userTaken = userExists && (!opts.override || existingUser.domain === '$ALL')
 
-        if (userExists) {
-            errors.push({key: 'usernameError', message: _t('core.signup.usertaken', context.lang)})
-            throw new ValidationError(errors)
+    if (!userExists && await userCollection.findOne({username}, {projection: {_id: 1}})) {
+        // Emails are unique per domain, but usernames over all domains (unique index, userByName has no domain).
+        // Sign up forms use the email as username: somebody with an account on another domain
+        // gets a generated username here, the login works with the email. A chosen name is taken.
+        if (username === email) {
+            username = `${email.split('@')[0]}-${crypto.randomBytes(3).toString('hex')}`
+        } else {
+            userTaken = true
         }
+    }
+
+    if (userTaken) {
+        errors.push({key: 'usernameError', message: _t('core.signup.usertaken', context.lang)})
+        throw new ValidationError(errors)
     }
 
     if (meta !== undefined && meta !== null) {
@@ -1065,13 +1074,14 @@ export const userResolver = (db) => ({
                 }
             }
 
-            // TODO add domain check
+            // usernames are unique over all domains, emails only within the domain (same as in createUser)
             // only check what is changed, an empty $or would match any user (e.g. when only the language is changed)
             const takenQuery = []
             if (user.username !== undefined) takenQuery.push({'username': user.username})
-            if (user.email !== undefined) takenQuery.push({'email': user.email})
-            let existingUser = takenQuery.length > 0 ? (await userCollection.findOne({$or: takenQuery})) : null
-            if (existingUser != null && existingUser._id.toString() !== context.id) {
+            if (user.email !== undefined) takenQuery.push({'email': user.email, domain: userDomainMatch(context.domain)})
+            const existingUser = takenQuery.length > 0 ?
+                await userCollection.findOne({_id: {$ne: new ObjectId(context.id)}, $or: takenQuery}, {projection: {_id: 1}}) : null
+            if (existingUser) {
                 throw new ApiError(`Username or Email already taken`, 'username.taken')
             } else {
 

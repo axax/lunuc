@@ -26,6 +26,13 @@ const RENDER_EXPIRES_IN = '5m'
 const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /*
+ Accounts a domain can see: its own ones and $ALL. Without domain only accounts that have none.
+ Used by the login, the password reset and the "already taken" checks - they have to agree, otherwise
+ a sign up is refused because of an account that can not be used for the login there.
+ */
+export const userDomainMatch = domain => domain ? {$in: [domain, '$ALL']} : {$in: [null, '', '$ALL']}
+
+/*
  Finds the account for a login or a password reset - same domain rules for both.
  Exact match first (username or email). Email addresses are case-insensitive in practice
  (mobile keyboards capitalize the first letter), so for an email a case-insensitive match
@@ -37,7 +44,7 @@ export const findUserForLogin = async (db, {username, domain}) => {
         // (e.g. username[$regex]=^adm from the urlencoded login form, see /graphql/login)
         return null
     }
-    const domainMatch = domain ? {$in: [domain, '$ALL']} : {$in: [null, '', '$ALL']}
+    const domainMatch = userDomainMatch(domain)
     const userCollection = db.collection('User')
 
     let user = await userCollection.findOne({domain: domainMatch, $or: [{'email': username}, {'username': username}]})
