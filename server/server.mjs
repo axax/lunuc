@@ -63,6 +63,7 @@ import {isKeyRateLimited, isRateLimited} from './util/rateLimiter.mjs'
 import {applyRequestRules} from './util/requestRules.mjs'
 import {getRegexCached} from './util/regexCache.mjs'
 import {
+    ACME_CHALLENGE_PREFIX,
     initAsnBlocker,
     checkGeoPolicy,
     getAsnStats,
@@ -1036,7 +1037,10 @@ const app = (USE_HTTPX ? httpx : http).createServer(options, async function (req
         // check with and without www
         const bestHostruleData = getBestMatchingHostRule(host)
 
-        if (!bestHostruleData._exactMatch && net.isIP(host) === 0 && host !== 'localhost' && !isLetsEncryptAgent(req.headers['user-agent'])) {
+        // a certificate can be created before the hostrule exists: let's encrypt may open the challenge files, but
+        // nothing else - the user agent can be sent by anybody
+        if (!bestHostruleData._exactMatch && net.isIP(host) === 0 && host !== 'localhost' &&
+            !(isLetsEncryptAgent(req.headers['user-agent']) && parsedUrl.pathname?.startsWith(ACME_CHALLENGE_PREFIX))) {
             console.log(`no hostrule found for ${host}`)
             sendError(res, 404)
             return

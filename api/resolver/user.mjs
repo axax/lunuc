@@ -29,7 +29,7 @@ import {
 } from '../util/loginBlocker.mjs'
 import HookAsync from '../../util/hookAsync.mjs'
 import {parseOrElse} from '../../client/util/json.mjs'
-import {getBestMatchingHostRule} from '../../util/hostrules.mjs'
+import {isOwnAddress, isOwnHost} from '../../util/networkGuard.mjs'
 import {parseHostruleKeys} from '../util/hostruleAccess.mjs'
 import {guardMailSender} from '../util/mailGuard.mjs'
 import {isTemporarilyBlocked} from '../../server/util/requestBlocker.mjs'
@@ -72,15 +72,29 @@ const resolveGroupIds = async (db, context, group, current) => {
     return {ids, hasCommonGroup: memberIds.some(id => ids.includes(id))}
 }
 
-// http(s) url of the host of the request or of another host of this installation
-const isOwnUrl = ({protocol, hostname}, host) => (protocol === 'https:' || protocol === 'http:') &&
-    (hostname === host || hostname === 'localhost' || !!getBestMatchingHostRule(hostname, false).hostrule)
+// domain with an own hostrule or an ip of this machine
+const isInstallationHost = host => host === 'localhost' || isOwnAddress(host) || isOwnHost(host.toLowerCase())
+
+// http(s) url of a host of this installation
+const isOwnUrl = ({protocol, hostname}) => (protocol === 'https:' || protocol === 'http:') && isInstallationHost(hostname)
+
+/*
+ The host header comes from the client and the web server lets every ip through. Mails with a token must not be
+ rendered for a foreign host: their links would lead there. No host = called by server code.
+ */
+const checkRequestHost = (req) => {
+    const host = getHostFromHeaders(req.headers)
+    if (host && !isInstallationHost(host)) {
+        console.warn(`mail with a token refused: ${host} is not a host of this installation`)
+        throw new ApiError('This is not possible on this host. Please use the domain of the website.', 'general.error')
+    }
+}
 
 /*
  The reset link in the password mail must point to one of our own hosts.
  Otherwise anybody could trigger a reset mail for another user with a link to a
  foreign site and steal the reset token (password reset poisoning).
- Relative urls are resolved against the request host.
+ Relative urls are resolved against the request host (see checkRequestHost).
  */
 const sanitizeResetUrl = (url, req) => {
     const host = getHostFromHeaders(req.headers)
@@ -91,7 +105,7 @@ const sanitizeResetUrl = (url, req) => {
     try {
         const base = `${req.isHttps ? 'https://' : 'http://'}${host || 'localhost'}`
         const parsed = new URL(url, base)
-        if (isOwnUrl(parsed, host)) {
+        if (isOwnUrl(parsed)) {
             return parsed.toString()
         }
     } catch (e) {
@@ -114,7 +128,7 @@ const sendConfirmationMail = async (db, req, {user, mailUrl, mailTemplate, mailS
         const base = `${req.isHttps ? 'https://' : 'http://'}${host || 'localhost'}/`
         try {
             const parsed = new URL(url, base)
-            if (!isOwnUrl(parsed, host)) {
+            if (!isOwnUrl(parsed)) {
                 console.warn(`${mailTemplate}: url "${url}" is not allowed for host ${host}`)
                 url = base + parsed.pathname.replace(/^\/+/, '') + parsed.search
             }
@@ -557,6 +571,7 @@ export const userResolver = (db) => ({
             // could pick an account with the same name on another domain
             domain = domain ? String(domain).trim() : domain
 
+            checkRequestHost(req)
             url = sanitizeResetUrl(url, req)
 
             const user = await findUserForLogin(db, {username, domain})
@@ -629,6 +644,7 @@ export const userResolver = (db) => ({
         sendConformationEmail: async ({mailTemplate, mailSubject, mailUrl, fromEmail, fromName, replyTo}, req) => {
             const {context} = req
             Util.checkIfUserIsLoggedIn(context)
+            checkRequestHost(req)
 
             const user = await Util.userById(db, context.id)
 
@@ -737,6 +753,11 @@ export const userResolver = (db) => ({
             // every sign up can send a mail to any address - limit sign ups per ip
             if (isTemporarilyBlocked({requestTimeInMs: 600000, requestPerTime: 10, requestBlockForInMs: 600000, key: 'signUp-' + clientAddress(req)})) {
                 throw new ApiError('Too many requests. Please try again later.', 'general.error')
+            }
+
+            if (mailTemplate) {
+                // before the user is created
+                checkRequestHost(req)
             }
 
             if (email) {

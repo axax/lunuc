@@ -959,7 +959,7 @@ export const checkCountryPolicy = async ({ip, urlPathname, userAgent, host, host
 // so a country or ASN policy would otherwise answer with the challenge page and
 // certificate renewal fails ("Invalid response ... <!DOCTYPE html><html lang=de>").
 // Safe to exempt: this path only ever serves the token files certbot writes.
-const ACME_CHALLENGE_PREFIX = '/.well-known/acme-challenge/'
+export const ACME_CHALLENGE_PREFIX = '/.well-known/acme-challenge/'
 
 // Crawler entry points must never sit behind a country/asn gate: search and AI
 // crawlers that cannot be verified (e.g. Anthropic, which publishes no ip ranges)

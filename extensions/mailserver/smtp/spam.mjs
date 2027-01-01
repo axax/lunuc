@@ -493,6 +493,19 @@ export const toHeaderText = (t) => foldUmlauts(String(t ?? '').normalize('NFC').
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').replace(/[^\x20-\x7e]+/g, '?')
 
 
+// domain shown in a link text. Without "@", "://" or "www." in front, a longer ending has to be a known tld,
+// otherwise texts like "St.Gallen" count as domain (see isShownDomain). The lookahead skips the local part of
+// a mail address ("max.muster@...")
+const SHOWN_DOMAIN = /(@|:\/\/|www\.)?([a-z0-9._-]{1,253}\.([a-z]{2,24}))(?![a-z@])/i
+const LONG_TLDS = new Set(['com', 'net', 'org', 'info', 'swiss', 'biz', 'name', 'edu', 'gov', 'int', 'mobi', 'pro', 'app', 'dev',
+    'shop', 'online', 'site', 'website', 'tech', 'cloud', 'email', 'blog', 'page', 'link', 'digital', 'agency', 'group',
+    'world', 'global', 'company', 'services', 'solutions', 'network', 'systems', 'software', 'zone', 'space', 'club', 'news',
+    'media', 'one', 'bank', 'finance', 'money', 'health', 'care', 'travel', 'jobs', 'events', 'zuerich', 'berlin'])
+const isShownDomain = ([, explicit, , tld], suspiciousTlds) => {
+    tld = tld.toLowerCase()
+    return !!explicit || tld.length === 2 || LONG_TLDS.has(tld) || suspiciousTlds.includes(tld)
+}
+
 // domain of mail addresses in a text. Starts at the "@" (lookbehind for one local part char) instead of
 // trying a 64 char local part at every position: much faster on long texts, same domains
 const MAIL_DOMAIN = /(?<=[a-z0-9._%+-])@([a-z0-9.-]{1,253}\.[a-z]{2,24})/gi
@@ -638,9 +651,9 @@ export const structuralScore = ({text = '', sender, html, attachments, messageId
             const host = m[2].toLowerCase().replace(/^www\./, '')
             // resolve click-tracking redirects to the real destination
             const target = unwrapTrackingHost(m[1], w.trackingDomains) || host
-            const shown = m[3].replace(/<[^>]+>/g, '').match(/[a-z0-9._-]{1,253}\.[a-z]{2,24}/i)
-            if (shown && !FILE_EXT.test(shown[0])) {
-                const shownDomain = shown[0].toLowerCase().split('@').pop().replace(/^www\./, '')
+            const shown = m[3].replace(/<[^>]+>/g, '').match(SHOWN_DOMAIN)
+            if (shown && !FILE_EXT.test(shown[2]) && isShownDomain(shown, w.suspiciousTlds)) {
+                const shownDomain = shown[2].toLowerCase().replace(/^www\./, '')
                 if (!rootDomainsRelated(shownDomain, host) && !rootDomainsRelated(shownDomain, target)) {
                     add(w.linkMismatch, `link text "${shownDomain}" points to "${target}"${target !== host ? ` (via ${host})` : ''}`)
                     break

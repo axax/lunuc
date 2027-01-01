@@ -73,6 +73,14 @@ const getSmtpPool = (options) => {
     return pool
 }
 
+// text part of a mail without an own text. Blocks end with a line break and table cells with a space, otherwise
+// the words next to a tag are glued together ("info@example.chDieses Mail")
+const HTML_TAGS = /<(script|style)\b[^<]*(?:(?!<\/\1>)<[^<]*)*<\/\1>|<(\/?br|hr|\/(?:p|div|tr|table|li|ul|ol|h[1-6]|title|section|article|header|footer|blockquote|pre))\b[^>]*>|<(\/t[dh])\b[^>]*>|<[^>]+>/gi
+const htmlToText = (html) => html
+    .replace(HTML_TAGS, (tag, raw, block, cell) => block ? '\n' : cell ? ' ' : '')
+    .split('\n').map(line => line.trimEnd()).join('\n')
+    .replace(/\n{3,}/g, '\n\n').trim()
+
 /*
  A very basic implementation for sending emails
  it uses the mail settings from the global key value store
@@ -205,7 +213,7 @@ ${finalHtml}
     }
     let finalText = isString(text)?text.trim():''
     if(!finalText){
-        finalText = finalHtml.replace(/<(script|style)\b[^<]*(?:(?!<\/\1>)<[^<]*)*<\/\1>|<[^>]+>/gi, '').trim()
+        finalText = htmlToText(finalHtml)
     }else{
         finalText = replacePlaceholders(finalText, body)
     }

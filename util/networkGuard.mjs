@@ -1,5 +1,6 @@
 import dns from 'dns'
 import net from 'net'
+import os from 'os'
 import {getBestMatchingHostRule} from './hostrules.mjs'
 
 /*
@@ -15,7 +16,8 @@ import {getBestMatchingHostRule} from './hostrules.mjs'
  the public sites of this installation.
  */
 
-const isOwnHost = (host) => {
+/** true if the host name is a domain of this installation (own hostrule) */
+export const isOwnHost = (host) => {
     if (!host || net.isIP(host)) {
         return false
     }
@@ -27,6 +29,10 @@ const isOwnHost = (host) => {
         return false
     }
 }
+
+/** true if the ip belongs to this machine */
+export const isOwnAddress = (ip) => !!net.isIP(ip) &&
+    Object.values(os.networkInterfaces()).some(list => list.some(({address}) => address === ip))
 
 const HOST_CACHE_TTL_MS = 60 * 1000
 const HOST_CACHE_MAX = 1000

@@ -94,8 +94,10 @@ const loadClientFile = async (pathname) => {
     return body
 }
 
+// elementWatch false: no lazy loading of images and $observe elements. Chrome has an IntersectionObserver (node
+// doesn't), so the mail would be sent with the placeholder - nothing is loaded later in a mail
 const pageHtml = (lang) => `<!DOCTYPE html><html><head><meta charset="UTF-8"></head><body><div id="app"></div>
-<script>window.__lunucIsolatedRender=true;window._app_={noStorage:true,lang:${JSON.stringify(lang || 'de')},ssr:true,tr:{},JsonDom:{},start:new Date()}</script>
+<script>window.__lunucIsolatedRender=true;window._app_={noStorage:true,lang:${JSON.stringify(lang || 'de')},ssr:true,tr:{},JsonDom:{elementWatch:false},start:new Date()}</script>
 <script src="/main.bundle.js"></script></body></html>`
 
 // ─── request interception ───────────────────────────────────────────────────────────────────
